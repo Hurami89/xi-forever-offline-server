@@ -1409,7 +1409,9 @@ end
 function SQUAD_CAMPX.waitLine(player)
     local c = camps[player:getID()]
     local text = c and not c.paused and c.waitText or nil
-    return 'squadpanel:campwait|' .. (text and tostring(text):gsub('|', '/') or '-')
+    local line = 'squadpanel:campwait|' .. (text and tostring(text):gsub('|', '/') or '-')
+    -- (2026-12-05) a game chat line holds at most 150 bytes: a long wait text is cut, not lost
+    return #line > 150 and (line:sub(1, 147) .. '...') or line
 end
 
 -- (2026-12-03, Discord Fishsticks; the owner: a choice, it can slow the pulls) Avoid links: 0 = as before (a target with
@@ -1743,6 +1745,12 @@ end
 -- Returns the level and whose it is. Global: squad.lua is at the local limit.
 function squadCampBase(player)
     local lvl, who = player:getMainLvl(), player:getName()
+    -- (2026-12-05, Discord notsensible: a lv53 mate in a lv74 party made the window "up to level 77") !squad camp levels from
+    -- you: char var SQUAD_PULL_FROM 1 counts the window from your level; 0 (the default) from the lowest in the party, as before
+    if player:getCharVar('SQUAD_PULL_FROM') == 1 then
+        return lvl, who
+    end
+
     pcall(function()
         for _, t in ipairs(squadTrusts(player)) do
             if t:isAlive() and t:getMainLvl() > 0 and t:getMainLvl() < lvl then
@@ -1767,6 +1775,18 @@ function squadCampWindowText(player, low, high)
     end
 
     return text
+end
+
+-- (2026-12-05) what the pull window is counted from, for the chat lines: "your level" or "the lowest level in your party"
+function SQUAD_CAMPX.fromText(player)
+    return player:getCharVar('SQUAD_PULL_FROM') == 1 and 'your level' or 'the lowest level in your party'
+end
+
+-- (2026-12-05, servermenu 1.59) plvlfrom|<1 = counted from you, 0 = from the lowest in the party>|<that level>|<whose>
+function SQUAD_CAMPX.fromLine(player)
+    local lvl, who = squadCampBase(player)
+    return string.format('squadpanel:plvlfrom|%d|%d|%s', player:getCharVar('SQUAD_PULL_FROM') == 1 and 1 or 0, lvl,
+        (tostring(who or ''):gsub('[|%c]', '')))
 end
 
 local function campPick(player, c)
@@ -2434,13 +2454,15 @@ local function campTick(mob)
         -- (2026-12-03) the menu showed "Ready" while the camp waited for monsters to come back: now it says so, and party chat
         -- repeats it every few minutes, with the monsters skipped for links when Avoid links is on
         local wantLabel = campWantLabel(c)
-        local okBase, baseLvl = pcall(squadCampBase, player)
+        local okBase, baseLvl, baseWho = pcall(squadCampBase, player)
         local okText, window = pcall(squadCampWindowText, player)
         local linksNote = (c.avoidedLinks or 0) > 0
             and string.format(' (%d skipped: another monster within %d yalms, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
         local text
         if wantLabel then
-            text = 'waiting for pops: no ' .. wantLabel .. (okBase and string.format(' up to level %d', baseLvl + CAMP_WANT_ABOVE) or '') ..
+            -- (2026-12-05, Discord notsensible) the level is counted from the lowest in the party: say from whom
+            local fromWho = (okBase and baseWho and baseWho ~= player:getName()) and string.format(' (from %s, lv%d)', baseWho, baseLvl) or ''
+            text = 'waiting for pops: no ' .. wantLabel .. (okBase and string.format(' up to level %d%s', baseLvl + CAMP_WANT_ABOVE, fromWho) or '') ..
                 string.format(' within %d yalms', campRange(player)) .. linksNote
         else
             text = 'waiting for pops: nothing to pull within ' .. campRange(player) .. ' yalms' ..
@@ -4283,7 +4305,8 @@ local function callMate(player, mate)
     -- (2026-11-23, Jker_s81, Rysan, Meli: the first mate out after zoning or a warp had no armor or the wrong outfit)
     -- the look is in the spawn packet only; a client still loading the area loses it. Send it again a little later.
     if SquadRefreshLook then
-        for _, wait in ipairs({ 4000, 10000 }) do
+        -- (2026-12-05, Discord Tetsu: the first mate still showed the wrong outfit for a moment) also 1.5 s after the spawn
+        for _, wait in ipairs({ 1500, 4000, 10000 }) do
             trust:timer(wait, function(mob)
                 pcall(SquadRefreshLook, mob)
                 -- (2026-11-23, Hasuko: after zoning the mates were gone from the party list while still in the party) the
@@ -4344,6 +4367,32 @@ local function callMate(player, mate)
 
         if xi.squad.buffs then
             pcall(xi.squad.buffs.tick, mobArg) -- (2026-12-05) what it has on, every few seconds, for after a re-call (squad_buffs.lua)
+        end
+
+        -- (2026-12-05, Discord Tetsu: "my puller occasionally respawns naked while running back to camp") a mate more than 50
+        -- yalms away (or 20 up or down) leaves your client's view and is drawn anew when it comes back, from a spawn packet the
+        -- client can draw without its armor. Once it is back in view, its look is sent again (as after zoning, SquadRefreshLook).
+        if owner ~= nil and SquadRefreshLook ~= nil and mobArg:isAlive() then
+            pcall(function()
+                local okPos, mp, op = pcall(function() return mobArg:getPos(), owner:getPos() end)
+                if not okPos or type(mp) ~= 'table' or type(op) ~= 'table' then
+                    return
+                end
+
+                local dx, dz, dy = (mp.x or 0) - (op.x or 0), (mp.z or 0) - (op.z or 0), math.abs((mp.y or 0) - (op.y or 0))
+                local d = math.sqrt(dx * dx + dz * dz)
+                local wasFar = mobArg:getLocalVar('SQUAD_VIEW_FAR') == 1
+                if not wasFar and (d > 50 or dy > 20) then
+                    mobArg:setLocalVar('SQUAD_VIEW_FAR', 1)
+                elseif wasFar and d < 46 and dy < 18 then
+                    mobArg:setLocalVar('SQUAD_VIEW_FAR', 0)
+                    for _, wait in ipairs({ 1500, 5000 }) do
+                        mobArg:timer(wait, function(mob)
+                            pcall(SquadRefreshLook, mob)
+                        end)
+                    end
+                end
+            end)
         end
 
         pcall(squadCutsceneTick, mobArg, owner)
@@ -6522,6 +6571,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             orderCode > 0 and tostring(orderCode) or '-'))
         local pullLow, pullHigh, pullOwn = squadCampLevels(player)
         say(player, string.format('squadpanel:plvl|%d|%d|%d', pullLow, pullHigh, pullOwn and 1 or 0))
+        pcall(function() say(player, SQUAD_CAMPX.fromLine(player)) end) -- (servermenu 1.59; an older menu ignores it)
         for _, mate in ipairs(squad) do
             say(player, string.format('squadpanel:delay|%d|%d', mate.slot, SQUAD_DELAY.secs(player, mate.id, mate.mjob)))
         end
@@ -6595,7 +6645,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- idlerest = !squad idlerest and idlerest|; withyou = !squad position <slot> withyou (needs SquadHealerEngine)
         -- (2026-12-03) puppet = !squad puppet ui and the squadpup: lines (servermenu 1.53: a Puppetmaster's Automaton view)
         say(player, 'squadpanel:cap2|campwait,avoidlinks,idlerest' .. (rawget(_G, 'SquadHealerEngine') ~= nil and ',withyou' or '')
-            .. ',readyhp' .. (rawget(_G, 'SquadPullSpellChoices') ~= nil and ',pullspell' or '')
+            .. ',readyhp' .. (rawget(_G, 'SquadPullSpellChoices') ~= nil and ',pullspell' or '') .. ',pullfrom' -- (2026-12-05) pullfrom = !squad camp levels from, plvlfrom|
             .. ((rawget(_G, 'SQUAD_PUPPET') ~= nil and SQUAD_PUPPET.engineReady()) and ',puppet' or '')
             .. (rawget(_G, 'SQUAD_CIPHERS') ~= nil and ',cipher' or '') -- (2026-12-03) cipher = !squad cipher and the squadsheet:cipher lines (servermenu 1.54)
             -- (2026-12-04, squad bags step 6) food1 = !squad food ui and the squadfood: lines (servermenu 1.55: the profile's
@@ -6923,7 +6973,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 say(player, 'Nothing picked: your puller is back to anything of a good level.')
             else
                 c.want = table.concat(list, ',')
-                say(player, string.format('Your puller goes for %s now (up to level %d).', campWantLabel(c), player:getMainLvl() + CAMP_WANT_ABOVE))
+                -- (2026-12-05) the limit campPick uses: from the camp's base level (the lowest in the party, or yours), not always yours
+                local baseLvl = squadCampBase(player)
+                say(player, string.format('Your puller goes for %s now (up to level %d, counted from %s).', campWantLabel(c), baseLvl + CAMP_WANT_ABOVE,
+                    SQUAD_CAMPX.fromText(player)))
             end
         elseif what == 'range' then
             local n = tonumber(arg2 or '')
@@ -7016,20 +7069,26 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             SQUAD_CAMPX.push(player, true)
         elseif what == 'levels' then
             local low, high = tonumber(arg2 or ''), tonumber(arg3 or '')
-            if string.lower(arg2 or '') == 'reset' then
+            local fromWord = string.lower(arg3 or '')
+            if string.lower(arg2 or '') == 'from' and (fromWord == 'you' or fromWord == 'me' or fromWord == 'lowest') then
+                -- (2026-12-05, Discord notsensible) !squad camp levels from you | lowest
+                player:setCharVar('SQUAD_PULL_FROM', fromWord == 'lowest' and 0 or 1)
+                say(player, string.format('Pull levels are now counted from %s: %s.', SQUAD_CAMPX.fromText(player), squadCampWindowText(player)))
+                pcall(function() say(player, SQUAD_CAMPX.fromLine(player)) end)
+            elseif string.lower(arg2 or '') == 'reset' then
                 player:setCharVar('SQUAD_PULL_LOW', 0)
                 player:setCharVar('SQUAD_PULL_HIGH', 0)
-                say(player, string.format('Your puller is back to monsters from %d below to %d above the lowest level in your party: %s.',
-                    -CAMP_LEVELS[1], CAMP_LEVELS[2], squadCampWindowText(player)))
+                say(player, string.format('Your puller is back to monsters from %d below to %d above %s: %s.',
+                    -CAMP_LEVELS[1], CAMP_LEVELS[2], SQUAD_CAMPX.fromText(player), squadCampWindowText(player)))
             elseif low and high and low >= -30 and high <= 30 and low <= high then
                 player:setCharVar('SQUAD_PULL_LOW', math.floor(low) + 100)
                 player:setCharVar('SQUAD_PULL_HIGH', math.floor(high) + 100)
-                say(player, string.format('Your puller now goes for monsters from %+d to %+d against the lowest level in your party: %s.',
-                    math.floor(low), math.floor(high), squadCampWindowText(player, math.floor(low), math.floor(high))))
+                say(player, string.format('Your puller now goes for monsters from %+d to %+d against %s: %s.',
+                    math.floor(low), math.floor(high), SQUAD_CAMPX.fromText(player), squadCampWindowText(player, math.floor(low), math.floor(high))))
             else
                 local l, h = squadCampLevels(player)
-                say(player, string.format('Pull levels: %+d to %+d against the lowest level in your party, now %s. Change: !squad camp levels <low> <high> (e.g. -10 0, from -30 to +10), or reset.',
-                    l, h, squadCampWindowText(player)))
+                say(player, string.format('Pull levels: %+d to %+d against %s, now %s. Change: !squad camp levels <low> <high> (e.g. -10 0, from -30 to +10), reset, or from you / from lowest.',
+                    l, h, SQUAD_CAMPX.fromText(player), squadCampWindowText(player)))
             end
         elseif what == 'rest' then
             -- mates sit and rest at camp while the pull is out (char var SQUAD_CAMP_NOREST: 0 = on, the default; 1 = off)
@@ -10077,6 +10136,12 @@ local function applyRules(mob, rules, isSub)
                     end
                 end
 
+                -- (2026-12-05, Discord Tetsu) ooc = true ("Also out of combat"): the engine's mark ALSO_OUT_OF_COMBAT (always true
+                -- in a fight) lets the rule run between fights too
+                if rule.ooc == true and ai.c.ALSO_OUT_OF_COMBAT ~= nil and okRs and Rs.alsoOocReady and Rs.alsoOocReady() then
+                    parts[#parts + 1] = { ai.c.ALSO_OUT_OF_COMBAT, 0 }
+                end
+
                 local condition = nil
                 if not broken then
                     -- (an "or" group always goes in a list: addGambit reads a bare one as no condition at all)
@@ -10543,7 +10608,23 @@ grantSquadExp = function(master, mate, squadId, gain)
         return
     end
 
-    local outcome = AddSquadExp(squadId, mate:getMainJob(), gain, MAX_LEVEL)
+    -- (2026-12-05, Discord Jaymz "Squad Genkai") the mates follow your limit breaks: no level above your level cap (a mate
+    -- already above it keeps its level; its exp waits one short of the next level, see squad.cpp addSquadExp)
+    local cap = MAX_LEVEL
+    local okCap, genkai = pcall(function() return master:getLevelCap() end)
+    if okCap and tonumber(genkai) and tonumber(genkai) > 0 then
+        cap = math.min(MAX_LEVEL, tonumber(genkai))
+    end
+
+    local outcome = AddSquadExp(squadId, mate:getMainJob(), gain, cap)
+    if cap < MAX_LEVEL and outcome.gained == 0 and outcome.level == cap then
+        local toldVar = 'SQUAD_GENKAI_TOLD_' .. tostring(squadId)
+        if master:getLocalVar(toldVar) ~= cap then
+            master:setLocalVar(toldVar, cap)
+            master:printToPlayer(string.format('%s is held at level %d by your level cap (limit break): complete the next limit break quest to let your squad grow too.',
+                mate:getPacketName(), cap))
+        end
+    end
     if outcome.gained > 0 then
         local name = mate:getPacketName()
         master:printToPlayer(string.format('%s reaches level %d!', name, outcome.level))

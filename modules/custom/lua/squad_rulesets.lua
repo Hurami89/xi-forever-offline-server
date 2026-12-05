@@ -521,7 +521,14 @@ R.REFUSED_CONDITIONS =
     SUB_ANIMATION   = 'it compares an internal animation number, which has no meaning in a rule',
     VAL_URIEL_CHECK = 'it is a special check for one trust and assumes its master is in battle',
     WAKE            = 'it is the engine\'s mark for a rule that may wake a resting mate: set wake = true on the rule instead', -- (F18)
+    ALSO_OUT_OF_COMBAT = 'it is the engine\'s mark for a rule that also runs between fights: set ooc = true on the rule instead', -- (2026-12-05)
 }
+
+-- (2026-12-05, Discord Tetsu / Akiraheaven) ooc = true: "Also out of combat": the rule runs in fights as before AND between
+-- fights (as an "Out of combat" rule does there). Needs the xi_map that registers SquadAlsoOocEngine.
+function R.alsoOocReady()
+    return type(rawget(_G, 'SquadAlsoOocEngine')) == 'function'
+end
 
 local lastProblems = nil -- the problem text printed last, so an unchanged broken file is not logged on every call
 
@@ -1034,6 +1041,14 @@ function R.ruleProblems(rule)
             out[#out + 1] = 'wake must be true or false'
         elseif rule.wake and not R.subjectReady() then
             out[#out + 1] = 'Wake to act needs the updated map server (xi_map, feedback batch)'
+        end
+    end
+
+    if rule.ooc ~= nil then
+        if type(rule.ooc) ~= 'boolean' then
+            out[#out + 1] = 'ooc must be true or false'
+        elseif rule.ooc and not R.alsoOocReady() then
+            out[#out + 1] = 'Also out of combat needs the updated map server (xi_map, 2026-12-05)'
         end
     end
 

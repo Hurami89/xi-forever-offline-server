@@ -158,7 +158,9 @@ auto IsOutOfCombatGambit(const Gambit_t& gambit) -> bool
     {
         for (const auto& predicate : group.predicates)
         {
-            if (squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition)) == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT))
+            // (2026-12-05) an "Also out of combat" rule waits the same way between fights
+            const auto base = squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition));
+            if (base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT) || base == static_cast<uint16_t>(G_CONDITION::ALSO_OUT_OF_COMBAT))
             {
                 return true;
             }
@@ -179,7 +181,9 @@ auto IsSupportGambit(const Gambit_t& gambit) -> bool
             // (F22) a condition with a subject counts by its base condition
             // (2026-11-29) OUT_OF_COMBAT marks a rule for that pass too (the default WHM Protectra / Shellra)
             const auto base = squad::condsubject::BaseOf(static_cast<uint16_t>(predicate.condition));
-            outOfCombat     = outOfCombat || base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT);
+            // (2026-12-05) so does ALSO_OUT_OF_COMBAT ("Also out of combat": the rule runs in both)
+            outOfCombat = outOfCombat || base == static_cast<uint16_t>(G_CONDITION::OUT_OF_COMBAT) ||
+                          base == static_cast<uint16_t>(G_CONDITION::ALSO_OUT_OF_COMBAT);
             anyStatus       = anyStatus || support::IsStatusCondition(base) || outOfCombat;
         }
     }
@@ -2009,8 +2013,12 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             {
                 // XI: Forever Offline (2026-12-03, Discord Jaymz / Tetsu; S4) the subject's immunity (argument: xi.immunity bits,
                 // e.g. Slow 0x80): a monster immune to it never takes it. A party member has no immunity list: never immune.
+                // (2026-12-05, Discord arioch) Aspir: the undead are not marked with the Aspir bit, the spells check the ecosystem
+                // instead (absorb_spell.lua, blue useDrainSpell): an undead monster counts as immune to Aspir here too
+                const bool aspirUndead = (predicate.condition_arg & static_cast<uint32>(xi::Immunity::Aspir)) != 0 &&
+                                         triggerTarget->m_EcoSystem == xi::Ecosystem::Undead;
                 const bool immune = triggerTarget->objtype == TYPE_MOB && predicate.condition_arg != 0 &&
-                                    const_cast<CBattleEntity*>(triggerTarget)->hasImmunity(static_cast<xi::Immunity>(predicate.condition_arg));
+                                    (aspirUndead || const_cast<CBattleEntity*>(triggerTarget)->hasImmunity(static_cast<xi::Immunity>(predicate.condition_arg)));
                 predicateResults.push_back(predicate.condition == G_CONDITION::IMMUNE_TO ? immune : !immune);
                 continue;
             }
@@ -2029,6 +2037,16 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // whose multiplier is above -100 %; partly resistant counts as taking it). Not a monster: always true.
                 const auto mod = predicate.condition == G_CONDITION::PHYSICAL_TAKES ? xi::Mod::UDMGPHYS : xi::Mod::UDMGMAGIC;
                 predicateResults.push_back(triggerTarget->objtype != TYPE_MOB || const_cast<CBattleEntity*>(triggerTarget)->getMod(mod) > -10000);
+                continue;
+            }
+            case G_CONDITION::ALSO_OUT_OF_COMBAT:
+            {
+                // (2026-12-05) "Also out of combat": always true in a fight. Between fights (the out-of-combat pass) it waits,
+                // as OUT_OF_COMBAT does, while the squad is still coming out (SQUAD_SETTLE_UNTIL, squad.lua callMate)
+                auto*      PMaster  = POwner->PMaster;
+                const bool fighting = POwner->PAI->IsEngaged() || (PMaster != nullptr && PMaster->PAI->IsEngaged());
+                const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
+                predicateResults.push_back(fighting || !settling);
                 continue;
             }
             case G_CONDITION::ROLL_BELOW:
@@ -2639,7 +2657,20 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
 
                 if (!PSCEffect) // Opener, if no skillchain available select a random ws
                 {
-                    chosen_skill = xirand::GetRandomElement(tp_skills);
+                    // XI: Forever Offline (2026-12-05): not an area weapon skill on a lone monster (AreaWeaponSkillOk)
+                    std::vector<TrustSkill_t> allowed;
+                    for (const auto& skill : tp_skills)
+                    {
+                        if (AreaWeaponSkillOk(skill, target))
+                        {
+                            allowed.push_back(skill);
+                        }
+                    }
+
+                    if (!allowed.empty()) // (option 1: only area weapon skills -> none, the TP is kept)
+                    {
+                        chosen_skill = xirand::GetRandomElement(allowed);
+                    }
                     break;
                 }
 
@@ -2654,7 +2685,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
                     skillProperties.emplace_back((xi::SkillchainType)skill.secondary);
                     skillProperties.emplace_back((xi::SkillchainType)skill.tertiary);
                     if (xi::SkillchainType possible_skillchain = battleutils::FormSkillchain(resonanceProperties, skillProperties);
-                        possible_skillchain != xi::SkillchainType::None)
+                        possible_skillchain != xi::SkillchainType::None && AreaWeaponSkillOk(skill, target)) // (2026-12-05: AreaWeaponSkillOk)
                     {
                         if (possible_skillchain >= chosen_skillchain)
                         {
@@ -2673,7 +2704,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
                 {
                     // TODO: This relies on the skills being passed in in some kind of correct order...
                     // Probably best to do this another way
-                    chosen_skill = tp_skills.at(tp_skills.size() - 1);
+                    chosen_skill = OpeningWeaponSkill(target); // (2026-12-05) the last one, not an area one on a lone monster
                     break;
                 }
 
@@ -2688,7 +2719,7 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
                     skillProperties.emplace_back((xi::SkillchainType)skill.secondary);
                     skillProperties.emplace_back((xi::SkillchainType)skill.tertiary);
                     if (xi::SkillchainType possible_skillchain = battleutils::FormSkillchain(resonanceProperties, skillProperties);
-                        possible_skillchain != xi::SkillchainType::None)
+                        possible_skillchain != xi::SkillchainType::None && AreaWeaponSkillOk(skill, target)) // (2026-12-05: AreaWeaponSkillOk)
                     {
                         if (possible_skillchain >= chosen_skillchain)
                         {
@@ -2867,6 +2898,40 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
     return false;
 }
 
+// XI: Forever Offline (2026-12-05, Discord Jaymz: "my PLD hit 49 and Circle Blade is all he uses now") an area weapon skill is
+// never chosen by itself (the owner, option 1: it would wake slept adds and take hate from the tank on a link). Only a weapon
+// skill the player picked for the mate (the list is then that one alone) may be one; trust mob skills are never held back.
+auto CGambitsContainer::AreaWeaponSkillOk(const TrustSkill_t& skill, const CBattleEntity* target) const -> bool
+{
+    if (skill.skill_type != G_REACTION::WS || tp_skills.size() <= 1 || target == nullptr)
+    {
+        return true;
+    }
+
+    const CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(skill.skill_id);
+    if (PWeaponSkill == nullptr || !PWeaponSkill->isAoE())
+    {
+        return true;
+    }
+
+    return false;
+}
+
+// the opening pick (the engine's HIGHEST without a skillchain: the last weapon skill of the list), skipping area weapon
+// skills that AreaWeaponSkillOk holds back; none (the mate keeps its TP) when every one is an area weapon skill
+auto CGambitsContainer::OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>
+{
+    for (auto it = tp_skills.rbegin(); it != tp_skills.rend(); ++it)
+    {
+        if (AreaWeaponSkillOk(*it, target))
+        {
+            return *it;
+        }
+    }
+
+    return std::nullopt;
+}
+
 // XI: Forever Offline (beta polish): the range test CTrustEntity::OnWeaponSkillFinished applies after the TP is spent, used
 // before the weapon skill starts so an out-of-range attempt keeps the TP instead of wasting it.
 auto CGambitsContainer::InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool
@@ -3001,7 +3066,8 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
             skillProperties.emplace_back((xi::SkillchainType)skill.secondary);
             skillProperties.emplace_back((xi::SkillchainType)skill.tertiary);
             if (xi::SkillchainType possible_skillchain = battleutils::FormSkillchain(resonanceProperties, skillProperties);
-                possible_skillchain != xi::SkillchainType::None && possible_skillchain >= chosen_skillchain)
+                possible_skillchain != xi::SkillchainType::None && possible_skillchain >= chosen_skillchain &&
+                AreaWeaponSkillOk(skill, target)) // (2026-12-05: not an area one on a lone monster)
             {
                 chosen_skill      = skill;
                 chosen_skillchain = possible_skillchain;
@@ -3011,7 +3077,7 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
 
     if (!chosen_skill && allowFallback)
     {
-        chosen_skill = tp_skills.back();
+        chosen_skill = OpeningWeaponSkill(target); // (2026-12-05) the last allowed one (was tp_skills.back())
     }
 
     if (!chosen_skill || chosen_skill->skill_type != G_REACTION::WS)

@@ -190,6 +190,10 @@ enum class G_CONDITION : uint16
     // (a monster) takes physical / magic damage (it is not fully immune to it; a party member: always)
     PHYSICAL_TAKES     = 71,
     MAGIC_TAKES        = 72,
+    // XI: Forever Offline (2026-12-05, Discord Tetsu / Akiraheaven) the mark of an "Also out of combat" rule (the editor's
+    // checkbox, Rule Set ooc = true): the rule runs in fights as before and also in the out-of-combat pass, as an
+    // OUT_OF_COMBAT rule does there. True in a fight; between fights false only while the squad is still coming out.
+    ALSO_OUT_OF_COMBAT = 73,
 };
 
 enum class G_REACTION : uint16
@@ -432,6 +436,10 @@ private:
     auto CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
+    // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
+    // the player, the only one in the list, is always allowed)
+    auto AreaWeaponSkillOk(const TrustSkill_t& skill, const CBattleEntity* target) const -> bool;
+    auto OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>; // the last allowed one, or none
     auto PartyHasHealer() -> bool;
     // XI: Forever Offline (2026-12-03): another squad mate of the party, alive and near, knows a higher Protectra / Shellra than spellId
     auto HigherAreaBuffElsewhere(SpellID spellId) const -> bool;

@@ -147,5 +147,52 @@ local gs = readAll(L .. 'gambits_squad.lua')
 check(gs:find('R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady', 1, true) ~= nil, 'the editor catalog lists them only then')
 check(readAll(SERVER .. '/modules/custom/cpp/squad.cpp'):find('::lua.set_function("SquadDmgTakeEngine"', 1, true) ~= nil, 'xi_map registers the marker')
 
+-- (2026-12-05, Discord, second batch) Aspir on the undead, AoE weapon skills on a lone monster, Genkai, pull levels "from",
+-- the look after coming back into view
+do
+    local gc2 = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
+    check(gc2:find('xi::Immunity::Aspir', 1, true) and gc2:find('m_EcoSystem == xi::Ecosystem::Undead', 1, true)
+        and gc2:find('aspirUndead ||', 1, true), 'arioch: "not immune to Aspir" is false on an undead monster')
+    -- (the owner, option 1) never by itself: it would wake slept adds and take hate on a link
+    local okFn = gc2:match('auto CGambitsContainer::AreaWeaponSkillOk%(.-\n}') or ''
+    check(okFn:find('tp_skills.size() <= 1', 1, true) and okFn:find('!PWeaponSkill->isAoE()', 1, true) and okFn:find('return false;', 1, true)
+        and not okFn:find('PartyFoes', 1, true), 'Jaymz: an area weapon skill is never chosen by itself (a picked one, alone in the list, always goes)')
+    local openFn = gc2:match('auto CGambitsContainer::OpeningWeaponSkill%(.-\n}') or ''
+    check(openFn:find('return std::nullopt;', 1, true) and not openFn:find('tp_skills.back()', 1, true), 'only area weapon skills: none, the TP is kept')
+    check(not gc2:find('allowed.empty() ? xirand::GetRandomElement(tp_skills)', 1, true), 'Random opener: no area one as a fallback either')
+    local _, nOk = gc2:gsub('AreaWeaponSkillOk%(skill, target%)', '')
+    local _, nOpen = gc2:gsub('OpeningWeaponSkill%(target%)', '')
+    check(nOk >= 4 and nOpen >= 2, 'the filter is used by the closers (Random, Highest, settings) and both opening picks: ' .. nOk .. '/' .. nOpen)
+    check(not gc2:find('chosen_skill = tp_skills.back();', 1, true), 'the settings path no longer opens with the bare last one')
+
+    local cpp2 = readAll(SERVER .. '/modules/custom/cpp/squad.cpp')
+    check(cpp2:find('std::max<uint32>(std::clamp<uint32>(cap, 1, 99), startLevel)', 1, true) and cpp2:find('std::min<uint32>(exp, needed - 1)', 1, true),
+        'Genkai: a mate is never lowered, and its exp waits one short of the next level')
+    local sq2 = readAll(L .. 'squad.lua')
+    check(sq2:find('master:getLevelCap()', 1, true) and sq2:find('AddSquadExp(squadId, mate:getMainJob(), gain, cap)', 1, true),
+        'Genkai: the mates level up to your level cap')
+    check(sq2:find("player:getCharVar('SQUAD_PULL_FROM') == 1", 1, true) and sq2:find("== 'from' and (fromWord == 'you'", 1, true)
+        and sq2:find(",pullfrom", 1, true) and sq2:find('squadpanel:plvlfrom|', 1, true), 'notsensible: !squad camp levels from you / lowest, cap pullfrom, plvlfrom line')
+    check(sq2:find("SQUAD_VIEW_FAR", 1, true) and sq2:find('{ 1500, 4000, 10000 }', 1, true), 'Tetsu: the look is sent again after a spawn and when a mate comes back into view')
+    check(sq2:find("#line > 150 and (line:sub(1, 147) .. '...')", 1, true), 'the campwait line stays within 150 bytes')
+
+    -- squadCampBase from the file, on stand-ins
+    local src = sq2
+    local a = assert(src:find('function squadCampBase%('))
+    local b = assert(src:find('\nend\n', a)) + 4
+    local env = setmetatable({ squadTrusts = function() return { { isAlive = function() return true end, getMainLvl = function() return 53 end,
+        getPacketName = function() return 'Low' end } } end }, { __index = _G })
+    local chunk = assert((loadstring or load)(src:sub(a, b) .. '\nreturn squadCampBase'))
+    if setfenv then setfenv(chunk, env) end
+    local base = chunk()
+    local vars = {}
+    local pl = { getMainLvl = function() return 74 end, getName = function() return 'Me' end, getCharVar = function(_, k) return vars[k] or 0 end }
+    local lv, who = base(pl)
+    check(lv == 53 and who == 'Low', 'the default: from the lowest in the party (53, Low)')
+    vars.SQUAD_PULL_FROM = 1
+    lv, who = base(pl)
+    check(lv == 74 and who == 'Me', 'from you: your own level (74)')
+end
+
 io.write(string.format('test_squad_batch_1204: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

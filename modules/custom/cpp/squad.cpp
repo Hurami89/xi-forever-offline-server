@@ -928,7 +928,9 @@ auto addSquadExp(const uint32 squadId, const uint32 job, const uint32 gain, cons
     }
 
     const uint32 startLevel = level;
-    const uint32 maxLevel   = std::clamp<uint32>(cap, 1, 99);
+    // (2026-12-05, Discord Jaymz "Squad Genkai") the cap may be the master's limit break (below 75): a mate already above
+    // it keeps its level, it only stops gaining levels there
+    const uint32 maxLevel = std::max<uint32>(std::clamp<uint32>(cap, 1, 99), startLevel);
 
     exp += gain;
     while (level < maxLevel)
@@ -946,7 +948,10 @@ auto addSquadExp(const uint32 squadId, const uint32 job, const uint32 gain, cons
     if (level >= maxLevel)
     {
         level = maxLevel;
-        exp   = 0;
+        // (2026-12-05) held at a limit break the exp is kept up to one short of the next level (as a player's), so it levels
+        // as soon as the limit is lifted; at 75 and above it stays 0, as before
+        const uint32 needed = level < 75 ? charutils::GetExpNEXTLevel(static_cast<uint8>(level)) : 0;
+        exp                 = needed > 0 ? std::min<uint32>(exp, needed - 1) : 0;
     }
 
     setSquadJob(squadId, job, level, exp);
@@ -2522,6 +2527,8 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHealerEngine", []() -> int32 { return 1; });
         // (2026-12-05) marker: the conditions PHYSICAL_TAKES / MAGIC_TAKES (the subject takes physical / magic damage)
         ::lua.set_function("SquadDmgTakeEngine", []() -> int32 { return 1; });
+        // (2026-12-05) marker: ALSO_OUT_OF_COMBAT, the mark of an "Also out of combat" rule (Rule Set ooc = true)
+        ::lua.set_function("SquadAlsoOocEngine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });
