@@ -75,6 +75,8 @@ public:
 
     // FFXI Offline squad (B1, F2): the monsters fighting PMaster's party within radius of anchor, nearest first (squad_threat.h)
     static auto PartyFoes(CCharEntity* PMaster, const position_t& anchor, float radius) -> std::vector<CBattleEntity*>;
+    // A spawn list entry (id, pointer) of PViewer whose monster or pet its zone still holds, or nullptr; never reads a stale entry
+    static auto LiveSpawn(const CBaseEntity* PViewer, uint32 id, CBaseEntity* PEntity) -> CBaseEntity*;
     static constexpr float CampFightReach = { 20.0f }; // = CampFightRadius in trust_controller.cpp (squad.lua ATTACK_CAMP_REACH)
 
     // FFXI Offline squad (B5): true while this mate cannot get closer to the one it follows (squad_follow.h)

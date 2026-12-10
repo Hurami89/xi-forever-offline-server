@@ -113,6 +113,30 @@ auto campOf(const CBaseEntity* PTrust, position_t& camp) -> bool
 
 } // namespace
 
+// A spawn list entry whose monster or pet the zone still holds. A character's spawn lists are cleaned when it moves or
+// when the entity despawns while the character is in the zone; a bot that stands still can keep an entry for a pet that
+// is already freed. Only the pointers are compared, so a stale entry is never read. The lookup goes through the viewer, so
+// an instance's monsters are found too. (The targid from the id as zoneutils::GetEntity: a dynamic id is targid + 0x100.)
+auto CTrustController::LiveSpawn(const CBaseEntity* PViewer, const uint32 id, CBaseEntity* PEntity) -> CBaseEntity*
+{
+    const auto targid = [&]
+    {
+        if (id & 0x800)
+        {
+            return static_cast<uint16>((id & 0x7FF) + 0x700);
+        }
+
+        return static_cast<uint16>(id & 0xFFF);
+    }();
+
+    if (PViewer == nullptr || PEntity == nullptr || PViewer->GetEntity(targid, TYPE_MOB | TYPE_PET) != PEntity)
+    {
+        return nullptr;
+    }
+
+    return PEntity;
+}
+
 // FFXI Offline squad (B1, 2026-11-25): the monsters fighting PMaster's party (the player, his party, the mates) within `radius`
 // of `anchor`, nearest first. The rule is squad_threat.h; the monsters looked at are the ones the player can see (his spawn
 // lists), which covers a camp he stands at and every fight a rule can reach.
@@ -194,12 +218,12 @@ auto CTrustController::PartyFoes(CCharEntity* PMaster, const position_t& anchor,
 
     for (const auto& [id, PEntity] : PMaster->SpawnMOBList)
     {
-        consider(PEntity);
+        consider(LiveSpawn(PMaster, id, PEntity));
     }
 
     for (const auto& [id, PEntity] : PMaster->SpawnPETList) // (a monster's pet: allegiance Mob; the players' pets are not)
     {
-        consider(PEntity);
+        consider(LiveSpawn(PMaster, id, PEntity));
     }
 
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b)
@@ -1781,7 +1805,7 @@ auto AttackedByAnyFoe(const CBattleEntity* POwner, const CBattleEntity* PTarget)
 
     for (const auto& [id, PEntity] : PMaster->SpawnMOBList)
     {
-        if (onUs(PEntity))
+        if (onUs(CTrustController::LiveSpawn(PMaster, id, PEntity)))
         {
             return true;
         }
@@ -1789,7 +1813,7 @@ auto AttackedByAnyFoe(const CBattleEntity* POwner, const CBattleEntity* PTarget)
 
     for (const auto& [id, PEntity] : PMaster->SpawnPETList)
     {
-        if (onUs(PEntity))
+        if (onUs(CTrustController::LiveSpawn(PMaster, id, PEntity)))
         {
             return true;
         }
