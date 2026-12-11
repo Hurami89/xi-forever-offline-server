@@ -1436,11 +1436,31 @@ function G.capsMore()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
+-- (Squadmates V2, 2026-12-11) a second caps line: the first one (G.capsMore) is full (REPLY_MAX). The editor reads every
+-- caps line sent before the hello line (squad_editor.lua, 0.4.13).
+function G.capsMore2()
+    local words = {}
+    -- (owner: "invited bots should have the same Gambits functions as a mate-body") botsec1: the Summoner section and the
+    -- WS gear set are offered for the party's bots too (a bot's avatar choice goes through bots_pets.lua, its set is worn
+    -- from what it carries: modules/custom/v2/wsset.lua). Never for you: your own character.
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(rawget(v2, 'wsset')) == 'table' then
+        words[#words + 1] = 'botsec1'
+    end
+
+    return #words > 0 and table.concat(words, ',') or '-'
+end
+
 requests.hello = function(player, w)
     local R = rulesets()
     local more = G.capsMore()
     if more ~= '-' then
         G.reply(player, w[2], 'caps', more)
+    end
+
+    local more2 = G.capsMore2()
+    if more2 ~= '-' then
+        G.reply(player, w[2], 'caps', more2)
     end
 
     G.reply(player, w[2], 'hello', VERSION, R and R.MAX_RULES or 32, MAX_LINE, MAX_CHUNKS, G.caps())
@@ -2104,9 +2124,11 @@ local function smnMate(player, w)
         G.reply(player, w[2], 'err', 'server', 'the Summoner file is missing on the server')
     elseif mate == nil then
         G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
-    elseif mate.entity ~= nil or mate.me or mate.bot then
-        -- (unified gambits, review #68 S1) you and engine-run bots are real characters: the section's avatar switch would
-        -- dismiss their real avatar (S.release -> despawnPet) and then fail to summon. Their Blood Pacts are Rule Set rows.
+    elseif mate.me or (mate.bot and not (rawget(xi, 'v2') and rawget(xi.v2, 'wsset'))) then
+        -- (unified gambits, review #68 S1) you are a real character: the section's avatar switch would dismiss your real
+        -- avatar (S.release -> despawnPet). (Squadmates V2, botsec1) a bot of the party has the section as a mate-body has:
+        -- its choice is stored under its character id, read by bots_pets.lua (smnPrefs), and a fixed avatar is called
+        -- through bots_pets.lua (smnChoose), never through the trust switch.
         G.reply(player, w[2], 'err', 'notmate', 'the Summoner section is for squad mates')
     elseif mate.mjob ~= ((xi.job and xi.job.SMN) or 15) then
         G.reply(player, w[2], 'err', 'notsmn', mate.name .. ' is not a Summoner')
@@ -2526,6 +2548,20 @@ local function replyWx(player, id, Wx, mate)
     local outfit = mate.equip and mate.equip[job] or {}
     local liveLevel = trust and trust:getMainLvl() or (okL and level or 1)
     local _, problems = Wx.check(player, job, set, outfit, liveLevel, nil, mate.id) -- (mate.id: its bag at level 3)
+    -- (botsec1) a bot of the party wears its set from what it carries (nothing is issued to it): a piece it does not carry
+    -- is named here as well as in its player's log at its weapon skill
+    if mate.bot and mate.entity ~= nil then
+        for slot = Wx.FIRST_SLOT, Wx.LAST_SLOT do
+            local itemId = set[slot]
+            if itemId and problems[slot] == nil then
+                local okC, count = pcall(mate.entity.getItemCount, mate.entity, itemId)
+                if okC and (tonumber(count) or 0) == 0 then
+                    problems[slot] = 'it does not carry this: a bot wears its set from its own bags'
+                end
+            end
+        end
+    end
+
     local active = false
     if isTrust(trust) and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
         local okI, info = pcall(SquadWsSetInfo, trust)

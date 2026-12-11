@@ -187,6 +187,45 @@ if type(M.reapplyBodies) == 'function' then
     check(xi.squad.botAway(player, '1') == false, 'P2: the hook without the reapply action changes nothing (other commands)')
 end
 
+-- ---------------------------------------------------------------- botsec1: an invited bot has the same sections
+-- (owner 12-11: invited bots have the same Gambits functions as a mate-body; gambits_member.lua lists the party's bots)
+if type(xi.squad.extraMembers) == 'function' then
+    xi.v2.wsset = {}
+    bot.job = xi.job.SMN
+    bot.carry = { [12500] = 1 }
+    function bot:getItemCount(id) return self.carry[id] or 0 end
+    ask('hello 20')
+    local helloText = ''
+    for _, r in ipairs(REPLIES) do for _, v in ipairs(r) do helloText = helloText .. tostring(v) .. ' ' end end
+    check(helloText:find('botsec1', 1, true) ~= nil, 'botsec1: the server offers the sections for bots (with v2/wsset.lua loaded)')
+
+    ask('smg 21 ' .. BOT_ID)
+    check(first('smn') ~= nil and first('err') == nil, 'botsec1: the Summoner section answers for a bot of the party')
+    SWAPS, Smn.lastOut = {}, 'unset'
+    ask('sms 22 ' .. BOT_ID .. ' 4 1 0 0 0 0 1')
+    check(player.cv['SQUAD_AVATAR_' .. BOT_ID] == 4, 'botsec1: the bot\'s avatar choice is stored under its character id (bots_pets.lua reads it there)')
+    check(Smn.lastOut == nil and #SWAPS == 1 and SWAPS[1].e == bot and SWAPS[1].name == 'GARUDA', 'botsec1: a fixed avatar is called by the bot, never through the trust switch')
+    ask('smg 23 99')
+    check(first('err') and first('err')[3] == 'notmate', 'botsec1: never for your own character')
+
+    Wx.applied = {}
+    ask('wxg 24 ' .. BOT_ID)
+    local probs = {}
+    for _, r in ipairs(REPLIES) do if r[2] == 'wxp' then probs[r[3]] = r[7] end end
+    check(probs[4] == '-', 'botsec1: a set piece the bot carries passes')
+    check(tostring(probs[5]):find('Rare', 1, true) ~= nil, 'botsec1: the set\'s own rules come first (Rare)')
+    Wx.check = function() return {}, {} end
+    ask('wxg 25 ' .. BOT_ID)
+    probs = {}
+    for _, r in ipairs(REPLIES) do if r[2] == 'wxp' then probs[r[3]] = r[7] end end
+    check(tostring(probs[5]):find('does not carry', 1, true) ~= nil, 'botsec1: a piece the bot does not carry is named (nothing is issued to a bot)')
+    ask('wxs 26 ' .. BOT_ID .. ' 4 12500')
+    check(#Wx.applied == 0, 'botsec1: nothing is pushed into a trust ledger for a bot')
+    xi.v2.wsset = nil
+    ask('smg 27 ' .. BOT_ID)
+    check(first('err') and first('err')[3] == 'notmate', 'botsec1: a server without v2/wsset.lua keeps the old refusal')
+end
+
 local sq = readAll(SERVER .. '/modules/custom/lua/squad.lua') or ''
 check(sq:find("xi.squad.botAway(player, arg1, action)", 1, true) ~= nil, 'P2: squad.lua passes the reapply action to the hook')
 local gm = readAll(SERVER .. '/modules/custom/lua/gambits_member.lua') or ''

@@ -14,8 +14,10 @@
 --   * what: armor and accessories only (slots 4-15, as for a mate); a piece it cannot wear now (job, level) or does not
 --     carry is left out and that slot keeps its outfit piece. A piece it does not carry at all is named to its player
 --     once per stay.
--- The set is read under the bot's settings id (xi.v2.member.settingsId): a bot that is not a squad mate's body has none,
--- so nothing changes for it. Only bots: the player's own character (!gambits) is never dressed by the server.
+-- The set is read under the bot's settings id (xi.v2.member.settingsId): a mate-body's card, or an invited bot's own
+-- character id (owner 12-11: invited bots have the same Gambits functions as a mate-body; the editor offers it with the
+-- server capability botsec1). An invited bot is issued nothing: it wears what it carries. A bot nobody gave a set has
+-- none, so nothing changes for it. Only bots: the player's own character (!gambits) is never dressed by the server.
 -----------------------------------
 require('modules/custom/v2/member')
 
