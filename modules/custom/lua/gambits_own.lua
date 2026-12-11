@@ -1594,11 +1594,14 @@ local function pass(player)
             local ok, err = pcall(tickMate, e)
             pcall(function() require('modules/custom/lua/gown_gearview').ensure(e) end)      -- her gear file and gear swaps
             -- (owner 12/10: dressed when called, bare later) the look goes out with the spawn and a client that redraws her from a later
-            -- partial update loses the armor; the server's own resend is sent again every 15 s (harmless when she is dressed)
+            -- partial update loses the armor; the server's own resend goes out 3 times, 10 s apart, after she comes out.
+            -- (owner 12/11) not for ever: each resend makes the client redraw her, which looked like the squad respawning
             pcall(function()
                 ---@diagnostic disable-next-line: undefined-global
-                if SquadRefreshLook ~= nil and e:isAlive() and os.time() - e:getLocalVar('GOWN_LOOK_AT') >= 15 then
+                local sent = e:getLocalVar('GOWN_LOOK_N')
+                if SquadRefreshLook ~= nil and sent < 3 and e:isAlive() and os.time() - e:getLocalVar('GOWN_LOOK_AT') >= 10 then
                     e:setLocalVar('GOWN_LOOK_AT', os.time())
+                    e:setLocalVar('GOWN_LOOK_N', sent + 1)
                     ---@diagnostic disable-next-line: undefined-global
                     SquadRefreshLook(e)
                 end
