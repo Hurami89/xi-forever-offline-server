@@ -60,15 +60,16 @@ local HELP = {
     '  !gown debug | help | version | reload (GM: syntax check, then the server re-runs the engine files without a restart)',
 }
 
-local okH, H = pcall(require, 'modules/custom/lua/gown_common')
-if not okH or type(H) ~= 'table' then
-    print('[gown] error: gown_common did not load: ' .. tostring(H))
-    H = nil
+local okH, loadedH = pcall(require, 'modules/custom/lua/gown_common')
+if not okH or type(loadedH) ~= 'table' then
+    print('[gown] error: gown_common did not load: ' .. tostring(loadedH))
+    loadedH = nil
 end
+local H = loadedH --[[@as table]]
 
 O.H = H
 O.reload = RL
-local host = H ~= nil and H.host or nil
+local host = (H ~= nil and H.host or nil) --[[@as table]]
 
 -- the gambit vocabulary (gown_rows.lua): the data row interpreter and the once-a-second hate service pass. Optional: without it nothing
 -- below runs. (The built-in shared hold rows wait_for_tank and back_off are retired: Squads owns those holds)
@@ -77,6 +78,7 @@ local vocab = (okV and type(V) == 'table') and V or nil
 O.vocab = vocab
 -- SHARED FACTS (gown_facts.lua, read only): identity, effective sub job (support job quest), stats, gear. Without it no sub row runs.
 local okF, FACTS = pcall(require, 'modules/custom/lua/gown_facts')
+---@diagnostic disable-next-line: cast-local-type
 FACTS = (okF and type(FACTS) == 'table') and FACTS or nil
 O.facts = FACTS
 local function effSub(mob, master)
@@ -106,6 +108,7 @@ end
 
 -- the battlefield read and the encounter lists (gown_battle.lua, docs/BATTLEFIELD_GAMBITS.md). Optional: without it no encounter list runs.
 local okBF, BF = pcall(require, 'modules/custom/lua/gown_battle')
+---@diagnostic disable-next-line: cast-local-type
 BF = (okBF and type(BF) == 'table' and vocab ~= nil) and BF or nil
 if BF ~= nil then BF.init({ R = vocab, H = H }) end
 O.battle = BF
@@ -113,6 +116,7 @@ O.battle = BF
 -- the Squad Speaker (gown_speak.lua, docs/SQUAD_SPEAKER.md): the mates speak in party chat from `say` gambit rows. The speech rows are shared by every
 -- job, listed in the Speech tab, all OFF; nothing is said unless one is switched on AND the mate's speech switch is on (`!gown speak <slot> on`).
 local okSP, SPK = pcall(require, 'modules/custom/lua/gown_speak')
+---@diagnostic disable-next-line: cast-local-type
 SPK = (okSP and type(SPK) == 'table') and SPK or nil
 O.speak = SPK
 local SPEECH = {}
@@ -202,7 +206,7 @@ end
 local IDLE_TEXT = '%s: Stopped (still Gambits): follows you, nothing else until you load a Gambit List or turn a Squad Action on'
 local function idleName(player, key)
     local h = getHost()
-    local mate = h ~= nil and h.mateOf(player, key) or nil
+    local mate = (h ~= nil and h.mateOf(player, key) or nil) --[[@as table]]
     local ok, n = pcall(function() return mate:getPacketName() end)
     if mate ~= nil and ok and n ~= nil then return n, mate end
     local slot = h ~= nil and h.slotForId(player, key) or nil
@@ -1592,8 +1596,10 @@ local function pass(player)
             -- (owner 12/10: dressed when called, bare later) the look goes out with the spawn and a client that redraws her from a later
             -- partial update loses the armor; the server's own resend is sent again every 15 s (harmless when she is dressed)
             pcall(function()
+                ---@diagnostic disable-next-line: undefined-global
                 if SquadRefreshLook ~= nil and e:isAlive() and os.time() - e:getLocalVar('GOWN_LOOK_AT') >= 15 then
                     e:setLocalVar('GOWN_LOOK_AT', os.time())
+                    ---@diagnostic disable-next-line: undefined-global
                     SquadRefreshLook(e)
                 end
             end)
@@ -1819,6 +1825,7 @@ readyOnCall = function(player, hh)
         zoneChanged = was ~= 0 and was ~= z
     end)
     for _, e in ipairs(hh.mates(player)) do
+        ---@diagnostic disable-next-line: need-check-nil
         local k = hh.keyOf(e)
         if k ~= nil and k ~= 0 and hh.ownerOf(player, k) == 1 and e:getLocalVar('GOWN_SEEN') == 1 and not isIdle(player, k) then
             -- (recall) an Active mate that is out: remember it, so a recall (owner KO'd, !squad call all, zone recall) brings her back Active
@@ -1871,6 +1878,7 @@ idleHold = function(player)
     if hh == nil then return end
     pcall(readyOnCall, player, hh)
     for _, e in ipairs(hh.mates(player)) do
+        ---@diagnostic disable-next-line: need-check-nil
         local k = hh.keyOf(e)
         if hh.ownerOf(player, k) ~= 0 and isIdle(player, k) then
             if e:getLocalVar('GOWN_AAOFF') ~= 1 then meleeOffInPlace(e) end
@@ -1974,7 +1982,8 @@ end
 -- (owner 12/08: "the bard range is the biggest problem") Squads gives every squad Bard a 26 yalm buff song radius (scripts/combat/basic/magic_aoe.lua). A Bard
 -- Gambits runs keeps the retail radius, so her three songs can be split: March to all, Minuet to the melee, Ballad to the casters.
 m:addOverride('xi.combat.magicAoE.calculateTypeAndRadius', function(caster, spell)
-    local res = super(caster, spell)
+    ---@diagnostic disable-next-line: redundant-parameter
+    local res = super(caster, spell) --[[@as table]]
     local ok, own = pcall(function()
         if spell:getSpellGroup() ~= xi.magic.spellGroup.SONG or spell:getAoE() ~= xi.magic.aoe.PIANISSIMO then return nil end
         if not caster:isTrust() or (res[1] ~= xi.magic.aoe.RADIAL) or not H.ownedMark(caster) then return nil end
@@ -2015,6 +2024,7 @@ function O.logPlayerWs(player)
 end
 
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
+    ---@diagnostic disable-next-line: redundant-parameter
     super(player, firstLogin, zoning)
     O.hookWorld()
     O.logPlayerWs(player)
@@ -3988,6 +3998,7 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
                 local hh = getHost()
                 local n = 0
                 for _, e in ipairs(hh ~= nil and hh.mates(player) or {}) do
+                    ---@diagnostic disable-next-line: need-check-nil
                     local k = hh.keyOf(e)
                     if k ~= nil and k ~= 0 and (player:getCharVar('GOWN_ACTSNAP_' .. tostring(k)) or 0) ~= 0 then player:setCharVar('GOWN_ACTSNAP_' .. tostring(k), 0) n = n + 1 end
                 end
