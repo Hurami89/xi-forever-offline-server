@@ -2067,7 +2067,13 @@ function R.command(player, squad, slotArg, choiceArg, deps)
 
     if choice == 'off' or choice == 'none' or choice == '0' then
         R.select(player, mate.id, mate.mjob, nil)
-        say(player, string.format('%s uses its %s job rules again. Call it again to apply (Apply now).', mate.name, jobName))
+        if (tonumber(player:getCharVar('ADDON_OWN_' .. mate.id)) or 0) > 0 then   -- SQUAD_GUARD v1 ruleset_off: only a mate an add-on already owns
+            player:setCharVar('ADDON_OWN_' .. mate.id, 2)   -- 2 = an add-on owns her, no rules: she does nothing (gambits_own.lua)
+            say(player, string.format('%s does nothing now: the add-on has no rules for her. Call her again to apply (Apply now).', mate.name))
+        else
+            local stockLine = string.format('%s uses its %s job rules again. Call it again to apply (Apply now).', mate.name, jobName)
+            say(player, stockLine)
+        end
         return
     end
 

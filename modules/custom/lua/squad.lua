@@ -1222,6 +1222,7 @@ end
 
 -- puts the camp (or no camp) on one mate
 local function campApply(player, trust)
+    -- (2026-12-09) also on a mate Gambits runs: the camp is Squads' spot (Gambits reads it, and yields to the pull)
     local c = camps[player:getID()]
     if c ~= nil and c.zone == player:getZoneID() then
         trust:setLocalVar('SQUAD_CAMP_X', campEncode(c.x))
@@ -2243,6 +2244,7 @@ end
 
 -- once a second (from the mates' ticks): the puller's next pull, when the camp is quiet and everyone is ready
 local function campTick(mob)
+    -- (2026-12-09) any mate's tick runs the camp, a Gambits mate's too: with only those out, nobody else would
     local player = mob:getMaster()
     if player == nil or player:getObjType() ~= xi.objType.PC then
         return
@@ -3221,6 +3223,35 @@ end
 
 local chatOutCount = chatCountLines()
 
+-- (2026-12-09) the AI's lines leave with the client's own auto-translate phrases when gown_at.lua (Gambits) is there;
+-- without it, or with "!gown speak at off", the plain line. Names of the party are never turned.
+-- A field of xi.squad: no room for more file-level locals.
+xi.squad.atLine = function(player, text, mate)
+    local ok, wire = pcall(function()
+        local AT = require('modules/custom/lua/gown_at')
+        if player:getCharVar('GOWN_SPK_NOAT') == 1 then
+            return text
+        end
+
+        local protect = { mate, player:getName() }
+        pcall(function()
+            for _, member in pairs(player:getPartyWithTrusts() or {}) do
+                protect[#protect + 1] = member:getPacketName()
+                protect[#protect + 1] = member:getName()
+            end
+        end)
+
+        return (AT.apply(text, { protect = protect }))
+    end)
+
+    -- a phrase is six bytes, so a short name makes the line longer: past the sidecar's own length it stays plain
+    if ok and type(wire) == 'string' and #wire <= 150 then
+        return wire
+    end
+
+    return text
+end
+
 local function chatRead(player)
     if not CHAT_ACTIVE then
         return
@@ -3267,8 +3298,9 @@ local function chatRead(player)
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
-            player:printToPlayer(text, channel, mate)
-            squadPartyEcho(player, text, channel, mate)
+            local wire = xi.squad.atLine(player, text, mate)
+            player:printToPlayer(wire, channel, mate)
+            squadPartyEcho(player, wire, channel, mate)
             print(string.format('[squad] chat %s: %s', mate, text))
         elseif kind == 'NOTE' and text ~= '' then
             player:printToPlayer('[Squad] ' .. text)
@@ -4722,7 +4754,7 @@ local function callMate(player, mate, opts)
             resyncSquad(mobArg)
         end
         -- (Jon Tanta, 2026-11-21) SQUAD_IDLE (trust_controller.cpp): a mate the player has stopped gets no built-in Thief positioning
-        if squadThiefTick ~= nil and mobArg:getLocalVar('ADDON_OWNED') == 0 and mobArg:getLocalVar('SQUAD_IDLE') == 0 and mobArg:isAlive() and mobArg:getMaster() ~= nil then
+        if squadThiefTick ~= nil and mobArg:getLocalVar('GAMBITS_OWNED') == 0 and mobArg:getLocalVar('ADDON_OWNED') == 0 and mobArg:getLocalVar('SQUAD_IDLE') == 0 and mobArg:isAlive() and mobArg:getMaster() ~= nil then
             pcall(squadThiefTick, mobArg)
         end
         -- SQUAD_SEAM v2 begin sr_tick
@@ -4732,7 +4764,10 @@ local function callMate(player, mate, opts)
         -- SQUAD_SEAM v2 end sr_tick
         -- SQUAD_SEAM v1 (team tick): an add-on owns this mate, so Squads' spacing (TRUST_DISTANCE), chain and ext chain stay off it
         if mobArg:getLocalVar('ADDON_OWNED') == 0 then
-            squadTeamTick(mobArg) -- (spacing and the skillchain wait, once a second)
+            -- GAMBITS_SEAM v1 (team tick): Gambits owns this mate, so Squads' spacing (TRUST_DISTANCE), chain and ext chain stay off it
+            if mobArg:getLocalVar('GAMBITS_OWNED') == 0 then
+                squadTeamTick(mobArg) -- (spacing and the skillchain wait, once a second)
+            end
         end
         chatTick(mobArg)
         if type(xi.squad.pack) == 'table' then
@@ -5849,6 +5884,7 @@ function SQUAD_IDLEFUN.emote(mob, list)
 end
 
 function SQUAD_IDLEFUN.tick(mob, master)
+    -- (2026-12-09) idle emotes, /sit and the group around you are personality: they run for a mate Gambits runs too
     if master == nil or master:getObjType() ~= xi.objType.PC or not mob:isAlive() then
         return
     end
@@ -5860,7 +5896,13 @@ function SQUAD_IDLEFUN.tick(mob, master)
     SQUAD_IDLEFUN.ringTick(master, now, stillAt, stillFor)
 
     -- this mate in the ring: from its own moment on, while the ring is on (the map server reads the mate's SQUAD_RING)
-    if master:getLocalVar('SQUAD_RING') > now and now >= SQUAD_IDLEFUN.joinAt(mob, now, stillAt, false) then
+    -- GAMBITS_SEAM v1 (move gate): idlefun_ring. A mate Gambits runs never walks for the ring in a fight, or while Gambits
+    -- holds it for its own walk (SQUAD_IDLE): it is out of the ring at once
+    if mob:getLocalVar('ADDON_OWNED') + mob:getLocalVar('GAMBITS_OWNED') ~= 0 and
+        (mob:getLocalVar('SQUAD_IDLE') ~= 0 or SQUAD_F18.partyFighting(master))
+    then
+        mob:setLocalVar('SQUAD_RING', 0)
+    elseif master:getLocalVar('SQUAD_RING') > now and now >= SQUAD_IDLEFUN.joinAt(mob, now, stillAt, false) then
         if mob:getLocalVar('SQUAD_RING') <= now or mob:getLocalVar('SQUAD_RING_PICK_FOR') ~= stillAt then
             mob:setLocalVar('SQUAD_RING_PICK_FOR', stillAt)
             mob:setLocalVar('SQUAD_RING_SINCE', now)
@@ -6011,8 +6053,19 @@ restTick = function(mob)
         return
     end
 
+    -- GAMBITS_SEAM v1 (move gate): rest_tick. A mate Gambits runs still rests between fights (Gambits' own rest line leaves
+    -- that to this tick), but never in a fight: that time is Gambits'
+    local owned = mob:getLocalVar('ADDON_OWNED') + mob:getLocalVar('GAMBITS_OWNED') ~= 0
+    if owned and SQUAD_F18.partyFighting(master) then
+        if mob:getAnimation() == xi.animation.HEALING then
+            mob:setAnimation(xi.animation.NONE)
+        end
+
+        return
+    end
+
     -- (F18) resting while the party fights comes first; when it is not on, everything below is as before
-    if SQUAD_F18.tick(mob, master, campHere) then
+    if not owned and SQUAD_F18.tick(mob, master, campHere) then
         return
     end
 
@@ -9204,7 +9257,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_POS_' .. mate.id, choice)
         local live = summonedMate(player, mate.id)
         if live ~= nil then
-            live:setLocalVar('SQUAD_POSITION', choice)
+            if live:getLocalVar('ADDON_OWNED') + live:getLocalVar('GAMBITS_OWNED') == 0 then -- GAMBITS_SEAM v1 (move gate)
+                live:setLocalVar('SQUAD_POSITION', choice)
+            end
         end
         say(player, string.format('%s %s.', mate.name, ({ [0] = 'stands where its job usually stands',
             'stands behind the monster in a fight', 'stands right behind the monster, on your side of it, in a fight (your Trick Attack partner: stand behind the monster)',
@@ -10227,6 +10282,13 @@ local function squadSpawn(mob)
             return true
         end
 
+        -- GAMBITS_SEAM v1 (spawn_norules): a job Squads has no rules for (SCH, DNC, RUN, GEO ...) is still marked owned when Gambits owns the mate
+        local gambitsMasterNoRules = mob:getMaster()
+        if gambitsMasterNoRules ~= nil and mob:getLocalVar('SQUAD_ID') ~= 0 and (gambitsMasterNoRules:getCharVar('GAMBITS_OWN_' .. mob:getLocalVar('SQUAD_ID')) or 0) > 0 then
+            mob:setLocalVar('GAMBITS_OWNED', 1)
+            return true
+        end
+
         return false
     end
 
@@ -10234,6 +10296,13 @@ local function squadSpawn(mob)
     local addonMaster = mob:getMaster()
     if addonMaster ~= nil and mob:getLocalVar('SQUAD_ID') ~= 0 and (addonMaster:getCharVar('ADDON_OWN_' .. mob:getLocalVar('SQUAD_ID')) or 0) > 0 then
         mob:setLocalVar('ADDON_OWNED', 1)
+        return true
+    end
+
+    -- GAMBITS_SEAM v1 (spawn): Gambits owns this mate (charvar GAMBITS_OWN_<slot> > 0 on its master): Squads builds nothing for it
+    local gambitsMaster = mob:getMaster()
+    if gambitsMaster ~= nil and mob:getLocalVar('SQUAD_ID') ~= 0 and (gambitsMaster:getCharVar('GAMBITS_OWN_' .. mob:getLocalVar('SQUAD_ID')) or 0) > 0 then
+        mob:setLocalVar('GAMBITS_OWNED', 1)
         return true
     end
 
@@ -11215,5 +11284,8 @@ SQUAD_SEAM_V1 = { version = 1 }
 -- (UI milestone, SV-1) this squad.lua has "!squad reapply <slot>"; gambits_squad.lua reports it to the Gambits editor
 -- (hello, capability reapply1) only when this is set and the map server has SquadDismissMate
 xi.squad.reapplySlot = true
+
+-- GAMBITS_SEAM v1 (handshake): set once, only after the whole file loaded; Gambits reads it to know its hooks survived
+GAMBITS_SEAM = { version = 1 }
 
 return m

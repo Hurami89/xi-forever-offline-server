@@ -281,6 +281,8 @@ custom/lua/bots_live_quests.lua
 custom/lua/bots_live_turnins.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
+# Gambits Revamped: runs only the squad mates a player hands to it. Delete this line to turn it off.
+custom/lua/gambits_own.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.
 custom/lua/squad_reload.lua
 

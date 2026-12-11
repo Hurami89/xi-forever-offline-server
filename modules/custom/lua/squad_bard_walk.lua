@@ -222,6 +222,73 @@ local function pickGroup(bard, others)
     return grp
 end
 
+-- the walk of ONE bard to her song spot (shared by the retired always-on walk below and the Squads opt-in walk, W.squads): the spot and the song reach come from
+-- W.spot / W.reachSpot, the sticky spot, the cast gate and the log are the same. `holdOn(bard, true)` is what keeps the stock controller off her while she walks.
+local function walkOne(player, bard, party, foe, holdOn)
+    local others = {}
+    for _, e in ipairs(party) do
+        if e ~= bard and e:isAlive() then others[#others + 1] = e end
+    end
+
+    local grp = pickGroup(bard, others)
+    local s = W.spot(bard, others, foe, grp)
+    if s ~= nil then
+        -- sticky: keep the spot she already has unless the new one is far from it (C.retarget yalms)
+        -- or the foe changed. Stops her chasing a point that drifts as the party shuffles.
+        local kx, kz = bard:getLocalVar('SQUAD_BW_SX') / 10, bard:getLocalVar('SQUAD_BW_SZ') / 10
+        local kf = bard:getLocalVar('SQUAD_BW_FOE')
+        if bard:getLocalVar('SQUAD_BW_HAS') == 1 and kf == foe:getID() and flat({ x = kx, z = kz }, s) < C.retarget then
+            s = { x = kx, z = kz }
+        else
+            bard:setLocalVar('SQUAD_BW_HAS', 1)
+            bard:setLocalVar('SQUAD_BW_SX', math.floor(s.x * 10))
+            bard:setLocalVar('SQUAD_BW_SZ', math.floor(s.z * 10))
+            bard:setLocalVar('SQUAD_BW_FOE', foe:getID())
+        end
+
+        holdOn(bard, true)
+        local me = bard:getPos()
+        local togo = flat(me, s)
+        if togo > C.arrive + 2 then castGate(bard, false) elseif togo <= C.arrive then castGate(bard, true) end
+        if togo > C.arrive then
+            pcall(function()
+                if xi.navguard then xi.navguard.pathTo(bard, s.x, me.y, s.z) else bard:pathTo(s.x, me.y, s.z) end
+            end)
+        end
+
+        -- one log line every 5 s (xi_map.log): where everyone is, so a wrong spot can be read afterwards
+        if os.time() - bard:getLocalVar('SQUAD_BW_LOG') >= 5 then
+            bard:setLocalVar('SQUAD_BW_LOG', os.time())
+            local fp = foe:getPos()
+            local parts = {}
+            for _, e in ipairs(others) do
+                local q = e:getPos()
+                parts[#parts + 1] = string.format('%s(job %d) %.0f,%.0f d_foe %.0f', e:getPacketName(), e:getMainJob(), q.x, q.z, flat(q, fp))
+            end
+
+            print(string.format('[bard walk] %s group %d at %.0f,%.0f  spot %.0f,%.0f (%.1f to go)  foe %.0f,%.0f  party: %s',
+                bard:getPacketName(), grp, me.x, me.z, s.x, s.z, togo, fp.x, fp.z, table.concat(parts, '; ')))
+        end
+
+        -- is something else moving her? she should close in on the spot; if not for `stuck` passes, say so
+        local last = bard:getLocalVar('SQUAD_BW_LAST')
+        local now = togo * 10
+        if togo > C.arrive and last ~= 0 and now >= last - 3 then
+            bard:setLocalVar('SQUAD_BW_STUCK', bard:getLocalVar('SQUAD_BW_STUCK') + 1)
+        else
+            bard:setLocalVar('SQUAD_BW_STUCK', 0)
+        end
+
+        bard:setLocalVar('SQUAD_BW_LAST', math.floor(now))
+        if W.debug then -- (2026-11-22, Meli, PTgamerguy: the NOT MOVING line showed without !bard debug)
+            player:printToPlayer(string.format('[bard] %s -> %.0f,%.0f  %.1f yalms to go%s', bard:getPacketName(), s.x, s.z, togo,
+                bard:getLocalVar('SQUAD_BW_STUCK') >= C.stuck
+                    and string.format('  NOT MOVING (TRUST_DISTANCE=%s, idle=%s): wall, or something else is moving her',
+                        tostring(bard:getMobMod(xi.mobMod.TRUST_DISTANCE)), tostring(bard:getLocalVar('SQUAD_IDLE'))) or ''))
+        end
+    end
+end
+
 local function step(player)
     local foe = player:isEngaged() and player:getTarget() or nil
     local party = {}
@@ -230,75 +297,14 @@ local function step(player)
 
     for _, bard in ipairs(party) do
         if bard:getObjType() == xi.objType.TRUST and bard:getLocalVar('SQUAD_ID') ~= 0 and bard:getMainJob() == BRD then
-            if foe == nil or not bard:isAlive() or bard:getZoneID() ~= player:getZoneID() or bard:getLocalVar('SQUAD_ACT_OFF') == 1 or (tonumber(player:getCharVar('ADDON_OWN_' .. bard:getLocalVar('SQUAD_ID'))) or 0) > 0 then -- SQUAD_GUARD v1 bard_walk_gate
+            if foe == nil or not bard:isAlive() or bard:getZoneID() ~= player:getZoneID() or bard:getLocalVar('SQUAD_ACT_OFF') == 1 or (tonumber(player:getCharVar('ADDON_OWN_' .. bard:getLocalVar('SQUAD_ID'))) or 0) > 0 then
                 hold(bard, false)
                 castGate(bard, true)
                 bard:setLocalVar('SQUAD_BW_HAS', 0)
                 bard:setLocalVar('SQUAD_BW_LAST', 0)
                 bard:setLocalVar('SQUAD_BW_STUCK', 0)
             else
-                local others = {}
-                for _, e in ipairs(party) do
-                    if e ~= bard and e:isAlive() then others[#others + 1] = e end
-                end
-
-                local grp = pickGroup(bard, others)
-                local s = W.spot(bard, others, foe, grp)
-                if s ~= nil then
-                    -- sticky: keep the spot she already has unless the new one is far from it (C.retarget yalms)
-                    -- or the foe changed. Stops her chasing a point that drifts as the party shuffles.
-                    local kx, kz = bard:getLocalVar('SQUAD_BW_SX') / 10, bard:getLocalVar('SQUAD_BW_SZ') / 10
-                    local kf = bard:getLocalVar('SQUAD_BW_FOE')
-                    if bard:getLocalVar('SQUAD_BW_HAS') == 1 and kf == foe:getID() and flat({ x = kx, z = kz }, s) < C.retarget then
-                        s = { x = kx, z = kz }
-                    else
-                        bard:setLocalVar('SQUAD_BW_HAS', 1)
-                        bard:setLocalVar('SQUAD_BW_SX', math.floor(s.x * 10))
-                        bard:setLocalVar('SQUAD_BW_SZ', math.floor(s.z * 10))
-                        bard:setLocalVar('SQUAD_BW_FOE', foe:getID())
-                    end
-
-                    hold(bard, true)
-                    local me = bard:getPos()
-                    local togo = flat(me, s)
-                    if togo > C.arrive + 2 then castGate(bard, false) elseif togo <= C.arrive then castGate(bard, true) end
-                    if togo > C.arrive then
-                        pcall(function()
-                            if xi.navguard then xi.navguard.pathTo(bard, s.x, me.y, s.z) else bard:pathTo(s.x, me.y, s.z) end
-                        end)
-                    end
-
-                    -- one log line every 5 s (xi_map.log): where everyone is, so a wrong spot can be read afterwards
-                    if os.time() - bard:getLocalVar('SQUAD_BW_LOG') >= 5 then
-                        bard:setLocalVar('SQUAD_BW_LOG', os.time())
-                        local fp = foe:getPos()
-                        local parts = {}
-                        for _, e in ipairs(others) do
-                            local q = e:getPos()
-                            parts[#parts + 1] = string.format('%s(job %d) %.0f,%.0f d_foe %.0f', e:getPacketName(), e:getMainJob(), q.x, q.z, flat(q, fp))
-                        end
-
-                        print(string.format('[bard walk] %s group %d at %.0f,%.0f  spot %.0f,%.0f (%.1f to go)  foe %.0f,%.0f  party: %s',
-                            bard:getPacketName(), grp, me.x, me.z, s.x, s.z, togo, fp.x, fp.z, table.concat(parts, '; ')))
-                    end
-
-                    -- is something else moving her? she should close in on the spot; if not for `stuck` passes, say so
-                    local last = bard:getLocalVar('SQUAD_BW_LAST')
-                    local now = togo * 10
-                    if togo > C.arrive and last ~= 0 and now >= last - 3 then
-                        bard:setLocalVar('SQUAD_BW_STUCK', bard:getLocalVar('SQUAD_BW_STUCK') + 1)
-                    else
-                        bard:setLocalVar('SQUAD_BW_STUCK', 0)
-                    end
-
-                    bard:setLocalVar('SQUAD_BW_LAST', math.floor(now))
-                    if W.debug then -- (2026-11-22, Meli, PTgamerguy: the NOT MOVING line showed without !bard debug)
-                        player:printToPlayer(string.format('[bard] %s -> %.0f,%.0f  %.1f yalms to go%s', bard:getPacketName(), s.x, s.z, togo,
-                            bard:getLocalVar('SQUAD_BW_STUCK') >= C.stuck
-                                and string.format('  NOT MOVING (TRUST_DISTANCE=%s, idle=%s): wall, or something else is moving her',
-                                    tostring(bard:getMobMod(xi.mobMod.TRUST_DISTANCE)), tostring(bard:getLocalVar('SQUAD_IDLE'))) or ''))
-                    end
-                end
+                walkOne(player, bard, party, foe, hold)
             end
         end
     end
@@ -310,6 +316,105 @@ end
 -- is always run by Gambits (a Rule Set or the job's rules), and her songs reach 20 yalms (2026-11-28): she moves like any
 -- other mage now, by its Range setting. The file stays loaded only for the Revamped guard and the tests; nothing starts it.
 W.retired = true
+
+-----------------------------------
+-- SQUADS BARD WALK (OWN_MOVE v1, step 5): the same walk for a stock-Squads bard (no Gambits owner). Off by default; the Squads Bard setting is
+-- `!bard spot on` (char var SQUAD_BARD_SPOT = 1). The always-on walk above stays retired.
+-- How it stays out of the stock controller's way, with no engine change: while the walk-and-sing step runs (a fight, the bard alive, the setting on, not
+-- Actions OFF, not !idle on) the bard gets SQUAD_IDLE = 1 (trust_controller.cpp returns before follow, engage, camp ring, flank and position for her;
+-- her Gambits rules, i.e. her songs, and Lua movement still run) and this pass paths her to the spot. SQUAD_BW_IDLE = 1 marks that WE set it, so the
+-- release gives it back only then (a player's own !idle on / Actions OFF is never touched). It is re-asserted every pass (the idle and actions modules
+-- write the same var, but only when their own switch changes) and let go the moment the fight, her life, the setting or the zone ends. The spot and
+-- the song reach are W.spot / W.reachSpot (the one place both walks read); her cast gate is the shared castGate (walk first, then sing).
+-- Never for a mate Gambits owns (GAMBITS_OWNED / ADDON_OWNED, or ADDON_OWN_<slot> / GAMBITS_OWN_<slot> on the master): that is Gambits' Bard walk.
+-----------------------------------
+W.squads = W.squads or {}
+local S = W.squads
+S.every = 1000
+
+local function ownedByAddon(player, bard)
+    if (bard:getLocalVar('GAMBITS_OWNED') or 0) ~= 0 or (bard:getLocalVar('ADDON_OWNED') or 0) ~= 0 then return true end
+    local id = bard:getLocalVar('SQUAD_ID')
+    return (tonumber(player:getCharVar('ADDON_OWN_' .. id)) or 0) > 0 or (tonumber(player:getCharVar('GAMBITS_OWN_' .. id)) or 0) > 0
+end
+
+function S.enabled(player)
+    return player ~= nil and tonumber(player:getCharVar('SQUAD_BARD_SPOT')) == 1
+end
+
+-- SQUAD_IDLE while the step runs; returns true when it is held by us now
+local function idleHold(bard, on)
+    local marked = bard:getLocalVar('SQUAD_BW_IDLE') == 1
+    if on then
+        if marked then
+            if bard:getLocalVar('SQUAD_IDLE') ~= 1 then bard:setLocalVar('SQUAD_IDLE', 1) end
+            return true
+        end
+
+        if bard:getLocalVar('SQUAD_IDLE') ~= 0 then return false end   -- someone else's idle (!idle on, Actions OFF): not ours to walk her
+        bard:setLocalVar('SQUAD_IDLE', 1)
+        bard:setLocalVar('SQUAD_BW_IDLE', 1)
+        return true
+    elseif marked then
+        bard:setLocalVar('SQUAD_BW_IDLE', 0)
+        bard:setLocalVar('SQUAD_IDLE', 0)
+    end
+
+    return false
+end
+S.idleHold = idleHold
+
+local function release(bard)
+    idleHold(bard, false)
+    castGate(bard, true)
+    bard:setLocalVar('SQUAD_BW_HAS', 0)
+    bard:setLocalVar('SQUAD_BW_LAST', 0)
+    bard:setLocalVar('SQUAD_BW_STUCK', 0)
+end
+
+function S.step(player)
+    local on = S.enabled(player)
+    local foe = on and player:isEngaged() and player:getTarget() or nil
+    local party = {}
+    local ok, all = pcall(function() return player:getPartyWithTrusts() end)
+    for _, e in pairs(ok and all or {}) do party[#party + 1] = e end
+
+    for _, bard in ipairs(party) do
+        if bard:getObjType() == xi.objType.TRUST and bard:getLocalVar('SQUAD_ID') ~= 0 and bard:getMainJob() == BRD and not ownedByAddon(player, bard) then
+            if foe == nil or not bard:isAlive() or bard:getZoneID() ~= player:getZoneID() or bard:getLocalVar('SQUAD_ACT_OFF') == 1
+                or bard:getLocalVar('SQUAD_BW_FORCE') == 3 or player:getCharVar('SQUAD_IDLE_ALL') == 1 then
+                release(bard)
+            elseif idleHold(bard, true) then
+                walkOne(player, bard, party, foe, function() end)    -- SQUAD_IDLE is the hold: no NO_MOVE mobmod is written
+            end
+        end
+    end
+end
+
+local function squadsLoop(player)
+    if player == nil or not S.enabled(player) then
+        -- the setting went off: let every bard we held go, once
+        if player ~= nil and player:getLocalVar('SQUAD_BS_HELD') == 1 then
+            player:setLocalVar('SQUAD_BS_HELD', 0)
+            pcall(S.step, player)
+        end
+
+        return
+    end
+
+    player:setLocalVar('SQUAD_BS_RUN', os.time())
+    player:setLocalVar('SQUAD_BS_HELD', 1)
+    pcall(S.step, player)
+    player:timer(S.every, squadsLoop)
+end
+S.loop = squadsLoop
+
+function S.ensure(player)
+    if S.enabled(player) and os.time() - player:getLocalVar('SQUAD_BS_RUN') > 3 then
+        player:timer(S.every, squadsLoop)
+    end
+end
+
 
 -- start the walking loop for this player (once). `!bard off` sets the var to 2: stays off until `!bard on`.
 function W.ensure(player)
@@ -339,6 +444,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     super(player, firstLogin, zoning)
     player:timer(5000, function(playerArg)
         W.ensure(playerArg)
+        S.ensure(playerArg)
     end)
 end)
 
@@ -347,7 +453,19 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
         local command = { cmdprops = { permission = 0, parameters = 's' } }
         command.onTrigger = function(player, arg)
             local word = string.lower(string.match(tostring(arg or ''), '^%s*(%S*)') or '')
-            if W.retired then
+            if word == 'spot' then
+                -- (OWN_MOVE v1) the Squads bard walk: `!bard spot on | off` (default off)
+                local v = string.lower(string.match(tostring(arg or ''), '^%s*%S+%s+(%S+)') or '')
+                if v == 'on' then
+                    player:setCharVar('SQUAD_BARD_SPOT', 1)
+                    S.ensure(player)
+                elseif v == 'off' then
+                    player:setCharVar('SQUAD_BARD_SPOT', 0)
+                    pcall(S.loop, player)
+                end
+
+                player:printToPlayer('[bard] spot walk ' .. (S.enabled(player) and 'ON' or 'off') .. '   (!bard spot on | off)')
+            elseif W.retired then
                 -- (2026-12-04) retired: release any bard still held from before, and say where the bard's place comes from now
                 pcall(function()
                     for _, e in pairs(player:getPartyWithTrusts()) do
