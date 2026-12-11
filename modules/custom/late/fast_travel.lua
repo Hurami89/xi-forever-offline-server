@@ -536,7 +536,7 @@ local function homepointMenu(player, npc, index)
 end
 
 -- (2026-11-28, Jaymz: "HP's in dungeons full heal the player, but not the squad") a Home Point's full heal also heals
--- your squad mates (and other trusts) standing near you.
+-- your squad mates (and other trusts) standing near you, and (2026-12-11) the bot players in your party.
 local function healSquadAt(player)
     local ok, members = pcall(function() return player:getPartyWithTrusts() end)
     if not ok or type(members) ~= 'table' then
@@ -545,7 +545,10 @@ local function healSquadAt(player)
 
     for _, trust in pairs(members) do
         pcall(function()
-            if trust:isTrust() and trust:isAlive() and trust:getZoneID() == player:getZoneID() and player:checkDistance(trust) <= 30 then
+            -- (2026-12-11, Squadmates V2) and the bot players in your party (a squad mate's character body, an invited bot)
+            local helper = trust:isTrust() or (trust:getObjType() == xi.objType.PC and trust:getID() ~= player:getID() and
+                BotIsBot ~= nil and BotIsBot(trust:getID()))
+            if helper and trust:isAlive() and trust:getZoneID() == player:getZoneID() and player:checkDistance(trust) <= 30 then
                 trust:addHP(trust:getMaxHP())
                 trust:addMP(trust:getMaxMP())
             end

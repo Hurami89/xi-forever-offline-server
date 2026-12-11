@@ -31,11 +31,25 @@ local function weightOf(entity)
     return 2
 end
 
+-- (2026-12-11, Squadmates V2) who stands in for the other players at a door: your squad mates out as Trusts, and the bot
+-- players in your party (a squad mate's character body is one of them, and so is an invited bot, as at the Horutoto
+-- portal below). A real player in your party steps on plates and pulls levers by themselves.
+local function helpsAtDoor(player, member)
+    if member:getID() == player:getID() then
+        return false
+    end
+
+    if member:getObjType() == xi.objType.TRUST then
+        return member:getMaster() ~= nil and member:getMaster():getID() == player:getID()
+    end
+
+    return member:getObjType() == xi.objType.PC and BotIsBot ~= nil and BotIsBot(member:getID())
+end
+
 local function matesWeight(player)
     local total = 0
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:isAlive() and member:getMaster() ~= nil and
-            member:getMaster():getID() == player:getID() and player:checkDistance(member) <= MATE_RANGE then
+        if helpsAtDoor(player, member) and member:isAlive() and player:checkDistance(member) <= MATE_RANGE then
             total = total + weightOf(member)
         end
     end
@@ -111,14 +125,13 @@ m:addOverride('xi.zones.Windurst_Waters.npcs.Churano-Shurano.onTrade', function(
     end
 end)
 
--- Garlaige Citadel Banishing Gates: squad mates pull the other levers
+-- Garlaige Citadel Banishing Gates: squad mates and bot players in your party pull the other levers
 local LEVER_MATE_RANGE = 80 -- yalms: mates this close to you run to the other levers (gate #2's levers are ~100 apart)
 
 local function leverMates(player)
     local count = 0
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:isAlive() and member:getMaster() ~= nil and
-            member:getMaster():getID() == player:getID() and player:checkDistance(member) <= LEVER_MATE_RANGE then
+        if helpsAtDoor(player, member) and member:isAlive() and player:checkDistance(member) <= LEVER_MATE_RANGE then
             count = count + 1
         end
     end

@@ -22,7 +22,7 @@ if not listOk or type(questList) ~= 'table' then
     questList = {}
 end
 
--- The summoned mates in the player's party (not the player)
+-- The summoned mates in the player's party (not the player): Trusts, and (Squadmates V2) your squad mates' character bodies
 local function matesOf(player)
     local mates = {}
     local party = player:getPartyWithTrusts()
@@ -33,11 +33,19 @@ local function matesOf(player)
     local selfId = player:getID()
     for _, member in ipairs(party) do
         if member:getID() ~= selfId then
-            local ok, isTrust = pcall(function()
-                return member:getObjType() == xi.objType.TRUST
+            -- (2026-12-11, Squadmates V2) a squad mate out as a Trust, or the character body of one of YOUR squad mates
+            -- (xi.v2.member.heldBy: whose it is). An invited bot does its own artifact quests (bots_jobs.lua).
+            local ok, isMate = pcall(function()
+                if member:getObjType() == xi.objType.TRUST then
+                    return true
+                end
+
+                local v2 = rawget(xi, 'v2')
+                return type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.heldBy) == 'function' and
+                    v2.member.heldBy(member) == selfId
             end)
 
-            if not ok or isTrust then
+            if not ok or isMate then
                 mates[#mates + 1] = member
             end
         end
