@@ -8166,7 +8166,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- The Squad menu's "Apply now": the mates who are out come back with their new settings (no cooldown)
     -- (unified gambits) !squad reapply <bot|me|99|100+>: an engine-run member builds its rules again at once (it is not called)
     if
-        action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1))
+        action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1, action)) -- (V2 parity P2: a mate-body's card)
     then
         return
     end

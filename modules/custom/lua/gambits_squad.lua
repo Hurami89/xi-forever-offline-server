@@ -1136,7 +1136,42 @@ local function mateOut(player, mateId)
         end
     end
 
+    -- (Squadmates V2, 2026-12-11, parity P1) the mate-body playing this card: the card's settings live under the card id
+    -- (xi.v2.member.settingsId), so step 2 never found it and the editor took the mate for "not out". In the player's
+    -- zone, as a called mate is. Callers that act on a trust only ask isTrust.
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.settingsId) == 'function' then
+        for _, member in pairs(player:getParty() or {}) do
+            if
+                member:getID() ~= player:getID() and
+                member:getObjType() ~= xi.objType.TRUST and
+                member:getZoneID() == player:getZoneID() and
+                v2.member.settingsId(member, player) == mateId
+            then
+                return member
+            end
+        end
+    end
+
     return nil
+end
+
+-- (parity P1) a squad-mate trust (true) or a mate-body (false): the trust-only calls (its WS set ledger, its avatar switch)
+local function isTrust(entity)
+    return entity ~= nil and entity:getObjType() == xi.objType.TRUST
+end
+
+-- (parity P6) the Summoner section's avatar choice: a trust takes it at once in squad_summoner.lua; a mate-body calls the
+-- fixed avatar now through bots_pets.lua (Keep, None and Auto it settles itself between pulls and at its next fight)
+local function smnChoose(player, Smn, mate, avatar, out)
+    local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
+    Smn.setChoice(player, mate.id, mate.name, avatar ~= 0 and avatar or nil, (avatar ~= Smn.KEEP and isTrust(out)) and out or nil, has, false)
+    if out ~= nil and not isTrust(out) and Smn.AVATARS[avatar] ~= nil then
+        local okP, Pets = pcall(require, 'modules/custom/lua/bots_pets')
+        if okP and type(Pets) == 'table' and type(Pets.swapTo) == 'function' then
+            pcall(Pets.swapTo, out, Smn.AVATARS[avatar])
+        end
+    end
 end
 
 local function visible(set, charId)
@@ -2147,9 +2182,7 @@ requests.sms = function(player, w)
 
     -- the Gambits avatar setting is a setting, not an order: no manual hold (an out mate takes it at once, unless it is
     -- already out; S.setChoice checks eligibility and the cost before it releases anything)
-    local trust = mateOut(player, mate.id)
-    local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-    Smn.setChoice(player, mate.id, mate.name, avatar ~= 0 and avatar or nil, avatar ~= Smn.KEEP and trust or nil, has, false)
+    smnChoose(player, Smn, mate, avatar, mateOut(player, mate.id))
     replySmn(player, w[2], Smn, mate)
 end
 
@@ -2361,9 +2394,7 @@ requests.smbc = function(player, w)
 
     -- (B8) st.avatar nil = "-": the mate's own avatar choice stays as it was
     if st.avatar ~= nil then
-        local trust = mateOut(player, mate.id)
-        local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-        Smn.setChoice(player, mate.id, mate.name, st.avatar ~= 0 and st.avatar or nil, st.avatar ~= Smn.KEEP and trust or nil, has, false)
+        smnChoose(player, Smn, mate, st.avatar, mateOut(player, mate.id))
     end
 
     replySmn(player, w[2], Smn, mate)
@@ -2496,9 +2527,15 @@ local function replyWx(player, id, Wx, mate)
     local liveLevel = trust and trust:getMainLvl() or (okL and level or 1)
     local _, problems = Wx.check(player, job, set, outfit, liveLevel, nil, mate.id) -- (mate.id: its bag at level 3)
     local active = false
-    if trust and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
+    if isTrust(trust) and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
         local okI, info = pcall(SquadWsSetInfo, trust)
         active = okI and type(info) == 'table' and info.active == true
+    elseif trust ~= nil then
+        -- (parity P1, B) a mate-body reads its set at each weapon skill (modules/custom/v2/wsset.lua): in effect when a
+        -- piece passes now
+        for slot = Wx.FIRST_SLOT, Wx.LAST_SLOT do
+            active = active or (set[slot] ~= nil and problems[slot] == nil)
+        end
     end
 
     G.reply(player, id, 'wx', mate.slot, jobName(job), Wx.count(set), trust and 1 or 0, Wx.engineReady() and 1 or 0, active and 1 or 0)
@@ -2543,8 +2580,8 @@ requests.wxs = function(player, w)
         return
     end
 
-    if trust then
-        Wx.liveApply(player, mate, trust) -- (in use at once: no new call)
+    if isTrust(trust) then
+        Wx.liveApply(player, mate, trust) -- (in use at once: no new call; a mate-body reads it at its next weapon skill)
     end
 
     replyWx(player, w[2], Wx, mate)
@@ -2558,7 +2595,7 @@ requests.wxc = function(player, w)
 
     local trust = mateOut(player, mate.id)
     Wx.clear(player, mate.id, trust and trust:getMainJob() or mate.mjob)
-    if trust then
+    if isTrust(trust) then
         Wx.liveApply(player, mate, trust)
     end
 
