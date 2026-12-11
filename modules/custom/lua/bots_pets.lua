@@ -564,6 +564,21 @@ function Pets.reward(bot)
     return BotAbility(bot:getID(), xi.jobAbility.REWARD, bot) == true
 end
 
+-- (review of #88) a Beastmaster bot tends its pet: the real Reward when it carries Pet Food and has the level; else the
+-- tending it had before (30 % of the pet's HP), since no bot buys Pet Food yet and a trust's tending is free. Without this
+-- every Beastmaster bot (hunting alone, in your party, a mate-body) stopped healing its pet.
+function Pets.tend(bot, pet)
+    if Pets.reward(bot) then
+        return true
+    end
+
+    local ok = pcall(function()
+        pet:addHP(math.floor(pet:getMaxHP() * 0.3))
+    end)
+
+    return ok
+end
+
 -- (Gambits-only plan, unified gambits) a pet command rule of the bot's Rule Set (squad_pet_rule.lua for a squad mate): the
 -- engine asks through SQUAD_PET_REQUEST (gambits_member.lua). The same commands as a mate's, carried out the way this file
 -- handles a bot's pet. command: the engine's number (squad_pet_rule.lua P.split). Returns true when something was done.
@@ -615,7 +630,7 @@ function Pets.command(bot, command)
             return false
         end
 
-        return Pets.reward(bot)
+        return Pets.tend(bot, pet)
     end
 
     if job ~= PUP or pet == nil then
@@ -730,7 +745,7 @@ function Pets.fight(bot, st, target)
         end)
         if okHp and hpp and hpp > 0 and hpp < 50 then
             st.tendNext = t + TEND_EVERY
-            pcall(Pets.reward, bot)
+            pcall(Pets.tend, bot, pet)
         end
     end
 end

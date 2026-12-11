@@ -446,7 +446,9 @@ check(Pets.command(b, C.REWARD) == true and rewarded(mark), 'Reward: the pet is 
 b = bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) })
 b.getItems = function() return {} end
 b.getEquipID = function() return 0 end
-check(Pets.command(b, C.REWARD) == false, 'Reward: no Pet Food: nothing')
+mark = #abilities
+check(Pets.command(b, C.REWARD) == true and not rewarded(mark) and b.pet.hp > 400,
+    'Reward: no Pet Food: the pet is tended as before (no Reward)')
 b = bot({ job = xi.job.BST, pet = pet({ hp = 1000 }) })
 check(Pets.command(b, C.REWARD) == false, 'Reward: a pet at full HP: nothing')
 b = bot({ job = xi.job.DRG, pet = pet({ hp = 400 }) })
