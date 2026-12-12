@@ -1593,10 +1593,17 @@ think = function(bot, token)
         -- pace: bots.cpp moves it by its own speed), as squad mates do; off when you get off or it fights (checked first:
         -- a mounted character cannot act)
         xi.bots.rideAlong(bot, leader)
-        local target
-        if camp then
+        -- (2026-12-11, Discord: petrified, the squad ignored !squad attack) your !squad attack order comes first and holds
+        -- until its monster is dead or you say !squad stop, also while you fight something else yourself: picking a target
+        -- and engaging it is not an order to the squad. Then your own target again. At a camp, within the camp's reach.
+        local target = xi.bots.orderedTarget(leader)
+        if target and camp and not nearCamp(camp, target, CAMP_FIGHT) then
+            target = nil
+        end
+
+        if target == nil and camp then
             target = campTarget(leader, camp, st)
-        else
+        elseif target == nil then
             target = leader:isEngaged() and leader:getTarget() or nil
             -- (2026-12-06, parity audit gap 9) !squad engage normal (TrustEngageType 2): it joins after your first action on
             -- the monster (its enmity on you), as the mates wait for your first swing
@@ -1612,10 +1619,10 @@ think = function(bot, token)
                 end
             end
 
-            -- (2026-12-06, parity audit gaps 1 and 6) you are not fighting: your !squad attack order, else (!squad fighton) a
-            -- monster fighting the party near you, as a squad mate takes them (CTrustController OrderedTarget / FightOnTarget)
+            -- (2026-12-06, parity audit gap 6) you are not fighting: (!squad fighton) a monster fighting the party near you, as
+            -- a squad mate takes them (CTrustController FightOnTarget)
             if target == nil and bot:getGambitsEnabled() then
-                target = xi.bots.orderedTarget(leader) or xi.bots.fightOnTarget(bot, leader)
+                target = xi.bots.fightOnTarget(bot, leader)
             end
         end
 
