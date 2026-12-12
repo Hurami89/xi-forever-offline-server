@@ -312,7 +312,22 @@ public:
         }
 
         StandUpIfWaking();
+        // XI: Forever Offline (Squadmates V2, 2026-12-11, Gambits on bot bodies B) a squad mate's body puts on its card's WS
+        // gear set right before the weapon skill, from what it carries (modules/custom/v2/wsset.lua); the outfit goes back on
+        // once the damage is done (its WEAPONSKILL_USE listener), at once when the weapon skill is refused here, or a few
+        // seconds later at the latest. Any other bot has no set: nothing changes. Never the player's own character.
+        const bool wsSet = IsBot();
+        if (wsSet)
+        {
+            luautils::callGlobal<void>("xi.v2.wsset.before", m_PChar, wsid);
+        }
+
         const bool ok = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        if (wsSet && !ok)
+        {
+            luautils::callGlobal<void>("xi.v2.wsset.after", m_PChar);
+        }
+
         gambits::Trace(m_PChar, "ws", wsid, target, ok);
         return ok;
     }

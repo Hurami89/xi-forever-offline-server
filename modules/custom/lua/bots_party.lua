@@ -358,7 +358,13 @@ function P.setTemp(player, bot, num)
 
     local text = string.format('%s uses Rule Set %d (%s) while it is in your party.', bot:getName(), num, tostring(set.name))
     -- (2026-11-30, Discord SprinklesAK) say which rules a bot cannot use, instead of leaving them silently unused
-    local ok, missed = pcall(P.unjudged, set, R.condList)
+    -- (2026-12-11, Gambits on bot bodies H) only when the Lua rules run it (P.ENGINE = false): the gambit engine judges every
+    -- condition, so with it on (the default) the warning was wrong. (A charmed bot does nothing at all: bots.lua stops it.)
+    local ok, missed = false, {}
+    if P.ENGINE == false then
+        ok, missed = pcall(P.unjudged, set, R.condList)
+    end
+
     if ok and #missed > 0 then
         local parts = {}
         for i, m in ipairs(missed) do
@@ -538,7 +544,7 @@ function P.engineDrives(bot, leader)
 
     bot:setGambitsEnabled(true, leader)
     if not bot:getGambitsEnabled() then
-        return false -- (charmed: the Lua rules until it is itself again)
+        return false -- (charmed: bots.lua already stops a charmed bot before it acts, so nothing runs until it is itself again)
     end
 
     bot:setLocalVar('GAMBIT_LEADER', leader:getID())

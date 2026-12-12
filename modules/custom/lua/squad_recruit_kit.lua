@@ -333,10 +333,31 @@ local function takeBack(bot, id)
     bot:setCharVar(K.COUNT_PREFIX .. id, 0)
 end
 
+-- (Squadmates V2, 2026-12-11, Gambits on bot bodies B) the pieces of the mate's WS gear set for its main job that pass the
+-- set's own rules now (squad_wsset.lua W.check: given to the squad, its job and level, no Rare clash with the outfit):
+-- { [slot] = item id }. Issued with the outfit, so the body carries them; modules/custom/v2/wsset.lua puts them on for
+-- the weapon skill.
+K.wsPieces = function(owner, mate, bot)
+    local okW, W = pcall(require, 'modules/custom/lua/squad_wsset')
+    if owner == nil or not okW or type(W) ~= 'table' or type(W.get) ~= 'function' or type(W.check) ~= 'function' then
+        return {}
+    end
+
+    local set = W.get(owner, mate.id, mate.mjob)
+    if next(set) == nil then
+        return {}
+    end
+
+    local okL, level = pcall(bot.getMainLvl, bot)
+    local ok, keep = pcall(W.check, owner, mate.mjob, set, K.wanted(mate), okL and level or mate.mlvl or 1, mate.race, mate.id)
+    return (ok and type(keep) == 'table') and keep or {}
+end
+
 -- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
 -- missing is put right, and the ranged and ammunition slots are left alone while something is worn there (a puller's
--- own pull weapon). -> true when something was issued, taken back or put on
-K.outfit = function(bot, mate, full)
+-- own pull weapon). owner: its player, for the WS gear set's pieces (issued too, not put on). -> true when something
+-- was issued, taken back or put on
+K.outfit = function(bot, mate, full, owner)
     local okE, engaged = pcall(bot.isEngaged, bot)
     if okE and engaged then
         return false
@@ -345,6 +366,27 @@ K.outfit = function(bot, mate, full)
     local want, need = K.wanted(mate), {}
     for _, id in pairs(want) do
         need[id] = (need[id] or 0) + 1
+    end
+
+    -- (B) and the WS gear set's pieces: as many copies as the outfit with the set on wears at once
+    local withSet = {}
+    for slot, id in pairs(want) do
+        withSet[slot] = id
+    end
+
+    for slot, id in pairs(K.wsPieces(owner, mate, bot)) do
+        withSet[slot] = id
+    end
+
+    local setNeed = {}
+    for _, id in pairs(withSet) do
+        setNeed[id] = (setNeed[id] or 0) + 1
+    end
+
+    for id, n in pairs(setNeed) do
+        if n > (need[id] or 0) then
+            need[id] = n
+        end
     end
 
     local changed = false
@@ -642,7 +684,7 @@ K.pass = function(bot, owner, e, mate, why)
 
     dressed[id] = next(K.wanted(mate)) ~= nil
     local full = why == 'apply' or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
-    local changed, missing = K.outfit(bot, mate, full)
+    local changed, missing = K.outfit(bot, mate, full, owner)
     if full then
         bot:setLocalVar('[Recruit]KitJob', mate.mjob)
     end

@@ -3906,23 +3906,40 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -
         return false;
     }
 
-    for (auto* PEntity : PMaster->PTrusts)
+    // XI: Forever Offline (Squadmates V2, 2026-12-11, Gambits on bot bodies F) every member the engine runs counts: a squad
+    // mate (a trust with SQUAD_ID) and a character (a squad mate's body, an invited bot: its container's spells, the ones it
+    // learned and may cast). Before, only the player's trusts were looked at, so a body and a mate both cast their area buff.
+    bool higher = false;
+    // clang-format off
+    PMaster->ForPartyWithTrusts([&](CBattleEntity* PMember)
     {
-        auto* PMate = dynamic_cast<CMobEntity*>(PEntity);
-        if (PMate == nullptr || PMate == POwner || PMate->GetLocalVar("SQUAD_ID") == 0 || !PMate->isAlive() ||
-            PMate->SpellContainer == nullptr || distance(PMate->loc.p, POwner->loc.p) > 20.0f)
+        if (higher || PMember == nullptr || PMember == POwner || !PMember->isAlive() || PMember->loc.zone != POwner->loc.zone ||
+            distance(PMember->loc.p, POwner->loc.p) > 20.0f)
         {
-            continue;
+            return;
         }
 
-        if (const auto best = PMate->SpellContainer->GetBestAvailable(family);
+        if (PMember->objtype == TYPE_TRUST && PMember->GetLocalVar("SQUAD_ID") == 0)
+        {
+            return; // (a trust that is not a squad mate)
+        }
+
+        const auto* POther = ContainerOf(PMember);
+        auto*       PSpells = POther != nullptr ? POther->Spells() : nullptr;
+        if (PSpells == nullptr)
+        {
+            return;
+        }
+
+        if (const auto best = PSpells->GetBestAvailable(family);
             best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
         {
-            return true;
+            higher = true;
         }
-    }
+    });
+    // clang-format on
 
-    return false;
+    return higher;
 }
 
 // currently only used for Uka Totlihn to determin what samba to use.
@@ -4094,18 +4111,25 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
     {
         HashMap<CBattleEntity*, int> votes;
         int                          best = 0;
-        for (auto* PTrust : PMaster->PTrusts)
+        // XI: Forever Offline (Squadmates V2, 2026-12-11, Gambits on bot bodies F) the player's trusts and every character the
+        // engine runs (a squad mate's body, an invited bot) vote; before, only the trusts did
+        // clang-format off
+        PMaster->ForPartyWithTrusts([&](CBattleEntity* PMember)
         {
-            if (PTrust != nullptr && PTrust->PAI->IsEngaged() && PTrust->GetBattleTarget() != nullptr)
+            if (PMember == nullptr || PMember == PMaster || (PMember->objtype != TYPE_TRUST && ContainerOf(PMember) == nullptr) ||
+                PMember->PAI == nullptr || !PMember->PAI->IsEngaged() || PMember->GetBattleTarget() == nullptr)
             {
-                const int n = ++votes[PTrust->GetBattleTarget()];
-                if (n > best)
-                {
-                    best  = n;
-                    PMain = PTrust->GetBattleTarget();
-                }
+                return;
             }
-        }
+
+            const int n = ++votes[PMember->GetBattleTarget()];
+            if (n > best)
+            {
+                best  = n;
+                PMain = PMember->GetBattleTarget();
+            }
+        });
+        // clang-format on
     }
 
     const auto now    = static_cast<int64_t>(nowSeconds());

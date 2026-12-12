@@ -228,10 +228,9 @@ end
 -- (Gambits-only plan, unified gambits) which avatar a Summoner bot calls: the one a rule names, else the one the enemy is
 -- weakest to, else one for its level: the squad Summoner's own choice (squad_summoner.lua S.allowed, S.bestFor), so a bot
 -- and a mate on the same Rule Set call the same avatar. Returns the pet id and the avatar's name, or nil.
-local function avatarFor(bot, which, target)
-    -- (spells from scrolls on) has(name): the bot won the pact with that avatar; nil = every avatar its level allows (the
-    -- same shape as the squad's xi.squad.avatarHas)
-    local lvl, has = bot:getMainLvl(), nil
+-- (spells from scrolls on) has(name): the bot won the pact with that avatar; nil = every avatar its level allows (the same
+-- shape as the squad's xi.squad.avatarHas)
+local function avatarHas(bot)
     if
         xi.bots and
         xi.bots.scrollsOn and
@@ -239,12 +238,110 @@ local function avatarFor(bot, which, target)
         xi.magic and
         type(xi.magic.spell) == 'table'
     then
-        has = function(name)
+        return function(name)
             local sid = xi.magic.spell[name]
             return sid ~= nil and bot:hasSpell(sid)
         end
     end
 
+    return nil
+end
+
+-- (Squadmates V2, 2026-12-11, "Gambits on bot bodies" A) the Summoner section of Gambits for a Summoner bot: what its player
+-- chose for it in that section (squad_summoner.lua, char vars on the player under the bot's settings id, which is the card's
+-- id for a squad mate's body: SQUAD_AVATAR_<id>, SQUAD_SMN_<id>). Read here, so a body plays its card's Summoner section:
+--   avatar        0 Auto (the enemy's weakness), 1-8 that avatar, 9 keep the one out, 10 None (one only for a pact)
+--   normal attacks off: the avatar is not sent at the enemy (its Blood Pacts still go)
+--   between pulls  1 release, 2 release when its MP is under half, 0 keep it out
+-- A Rule Set's Blood Pact rule may borrow another avatar (as for a mate: the rule is the permission); a fixed avatar comes
+-- back afterwards. A bot nobody chose anything for reads the defaults (Auto, attacks on, keep it), as it played before.
+-- Returns { S = squad_summoner, choice = n, settings = t } or nil (not a Summoner, no player leading it).
+function Pets.smnPrefs(bot)
+    if bot:getMainJob() ~= SMN then
+        return nil
+    end
+
+    local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
+    if not okS or type(S) ~= 'table' or type(S.getSettings) ~= 'function' then
+        return nil
+    end
+
+    local leaderId = bot:getLocalVar('GAMBIT_LEADER')
+    if leaderId == 0 or leaderId == bot:getID() or (type(BotIsBot) == 'function' and BotIsBot(leaderId)) then
+        return nil
+    end
+
+    local leader = type(GetPlayerByID) == 'function' and GetPlayerByID(leaderId) or nil
+    if leader == nil then
+        return nil
+    end
+
+    local id = bot:getID()
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.settingsId) == 'function' then
+        id = v2.member.settingsId(bot, leader)
+    end
+
+    return { S = S, choice = tonumber(leader:getCharVar(S.choiceVar(id))) or 0, settings = S.getSettings(leader, id) }
+end
+
+-- the avatar out now (its name: 'GARUDA'), or nil
+local function avatarOut(bot)
+    local pet = petOf(bot)
+    if pet == nil then
+        return nil
+    end
+
+    local ok, name = pcall(function()
+        return string.upper(pet:getName())
+    end)
+
+    return ok and name or nil
+end
+
+-- (A, D) a Summoner bot sends its avatar away and calls name instead (or calls it when none is out): only an avatar its
+-- level allows (with "Spells from scrolls" on, one it has the pact of), paying the summon's MP, and at most one switch per
+-- squad_summoner.lua S.SWAP_SECONDS (two pact rules for two avatars must not swap back and forth). force: not held by the
+-- switch time (the first call of a fight). Returns true when name is out now.
+function Pets.swapTo(bot, name, force)
+    local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
+    if not okS or type(S) ~= 'table' or name == nil then
+        return false
+    end
+
+    if avatarOut(bot) == name then
+        return true
+    end
+
+    local t = now()
+    if (not force and t < bot:getLocalVar('BOT_PACT_SWAP_AT')) or not S.allowed(name, bot:getMainLvl(), avatarHas(bot)) or not xi.petId[name] then
+        return false
+    end
+
+    local cost = S.summonCost(name)
+    if bot:getMP() < cost then
+        return false
+    end
+
+    bot:setLocalVar('BOT_PACT_SWAP_AT', t + (S.SWAP_SECONDS or 45))
+    local ok = pcall(function()
+        if petOf(bot) then
+            bot:despawnPet()
+        end
+
+        bot:spawnPet(xi.petId[name])
+    end)
+
+    if ok and petOf(bot) then
+        bot:delMP(cost)
+        return true
+    end
+
+    return false
+end
+
+local function avatarFor(bot, which, target)
+    local lvl, has = bot:getMainLvl(), avatarHas(bot)
     local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
     if okS and type(S) == 'table' and type(S.allowed) == 'function' then
         if which ~= nil then
@@ -253,6 +350,13 @@ local function avatarFor(bot, which, target)
             end
 
             return xi.petId[which], which
+        end
+
+        -- (A) the avatar chosen in its Summoner section
+        local prefs = Pets.smnPrefs(bot)
+        local fixed = prefs and S.AVATARS[prefs.choice] or nil
+        if fixed ~= nil and S.allowed(fixed, lvl, has) then
+            return xi.petId[fixed], fixed
         end
 
         local best = (target ~= nil and target:isAlive()) and S.bestFor(target, lvl, has) or nil
@@ -350,6 +454,12 @@ function Pets.ensure(bot, st, target)
         return
     end
 
+    -- (A) avatar None in its Summoner section: no avatar of its own (one comes only for a Blood Pact rule)
+    local prefs = Pets.smnPrefs(bot)
+    if prefs ~= nil and prefs.choice == prefs.S.NONE then
+        return
+    end
+
     st.petNext = t + RETRY
     st.petTarget = nil
     local _, wait = callPet(bot, nil, target)
@@ -387,6 +497,71 @@ local function nextManeuver(bot, puppet, element)
     end
 
     return nil
+end
+
+Pets.REWARD_LEVEL = 12
+
+-- the best Pet Food for its level in its main bag: item id, or nil
+local function petFoodFor(bot)
+    local foods = xi.job_utils and xi.job_utils.beastmaster and xi.job_utils.beastmaster.petFoodData
+    if type(foods) ~= 'table' then
+        return nil
+    end
+
+    local ok, items = pcall(function()
+        return bot:getItems(xi.inv.INVENTORY)
+    end)
+
+    local best, lvl = nil, bot:getMainLvl()
+    for _, item in ipairs((ok and items) or {}) do
+        local okI, id, req = pcall(function()
+            return item:getID(), item:getReqLvl()
+        end)
+
+        if okI and foods[id] ~= nil and (tonumber(req) or 0) <= lvl and (best == nil or id > best) then
+            best = id
+        end
+    end
+
+    return best
+end
+
+-- (2026-12-11, Gambits on bot bodies E) a Beastmaster bot's Reward is the real ability now, as a player's: Pet Food in the
+-- ammo slot (the best for its level from its bag is put there when none is), its recast, its own healing (MND, Reward gear).
+-- Before, the pet got 30 % of its HP for nothing. No Pet Food: no Reward (the rule waits; trade it Pet Food).
+function Pets.reward(bot)
+    if bot:getMainLvl() < Pets.REWARD_LEVEL or type(BotAbility) ~= 'function' or not xi.jobAbility or not xi.jobAbility.REWARD then
+        return false
+    end
+
+    local okR, onRecast = pcall(function()
+        return bot:hasRecast(xi.recast.ABILITY, GetAbility(xi.jobAbility.REWARD):getRecastID())
+    end)
+    if not okR or onRecast then
+        return false
+    end
+
+    local foods = xi.job_utils and xi.job_utils.beastmaster and xi.job_utils.beastmaster.petFoodData or {}
+    local okA, inAmmo = pcall(function()
+        return bot:getEquipID(xi.slot.AMMO)
+    end)
+
+    if not (okA and foods[inAmmo] ~= nil) then
+        local food = petFoodFor(bot)
+        if food == nil then
+            return false
+        end
+
+        local okE = pcall(function()
+            bot:equipItem(food, xi.inv.INVENTORY, xi.slot.AMMO)
+        end)
+        if not okE then
+            return false
+        end
+    end
+
+    -- (on itself: the ability's script feeds the pet)
+    return BotAbility(bot:getID(), xi.jobAbility.REWARD, bot) == true
 end
 
 -- (Gambits-only plan, unified gambits) a pet command rule of the bot's Rule Set (squad_pet_rule.lua for a squad mate): the
@@ -436,13 +611,11 @@ function Pets.command(bot, command)
         bot:despawnPet()
         return true
     elseif command == commands.REWARD then
-        -- (as a bot tends its pet without a rule: what Reward does)
         if job ~= BST or pet == nil or pet:getHPP() == 0 or pet:getHPP() >= 100 then
             return false
         end
 
-        pet:addHP(math.floor(pet:getMaxHP() * 0.3))
-        return true
+        return Pets.reward(bot)
     end
 
     if job ~= PUP or pet == nil then
@@ -508,8 +681,25 @@ function Pets.fight(bot, st, target)
 
     local t = now()
     local tid = target:getID()
+    -- (A) its Summoner section: the chosen avatar back after a borrowed pact, Auto's weakness switch, None's release
+    local prefs = Pets.smnPrefs(bot)
+    if prefs ~= nil then
+        st.smnFightAt = t
+        if Pets.smnSettle(bot, st, prefs, target) then
+            return
+        end
+
+        pet = petOf(bot)
+        if not pet then
+            return
+        end
+    end
+
     -- (sent again every 10 s: a pet that was only just called may miss the first order)
-    if st.petTarget ~= tid or t >= (st.petOrderAt or 0) then
+    -- (A) not with normal attacks turned off in its Summoner section: only its Blood Pacts reach the enemy
+    if prefs ~= nil and not prefs.settings.engage then
+        st.petTarget = tid
+    elseif st.petTarget ~= tid or t >= (st.petOrderAt or 0) then
         st.petTarget, st.petOrderAt = tid, t + 10
         pcall(function()
             bot:petAttack(target)
@@ -540,14 +730,94 @@ function Pets.fight(bot, st, target)
         end)
         if okHp and hpp and hpp > 0 and hpp < 50 then
             st.tendNext = t + TEND_EVERY
-            pcall(function()
-                pet:addHP(math.floor(pet:getMaxHP() * 0.3))
-            end)
+            pcall(Pets.reward, bot)
         end
     end
 end
 
+-- (A) the Summoner section's avatar choice, once a borrowed pact is over (PACT_GRACE seconds after the bot's last Blood Pact):
+-- avatar None sends the avatar home; a fixed avatar (1-8) comes back; Auto switches to the avatar a new enemy is clearly weak
+-- to (as squad_summoner.lua's plan for a mate). target: the enemy, or nil between fights. Returns true when it did something.
+Pets.PACT_GRACE = 8
+
+function Pets.smnSettle(bot, st, prefs, target)
+    local S, current = prefs.S, avatarOut(bot)
+    if current == nil or now() - bot:getLocalVar('BOT_PACT_AT') < Pets.PACT_GRACE then
+        return false
+    end
+
+    if prefs.choice == S.NONE then
+        bot:despawnPet()
+        return true
+    end
+
+    local fixed = S.AVATARS[prefs.choice]
+    if fixed ~= nil then
+        return fixed ~= current and Pets.swapTo(bot, fixed)
+    end
+
+    if prefs.choice == 0 and target ~= nil and st.smnTarget ~= target:getID() then
+        st.smnTarget = target:getID()
+        local best = S.bestFor(target, bot:getMainLvl(), avatarHas(bot))
+        if best ~= nil and best ~= current then
+            return Pets.swapTo(bot, best)
+        end
+    end
+
+    return false
+end
+
+-- (A) every think out of a fight while it plays with its player (bots.lua): the Summoner section's "between pulls" (release, or
+-- release when its MP is under half, a few seconds after the fight) and its avatar choice (smnSettle)
+function Pets.idle(bot, st)
+    if bot:getMainJob() ~= SMN or petOf(bot) == nil or Pets.byRules(bot) then
+        return
+    end
+
+    local prefs = Pets.smnPrefs(bot)
+    if prefs == nil or now() - (st.smnFightAt or 0) < prefs.S.IDLE_RELEASE then
+        return
+    end
+
+    local between = prefs.settings.between
+    local low = bot:getMaxMP() > 0 and bot:getMP() * 2 < bot:getMaxMP()
+    if (between == 1 or (between == 2 and low)) and now() - bot:getLocalVar('BOT_PACT_AT') >= Pets.PACT_GRACE then
+        bot:despawnPet()
+        st.petNext, st.petTarget = 0, nil
+        return
+    end
+
+    Pets.smnSettle(bot, st, prefs, nil)
+end
+
 -- resting: an avatar costs MP every tick, so a Summoner lets it go
+-- (2026-12-11, as squad_summoner.lua S.campRestMpLow does for a trust since v0.4.22, Discord Jaymz D10) a Summoner bot
+-- with an avatar out pays its upkeep every tick, so its MP is never full: it does not sit down for MP (with you, at camp
+-- or when idle) while its MP is above the line of its "Between pulls" choice. Keep it out (or pets by rules) 25 %,
+-- Release when MP < 50% 50 %, Release it: any missing MP (as before). A bot nobody set anything for has Keep (0): 25 %.
+-- true = it stays up and keeps the avatar
+function Pets.keepsAvatarUp(bot)
+    if bot:getMainJob() ~= SMN or avatarOut(bot) == nil then
+        return false
+    end
+
+    local prefs = Pets.smnPrefs(bot)
+    local maxMp = bot:getMaxMP()
+    if prefs == nil or maxMp <= 0 then
+        return false
+    end
+
+    local S = prefs.S
+    local between = tonumber(type(prefs.settings) == 'table' and prefs.settings.between) or 0
+    local byRules = bot:getLocalVar('SQUAD_PET_RULES') > 0
+    if between == 1 and not byRules then
+        return false
+    end
+
+    local line = (between == 2 and not byRules) and (S.CAMP_REST_LOW_MPP or 50) or (S.CAMP_REST_KEEP_MPP or 25)
+    return bot:getMP() * 100 >= maxMp * line
+end
+
 function Pets.rest(bot, st)
     if bot:getMainJob() == SMN and petOf(bot) then
         pcall(function()

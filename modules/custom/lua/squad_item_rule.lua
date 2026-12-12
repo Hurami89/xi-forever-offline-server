@@ -89,6 +89,8 @@ end
 
 -- Uses the item on the mate. true = used (gone from its stock), false + why.
 -- deps (tests only) = { script = function(itemId) -> table with onItemUse }
+-- deps.user: the entity the item works on, when mob is a stand-in (gambits_member.lua M.useTraded: a squad mate's body answers
+-- as its card through a Lua table, but the item's script and the juice need the real character)
 function U.use(mob, itemId, deps)
     deps = deps or {}
     local owner = mob:getMaster()
@@ -151,10 +153,11 @@ function U.use(mob, itemId, deps)
         owner:setCharVar(var, left)
     end
 
+    local user = deps.user or mob
     if med then
-        pcall(script.onItemUse, mob)
+        pcall(script.onItemUse, user)
     else
-        juice.applyEffect(mob, drink)
+        juice.applyEffect(user, drink)
     end
 
     mob:setLocalVar('SQUAD_ITEM_TOLD_' .. itemId, 0)

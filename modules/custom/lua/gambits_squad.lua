@@ -1136,7 +1136,42 @@ local function mateOut(player, mateId)
         end
     end
 
+    -- (Squadmates V2, 2026-12-11, parity P1) the mate-body playing this card: the card's settings live under the card id
+    -- (xi.v2.member.settingsId), so step 2 never found it and the editor took the mate for "not out". In the player's
+    -- zone, as a called mate is. Callers that act on a trust only ask isTrust.
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.settingsId) == 'function' then
+        for _, member in pairs(player:getParty() or {}) do
+            if
+                member:getID() ~= player:getID() and
+                member:getObjType() ~= xi.objType.TRUST and
+                member:getZoneID() == player:getZoneID() and
+                v2.member.settingsId(member, player) == mateId
+            then
+                return member
+            end
+        end
+    end
+
     return nil
+end
+
+-- (parity P1) a squad-mate trust (true) or a mate-body (false): the trust-only calls (its WS set ledger, its avatar switch)
+local function isTrust(entity)
+    return entity ~= nil and entity:getObjType() == xi.objType.TRUST
+end
+
+-- (parity P6) the Summoner section's avatar choice: a trust takes it at once in squad_summoner.lua; a mate-body calls the
+-- fixed avatar now through bots_pets.lua (Keep, None and Auto it settles itself between pulls and at its next fight)
+local function smnChoose(player, Smn, mate, avatar, out)
+    local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
+    Smn.setChoice(player, mate.id, mate.name, avatar ~= 0 and avatar or nil, (avatar ~= Smn.KEEP and isTrust(out)) and out or nil, has, false)
+    if out ~= nil and not isTrust(out) and Smn.AVATARS[avatar] ~= nil then
+        local okP, Pets = pcall(require, 'modules/custom/lua/bots_pets')
+        if okP and type(Pets) == 'table' and type(Pets.swapTo) == 'function' then
+            pcall(Pets.swapTo, out, Smn.AVATARS[avatar])
+        end
+    end
 end
 
 local function visible(set, charId)
@@ -1401,11 +1436,31 @@ function G.capsMore()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
+-- (Squadmates V2, 2026-12-11) a second caps line: the first one (G.capsMore) is full (REPLY_MAX). The editor reads every
+-- caps line sent before the hello line (squad_editor.lua, 0.4.13).
+function G.capsMore2()
+    local words = {}
+    -- (owner: "invited bots should have the same Gambits functions as a mate-body") botsec1: the Summoner section and the
+    -- WS gear set are offered for the party's bots too (a bot's avatar choice goes through bots_pets.lua, its set is worn
+    -- from what it carries: modules/custom/v2/wsset.lua). Never for you: your own character.
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(rawget(v2, 'wsset')) == 'table' then
+        words[#words + 1] = 'botsec1'
+    end
+
+    return #words > 0 and table.concat(words, ',') or '-'
+end
+
 requests.hello = function(player, w)
     local R = rulesets()
     local more = G.capsMore()
     if more ~= '-' then
         G.reply(player, w[2], 'caps', more)
+    end
+
+    local more2 = G.capsMore2()
+    if more2 ~= '-' then
+        G.reply(player, w[2], 'caps', more2)
     end
 
     G.reply(player, w[2], 'hello', VERSION, R and R.MAX_RULES or 32, MAX_LINE, MAX_CHUNKS, G.caps())
@@ -2069,9 +2124,11 @@ local function smnMate(player, w)
         G.reply(player, w[2], 'err', 'server', 'the Summoner file is missing on the server')
     elseif mate == nil then
         G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
-    elseif mate.entity ~= nil or mate.me or mate.bot then
-        -- (unified gambits, review #68 S1) you and engine-run bots are real characters: the section's avatar switch would
-        -- dismiss their real avatar (S.release -> despawnPet) and then fail to summon. Their Blood Pacts are Rule Set rows.
+    elseif mate.me or (mate.bot and not (rawget(xi, 'v2') and rawget(xi.v2, 'wsset'))) then
+        -- (unified gambits, review #68 S1) you are a real character: the section's avatar switch would dismiss your real
+        -- avatar (S.release -> despawnPet). (Squadmates V2, botsec1) a bot of the party has the section as a mate-body has:
+        -- its choice is stored under its character id, read by bots_pets.lua (smnPrefs), and a fixed avatar is called
+        -- through bots_pets.lua (smnChoose), never through the trust switch.
         G.reply(player, w[2], 'err', 'notmate', 'the Summoner section is for squad mates')
     elseif mate.mjob ~= ((xi.job and xi.job.SMN) or 15) then
         G.reply(player, w[2], 'err', 'notsmn', mate.name .. ' is not a Summoner')
@@ -2147,9 +2204,7 @@ requests.sms = function(player, w)
 
     -- the Gambits avatar setting is a setting, not an order: no manual hold (an out mate takes it at once, unless it is
     -- already out; S.setChoice checks eligibility and the cost before it releases anything)
-    local trust = mateOut(player, mate.id)
-    local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-    Smn.setChoice(player, mate.id, mate.name, avatar ~= 0 and avatar or nil, avatar ~= Smn.KEEP and trust or nil, has, false)
+    smnChoose(player, Smn, mate, avatar, mateOut(player, mate.id))
     replySmn(player, w[2], Smn, mate)
 end
 
@@ -2361,9 +2416,7 @@ requests.smbc = function(player, w)
 
     -- (B8) st.avatar nil = "-": the mate's own avatar choice stays as it was
     if st.avatar ~= nil then
-        local trust = mateOut(player, mate.id)
-        local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-        Smn.setChoice(player, mate.id, mate.name, st.avatar ~= 0 and st.avatar or nil, st.avatar ~= Smn.KEEP and trust or nil, has, false)
+        smnChoose(player, Smn, mate, st.avatar, mateOut(player, mate.id))
     end
 
     replySmn(player, w[2], Smn, mate)
@@ -2495,10 +2548,30 @@ local function replyWx(player, id, Wx, mate)
     local outfit = mate.equip and mate.equip[job] or {}
     local liveLevel = trust and trust:getMainLvl() or (okL and level or 1)
     local _, problems = Wx.check(player, job, set, outfit, liveLevel, nil, mate.id) -- (mate.id: its bag at level 3)
+    -- (botsec1) a bot of the party wears its set from what it carries (nothing is issued to it): a piece it does not carry
+    -- is named here as well as in its player's log at its weapon skill
+    if mate.bot and mate.entity ~= nil then
+        for slot = Wx.FIRST_SLOT, Wx.LAST_SLOT do
+            local itemId = set[slot]
+            if itemId and problems[slot] == nil then
+                local okC, count = pcall(mate.entity.getItemCount, mate.entity, itemId)
+                if okC and (tonumber(count) or 0) == 0 then
+                    problems[slot] = 'it does not carry this: a bot wears its set from its own bags'
+                end
+            end
+        end
+    end
+
     local active = false
-    if trust and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
+    if isTrust(trust) and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
         local okI, info = pcall(SquadWsSetInfo, trust)
         active = okI and type(info) == 'table' and info.active == true
+    elseif trust ~= nil then
+        -- (parity P1, B) a mate-body reads its set at each weapon skill (modules/custom/v2/wsset.lua): in effect when a
+        -- piece passes now
+        for slot = Wx.FIRST_SLOT, Wx.LAST_SLOT do
+            active = active or (set[slot] ~= nil and problems[slot] == nil)
+        end
     end
 
     G.reply(player, id, 'wx', mate.slot, jobName(job), Wx.count(set), trust and 1 or 0, Wx.engineReady() and 1 or 0, active and 1 or 0)
@@ -2543,8 +2616,8 @@ requests.wxs = function(player, w)
         return
     end
 
-    if trust then
-        Wx.liveApply(player, mate, trust) -- (in use at once: no new call)
+    if isTrust(trust) then
+        Wx.liveApply(player, mate, trust) -- (in use at once: no new call; a mate-body reads it at its next weapon skill)
     end
 
     replyWx(player, w[2], Wx, mate)
@@ -2558,7 +2631,7 @@ requests.wxc = function(player, w)
 
     local trust = mateOut(player, mate.id)
     Wx.clear(player, mate.id, trust and trust:getMainJob() or mate.mjob)
-    if trust then
+    if isTrust(trust) then
         Wx.liveApply(player, mate, trust)
     end
 

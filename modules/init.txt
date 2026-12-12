@@ -298,6 +298,8 @@ custom/cpp/v2_body.cpp
 custom/v2/body.lua
 # Squadmates V2 step 5b (2026-12-11): the perk "Resting: fast" (after the era's healing tick, which it calls first)
 custom/v2/rest.lua
+# Squadmates V2 (2026-12-11, Gambits on bot bodies B): a squad mate's WS gear set worn by its body (the gambit engine calls it)
+custom/v2/wsset.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.

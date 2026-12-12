@@ -31,6 +31,22 @@ dofile(SERVER .. '/scripts/enum/effect.codegen.lua')
 dofile(SERVER .. '/scripts/enum/mob_mod.codegen.lua')
 dofile(SERVER .. '/scripts/enum/magic.lua')
 dofile(SERVER .. '/scripts/enum/job_ability.lua')
+-- (2026-12-11) the Phoenix update moved enums into generated files (xi.magic.spellFamily, xi.magic.spell ...): every
+-- scripts/enum/*.codegen.lua is loaded, so the rule build finds them (before, squadSpawn stopped at squad.lua's spellFamily)
+do
+    local dir = (SERVER .. '/scripts/enum'):gsub('/', package.config:sub(1, 1))
+    local listing = io.popen(package.config:sub(1, 1) == '\\' and ('dir /b "' .. dir .. '\\*.codegen.lua" 2>nul') or ('ls -1 "' .. dir .. '" 2>/dev/null'))
+    for name in listing:lines() do
+        if name:match('%.codegen%.lua$') then
+            local chunk = loadfile(SERVER .. '/scripts/enum/' .. name)
+            if chunk then
+                pcall(chunk)
+            end
+        end
+    end
+
+    listing:close()
+end
 xi.trust = { movementType = { NO_MOVE = -1, NON_COMBAT = -2, MELEE = 0, MID_RANGE = 6, LONG_RANGE = 12 } }
 xi.ecosystem = { DRAGON = 9, UNDEAD = 18, ARCANA = 3 }
 xi.immunity = setmetatable({}, { __index = function(_, k) return type(k) == 'string' and 1 or nil end })
