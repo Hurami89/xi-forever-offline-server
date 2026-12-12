@@ -3,7 +3,7 @@
 dofile('hardcore_harness.lua')
 bit = bit or require('bit')
 xi.job = { WAR = 1, SMN = 15, PUP = 18 }
-xi.magic = { spell = { CARBUNCLE = 296 } }; xi.petType = { AUTOMATON = 2 }; xi.item = { HARLEQUIN_FRAME = 8224, HARLEQUIN_HEAD = 8193 }
+xi.magic = { spell = { CARBUNCLE = 296 } }; xi.petType = { AUTOMATON = 2 }; xi.item = { HARLEQUIN_FRAME = 8224, HARLEQUIN_HEAD = 8193, ANIMATOR = 17859 }
 xi.mod = { HPP = 2, ATTP = 23 }
 HardcoreSetJobs = function(id, mask) players[id].unlocked = mask; return true end
 HardcoreCanSwap = function(id) return id >= 1000 and id < 3000 end
@@ -59,6 +59,39 @@ check(r.worn[2] == 17152 and r.worn[3] == 17318 and r.bag[#r.bag][2] == 99, 'a R
 r.worn = {}; r.bag = {}
 H.starterGear(r, 17)
 check(r.worn[2] == nil and r.worn[3] == 17343 and r.bag[1][1] == 19221, 'a Corsair gets 99 Bronze Bullets worn and a Firefly in the bag (level 5)')
+-- (2026-12-11, Discord: a Randomized Puppetmaster started without an Animator)
+do
+    -- the job comes with one (jobKit): the starting set wears it in the ranged slot and never adds a second
+    r.worn = {}; r.bag = {}; r.items = { [17859] = true }
+    H.starterGear(r, 18)
+    local animators = 0
+    for _, e in ipairs(r.bag) do if e[1] == 17859 then animators = animators + 1 end end
+    check(r.worn[2] == 17859 and r.worn[3] == nil and animators == 0, 'a Puppetmaster wears the Animator its job came with, no second one')
+    -- without one (it was lost before the starting set): it gets one, worn
+    r.worn = {}; r.bag = {}; r.items = {}
+    H.starterGear(r, 18)
+    check(r.worn[2] == 17859 and r.bag[1][1] == 17859, 'a Puppetmaster without an Animator gets one in the starting set, worn')
+    r.items = {}
+
+    -- at a log in: a Randomized Puppetmaster without an Animator gets one in its bag (characters rolled before the fix)
+    local pp = newPlayer(171, 'Puppet'); pp.vars['[HC]Mode'] = 4; pp.vars['[HC]Jobs'] = bit.lshift(1, 18)
+    pp.vars['[HC]Looks'] = 1; pp.vars['[HC]Kit'] = 1; pp.mjob = 18; pp.unlocked = bit.bor(0x7E, bit.lshift(1, 18))
+    function pp:hasJob(j) return bit.band(self.unlocked, bit.lshift(1, j)) ~= 0 end
+    function pp:changeJob(j) self.mjob = j end
+    function pp:addItem(id) self.items[id] = true; return true end
+    H.randomLogin(pp)
+    check(pp.items[17859] == true, 'a Randomized Puppetmaster without an Animator gets one at log in')
+    local said = #pp.msgs
+    H.randomLogin(pp)
+    check(#pp.msgs == said, '... once: with one in its bags nothing more is given or said')
+    local wp = newPlayer(172, 'Warrior'); wp.vars['[HC]Mode'] = 4; wp.vars['[HC]Jobs'] = bit.lshift(1, 1)
+    wp.vars['[HC]Looks'] = 1; wp.vars['[HC]Kit'] = 1; wp.unlocked = bit.bor(0x7E, bit.lshift(1, 1))
+    function wp:hasJob(j) return bit.band(self.unlocked, bit.lshift(1, j)) ~= 0 end
+    function wp:changeJob(j) self.mjob = j end
+    function wp:addItem(id) self.items[id] = true; return true end
+    H.randomLogin(wp)
+    check(wp.items[17859] == nil, 'a Randomized character without Puppetmaster gets none')
+end
 -- (2026-12-11, Jun.exe, Velderen: 0 MP) the Cassie Earring (turns 50 MP into HP) is never in the starting set
 do
     local keepPool = HardcoreStarterPool
