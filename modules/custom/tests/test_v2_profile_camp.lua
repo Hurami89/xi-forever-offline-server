@@ -102,6 +102,44 @@ do
     check(t:find(string.format('eq|4|[^\n]*|%d', SAVED_HEAD)) ~= nil and not has(t, 'is not worn now'), 'Classic: the saved outfit, as before')
 end
 
+section('Profile sheet (bug 1): a mate\'s body lists the spells and abilities it can use now')
+do
+    local WHM, BLM = 3, 4
+    package.loaded['modules/custom/lua/core_spell_data'] = {
+        SPELL = {
+            CURE = { id = 1, mp = 8, lv = { [WHM] = 1 } },
+            CURE_II = { id = 2, mp = 24, lv = { [WHM] = 11 } },
+            CURE_III = { id = 3, mp = 46, lv = { [WHM] = 21 } },
+            STONE = { id = 159, mp = 4, lv = { [BLM] = 1 } },
+            DIA = { id = 23, mp = 7, lv = { [WHM] = 3 } },
+        },
+        ABILITY = {
+            BENEDICTION = { id = 18, job = WHM, level = 0 },
+            DIVINE_SEAL = { id = 74, job = WHM, level = 15 },
+            DEVOTION = { id = 100, job = WHM, level = 75 },
+            ELEMENTAL_SEAL = { id = 75, job = BLM, level = 15 },
+            MANAFONT = { id = 19, job = BLM, level = 0 },
+        },
+    }
+    local learned = { [1] = true, [2] = true, [3] = true, [159] = true }
+    local c = character(BODY_ID, 'Mira')
+    function c:getMainJob() return WHM end
+    function c:getSubJob() return BLM end
+    function c:getSubLvl() return 15 end
+    function c:hasSpell(id) return learned[id] == true end
+    local t = run(world({ c }), 'sheet', '1')
+    check(has(t, 'squadsheet:spell|cure|8') and has(t, 'squadsheet:spell|cure_ii|24'), 'learned spells its main job reaches at 20 are listed')
+    check(not has(t, 'spell|cure_iii|'), 'Cure III (level 21) is not listed at 20')
+    check(not has(t, 'spell|dia|'), 'Dia is not learned: not listed')
+    check(has(t, 'squadsheet:spell|stone|4'), 'a support job spell it reaches (BLM 15) is listed')
+    check(has(t, 'squadsheet:ability|benediction|0') and has(t, 'squadsheet:ability|divine_seal|15'), 'main job abilities up to 20, with the two hour')
+    check(not has(t, 'ability|devotion|'), 'Devotion (75) is not listed at 20')
+    check(has(t, 'squadsheet:ability|elemental_seal|15') and not has(t, 'ability|manafont|'), 'support job abilities up to 15, never its two hour')
+    t = run(world({}, { trust(7, 'Mira') }), 'sheet', '1')
+    check(not has(t, 'squadsheet:spell|'), 'Classic: the Trust\'s list still comes from SquadKnownActions (none in this stand-in)')
+    package.loaded['modules/custom/lua/core_spell_data'] = nil
+end
+
 section('Camp puller (bug 4): a mate\'s body is listed once, and !squad pull <slot> works')
 do
     local p = world({ character(BODY_ID, 'Mira'), character(OTHER_BOT, 'Zed') })

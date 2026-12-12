@@ -1112,6 +1112,51 @@ local function mateBody(player, squadId)
     return nil
 end
 
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the spells and job abilities a mate's body can use now, for the profile
+-- window's list, in the shape SquadKnownActions gives for a Trust: { spells = { { name, mp } }, abilities = { { id, name,
+-- level } } }. SquadKnownActions reads a Trust's spell lists, so for a character it had nothing. Spells: the ones it has
+-- learned (hasSpell) that its main or support job reaches at its level now. Abilities: its main job's up to its level, its
+-- support job's up to that level (never a two hour); the sheet then applies SQ_LOGIC.mayUse as for a Trust.
+local function bodyKnownActions(body)
+    local out = { spells = {}, abilities = {} }
+    local okData, data = pcall(require, 'modules/custom/lua/core_spell_data')
+    if
+        not okData or
+        type(data) ~= 'table' or
+        type(data.SPELL) ~= 'table' or
+        type(data.ABILITY) ~= 'table'
+    then
+        return out
+    end
+
+    local mjob, mlvl = body:getMainJob(), body:getMainLvl()
+    local sjob, slvl = body:getSubJob() or 0, body:getSubLvl() or 0
+    for name, s in pairs(data.SPELL) do
+        local lv = type(s.lv) == 'table' and s.lv or {}
+        local reached = (lv[mjob] ~= nil and lv[mjob] <= mlvl) or (sjob ~= 0 and lv[sjob] ~= nil and lv[sjob] <= slvl)
+        if reached and body:hasSpell(s.id) then
+            table.insert(out.spells, { id = s.id, name = string.lower(name), mp = s.mp or 0 })
+        end
+    end
+
+    for name, a in pairs(data.ABILITY) do
+        local reached = (a.job == mjob and a.level <= mlvl) or (sjob ~= 0 and a.job == sjob and a.level > 0 and a.level <= slvl)
+        if reached then
+            table.insert(out.abilities, { id = a.id, name = string.lower(name), level = a.level })
+        end
+    end
+
+    table.sort(out.spells, function(x, y)
+        return x.id < y.id
+    end)
+
+    table.sort(out.abilities, function(x, y)
+        return x.level < y.level or (x.level == y.level and x.id < y.id)
+    end)
+
+    return out
+end
+
 -----------------------------------
 -- Camp and pull (!squad camp, !squad pull): the squad holds a spot while someone pulls monsters to it.
 -- This file keeps the camp and picks what to pull. The trust controller (core trust_controller.cpp) does the holding,
@@ -7583,8 +7628,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (2026-11-23, Frost) the spells and job abilities a called mate can use now (squad.cpp SquadKnownActions):
         --   squadsheet:spell|<name>|<MP cost>      squadsheet:ability|<name>|<level>
-        if live ~= nil and SquadKnownActions then
-            local okKnown, known = pcall(SquadKnownActions, live)
+        -- (V2, Discord bug reports 12-11) a mate's body: from the character (SquadKnownActions knows only a Trust's lists)
+        if live ~= nil and (SquadKnownActions or liveBody) then
+            local okKnown, known = pcall(liveBody and bodyKnownActions or SquadKnownActions, live)
             if okKnown and type(known) == 'table' then
                 for _, sp in ipairs(known.spells or {}) do
                     say(player, string.format('squadsheet:spell|%s|%d', clean(sp.name), tonumber(sp.mp) or 0))
