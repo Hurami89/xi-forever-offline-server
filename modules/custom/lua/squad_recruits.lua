@@ -598,6 +598,26 @@ end
 
 R.heldAfterFall = heldAfterFall
 
+-- (2026-12-11, Discord bug report) a fallen mate called when it may be called (its wait is over, or the comfort "Call fallen
+-- mates anytime" is on: xi.squad.fallenWait says nothing) comes back up, as a Classic mate is called back fresh: its body
+-- goes to its Home Point now (the game's own way up, as for any character) and the call brings it to its owner. While the
+-- wait is on (the default) it stays down; a Raise brings it back at once. "Back after a fall" off: the bots' own way, as
+-- any bot player. -> true when it was sent up
+R.riseOnCall = function(bot, owner, e)
+    if
+        not bot:isDead() or
+        not perkOn(bot, 'callBack') or
+        type(BotHomepoint) ~= 'function' or
+        fallWait(owner, e) ~= nil
+    then
+        return false
+    end
+
+    bot:setCharVar('[Bot]BackAt', 0) -- (no wait at its Home Point: the call brings it)
+    BotHomepoint(bot:getID())
+    return true
+end
+
 -----------------------------------
 -- (2026-12-11, recruits' bags; plan recruit-bags-s1-plan-2026-12-11.md) at world level 3 an enlisted mate's things are
 -- its own character's: its inventory (made 80 slots big) and Mog Wardrobes 1-7. The Bag window shows them in the mate's
@@ -2532,7 +2552,9 @@ R.call = function(player, word)
         end
 
         local bot = row.online and GetPlayerByID(id) or nil
-        if bot and inParty(bot, player) then
+        -- (2026-12-11, Discord bug report) a fallen mate that may be called now rises first (R.riseOnCall)
+        local rose = bot ~= nil and R.riseOnCall(bot, player, e)
+        if bot and inParty(bot, player) and not rose then
             e.out = 1
             tell(player, string.format('%s is with you already.', e.name))
             return false

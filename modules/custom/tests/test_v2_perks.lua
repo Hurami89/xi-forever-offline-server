@@ -259,6 +259,26 @@ serverVars[M.PERK_VAR .. 'callBack'] = 0
 xi.squad.fallenWait = nil
 body.getZoneID = function() return 100 end
 
+-- ------------------------------------------------------------ 3b. a fallen body called back (Discord bug report 2026-12-11)
+local homepoints = {}
+BotHomepoint = function(id) homepoints[#homepoints + 1] = id end
+body.dead = true
+body.vars['[Bot]BackAt'] = 5000
+serverVars[M.PERK_VAR .. 'callBack'] = 1
+xi.squad.fallenWait = function() return 'wait' end
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 0, 'its wait is on (the default after a fall): it stays down')
+xi.squad.fallenWait = function() return nil end
+check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over or "Call fallen mates anytime": it rises at its Home Point')
+check(body.vars['[Bot]BackAt'] == nil, 'and no bots\' wait keeps it there: the call brings it')
+serverVars[M.PERK_VAR .. 'callBack'] = 0
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '"Back after a fall" off: the bots\' own way, as any bot')
+serverVars[M.PERK_VAR .. 'callBack'] = 1
+body.dead = false
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, 'alive: nothing (a call never heals a living body)')
+serverVars[M.PERK_VAR .. 'callBack'] = 0
+xi.squad.fallenWait = nil
+BotHomepoint = nil
+
 -- ------------------------------------------------------------ 4. "Gil and drops" off: it keeps its share
 local passes = {}
 BotPass = function(id, slot) passes[#passes + 1] = slot end
