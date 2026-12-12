@@ -22,6 +22,11 @@
 --   * its automaton: a Puppetmaster's frame, head and attachments are the squad setup of the mate (squad_puppet.lua,
 --     the Squads menu's Automaton view and the launcher's Automaton page), not a bot's own random build.
 -- A Beastmaster needs nothing here: a bot calls a jug pet for its level, or the one a rule names, without a jug item.
+--   * (2026-12-11, Discord bug report: squad mates on the new system no longer ate) its food, at world gear levels 1 and
+--     2 with the "Supplies" perk: the meal a Classic squad mate eats free (the food chosen for it in the Squads menu, else
+--     the squad's own pick for its job and level) is issued as real items, K.FOOD_KEEP of them, and filled up again.
+--     The character eats them as any bot does (bots_party.lua P.upkeep, P.foodRule names the meal). Issued food is
+--     counted ([RF]<item id>) and taken back at release, at level 3, with the perk off and when the meal changes.
 --
 -- NOT here: gear of world gear level 3 (the squad bag's real items; that outfit is left to a later stage), and the
 -- mate's body size.
@@ -63,6 +68,8 @@ K.ALLOWANCE_MAX = 30000            -- (2026-12-11) the most gil one hand-out for
 K.SHORT_TELL_S  = 600              -- (2026-12-11) an owner who cannot pay is told at most this often per recruit
 K.AMMO_STACK  = 99
 K.AMMO_LOW    = 50                 -- issued ammunition is filled up again below this
+K.FOOD_PREFIX = '[RF]'             -- (2026-12-11) bot var [RF]<item id> = how many of that food were issued
+K.FOOD_KEEP   = 2                  -- issued food is filled up again to this many
 K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true, SQUAD_BLUB_ = true, -- (not mate ids)
     -- the mate's merit record (squad_recruit_merits.lua M.carry): the mate's own, never copied to its character's id
     SQUAD_RM_ = true, SQUAD_RMS_ = true, SQUAD_RMP_ = true }
@@ -597,6 +604,12 @@ end
 -- after its row was put on it (why 'apply': its log in or a job change) and at each look ('sync')
 K.pass = function(bot, owner, e, mate, why)
     local id = bot:getID()
+    -- (2026-12-11) its free food, before the outfit (which returns early on some paths)
+    local okF, whyF = pcall(K.food, bot, owner, mate)
+    if not okF then
+        print(string.format('[recruits] kit food: %s', tostring(whyF)))
+    end
+
     -- (Squadmates V2 step 3) its settings are read from its card; leftovers under the character id go home once a stay
     if bot:getLocalVar('[Recruit]KitVars') == 0 then
         K.settingsHome(owner, id, mate.id)
@@ -664,6 +677,7 @@ K.leave = function(id, bot, owner, e)
 
     if bot then
         K.strip(bot)
+        pcall(K.foodBack, bot)
     end
 
     fitted[id], told[id], dressed[id] = nil, nil, nil
@@ -700,6 +714,117 @@ end
 -- (2026-12-11) A recruit that carries its owner's things (owned) is never dressed, stocked or sold for by them either.
 local function outfitted(bot)
     return ownerDresses(bot) and (dressed[bot:getID()] == true or owned(bot))
+end
+
+-- (2026-12-11, Discord bug report) the meal a Classic squad mate of this card would eat now, free: the food chosen for it
+-- (squad_meals.lua, SQUAD_FOOD_<mate id> on its owner) when the owner still has it, else the squad's pick for the
+-- character's job and level (squad.lua chooseFood). nil below the food level, with squad food off, or none fits.
+K.mealFor = function(bot, owner, mate)
+    local okF, food = pcall(require, 'modules/custom/lua/squad_food')
+    if
+        not okF or
+        type(food) ~= 'table' or
+        not food.enabled or
+        bot:getMainLvl() < (food.minLevel or 11)
+    then
+        return nil
+    end
+
+    local okM, meals = pcall(require, 'modules/custom/lua/squad_meals')
+    local pick = okM and type(meals) == 'table' and owner:getCharVar(meals.pickVar(mate.id)) or 0
+    if pick ~= 0 then
+        local meal = meals.byId(food, pick, owner)
+        if meal ~= nil then
+            return meal
+        end
+    end
+
+    local squad = rawget(xi, 'squad')
+    if type(squad) ~= 'table' or type(squad.chooseFood) ~= 'function' then
+        return nil
+    end
+
+    return squad.chooseFood(bot:getMainJob(), bot:getMainLvl())
+end
+
+-- what food was issued to this character: { [item id] = how many }
+local function foodIssued(bot)
+    local out = {}
+    local okV, vars = pcall(bot.getCharVarsWithPrefix, bot, K.FOOD_PREFIX)
+    for name in pairs((okV and type(vars) == 'table') and vars or {}) do
+        local id = tonumber(string.match(name, '^%[RF%](%d+)$'))
+        local n = id and bot:getCharVar(name) or 0
+        if n > 0 then
+            out[id] = n
+        end
+    end
+
+    return out
+end
+
+-- issued food goes back: as many as were issued and are still there (its own food stays). keep: the item id not to
+-- take (the meal it eats now), or nil for all. -> true when something was taken
+K.foodBack = function(bot, keep)
+    local changed = false
+    for id, n in pairs(foodIssued(bot)) do
+        if id ~= keep then
+            local left = math.min(n, tonumber(bot:getItemCount(id)) or 0)
+            for _ = 1, 20 do -- (a stack may sit in more than one bag)
+                local loc = whereIs(bot, id)
+                if left <= 0 or not loc then
+                    break
+                end
+
+                local okD, done = pcall(bot.delItem, bot, id, 1, loc)
+                if not okD or not done then
+                    break
+                end
+
+                left = left - 1
+            end
+
+            bot:setCharVar(string.format('%s%d', K.FOOD_PREFIX, id), 0)
+            changed = true
+        end
+    end
+
+    return changed
+end
+
+-- its free food (world gear levels 1 and 2, the "Supplies" perk): the meal K.mealFor names, filled up to K.FOOD_KEEP; food
+-- issued before for another meal goes back. Level 3 or the perk off: nothing is free, issued food goes back.
+-- -> true when something was issued or taken back
+K.food = function(bot, owner, mate)
+    if K.levelThree() or not perkOn(bot, 'supplies') then
+        return K.foodBack(bot)
+    end
+
+    local meal = K.mealFor(bot, owner, mate)
+    local id = meal and tonumber(meal.id) or nil
+    local changed = K.foodBack(bot, id)
+    if id == nil then
+        return changed
+    end
+
+    local have = tonumber(bot:getItemCount(id)) or 0
+    local add = K.FOOD_KEEP - have
+    if add <= 0 or (tonumber(bot:getFreeSlotsCount()) or 0) < 1 then
+        return changed
+    end
+
+    local now = have
+    if pcall(bot.addItem, bot, id, add) then
+        now = tonumber(bot:getItemCount(id)) or 0
+    end
+
+    if now > have then
+        -- (what was issued before and is not eaten yet, plus the new ones: the count never grows past what it carries)
+        local var = string.format('%s%d', K.FOOD_PREFIX, id)
+        bot:setCharVar(var, math.min(bot:getCharVar(var), have) + now - have)
+        changed = true
+    end
+
+    return changed
 end
 
 K.wrap = function()
@@ -816,8 +941,15 @@ K.wrap = function()
             local mateId = ok and type(R.mateOf) == 'function' and R.mateOf(id) or nil
             local ownerId = mateId and type(R.ownerOf) == 'function' and R.ownerOf(id) or nil
             local owner = ownerId and GetPlayerByID(ownerId) or nil
-            if not owner or not K.levelThree() then
+            if not owner then
                 return nil
+            end
+
+            -- (2026-12-11, Discord bug report) levels 1 and 2: the meal it is issued (K.food), eaten first; the mode is a
+            -- level 3 setting, as for a Classic mate
+            if not K.levelThree() then
+                local okMeal, meal = pcall(K.mealFor, bot, owner, { id = mateId })
+                return (okMeal and meal) and { pick = tonumber(meal.id) or 0, mode = 0 } or nil
             end
 
             return { pick = owner:getCharVar('SQUAD_FOOD_' .. mateId), mode = owner:getCharVar('SQUAD_FOODM_' .. mateId) }
