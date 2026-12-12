@@ -3506,6 +3506,14 @@ local function chatRead(player)
         chatOutCount = 0
     end
 
+    -- (2026-12-11, Rysan) the chat changed hands (another character of this world now has its mates out): what the
+    -- helper wrote for the other character's mates is not said to this one
+    if chatFightState.skipOld then
+        chatFightState.skipOld = nil
+        chatOutCount = #lines
+        return
+    end
+
     -- (2026-11-28, Jaymz: a pile of lines on zone / spawn) lines that waited while no mate was out to read them are
     -- not all said at once: only the newest few
     local first, says = chatOutCount + 1, 0
@@ -3543,6 +3551,25 @@ end
 
 local chatNextPoll = 0
 
+-- (2026-12-11, Rysan: on a Randomized character, mates of his other characters called out low HP and MP) one chat
+-- helper serves the whole world, so one character at a time has the conversation: the one whose mates are out. Another
+-- character (an alt played at the same time, or the next one after a character change) takes over once the first has
+-- had no mate out for a minute, or has left; the lines written for the first one's mates are then dropped (chatRead).
+xi.squad.chatOwnerOk = function(player)
+    local id, now = player:getID(), os.time()
+    local owner = chatFightState.holder
+    if owner ~= nil and owner.id ~= id and now - owner.at < 60 and GetPlayerByID(owner.id) ~= nil then
+        return false
+    end
+
+    if owner == nil or owner.id ~= id then
+        chatFightState.skipOld = owner ~= nil
+    end
+
+    chatFightState.holder = { id = id, at = now }
+    return true
+end
+
 local function chatTick(mob)
     if not CHAT_ACTIVE then
         return
@@ -3570,6 +3597,11 @@ local function chatTick(mob)
         return
     end
 
+    if not xi.squad.chatOwnerOk(master) then
+        chatNextPoll = 0 -- (the character that has the conversation polls at its next tick)
+        return
+    end
+
     chatPushContext(master)
     pcall(chatFight, master)
     pcall(chatWorld, master)
@@ -3589,6 +3621,10 @@ xi.squad.chatTickRecruit = function(player)
         return false
     end
 
+    if not xi.squad.chatOwnerOk(player) then
+        return false
+    end
+
     chatNextPoll = now + CHAT_POLL_SEC
     chatPushContext(player)
     pcall(chatFight, player)
@@ -3599,7 +3635,7 @@ end
 
 -- Called by squad.cpp for every party-chat line (after auto-translate is decoded).
 xi.squad.onPartyChat = function(player, text)
-    if xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) then
+    if xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) or not xi.squad.chatOwnerOk(player) then
         return
     end
 
@@ -3619,7 +3655,8 @@ end
 -- (2026-11-22; Truth, the user) squad mates on your linkshell: squad_shell.lua. A line you say on the linkshell goes to
 -- the chat helper like a party line when the AI can answer it (chat on, a mate out); true = it went.
 xi.squad.shellToAI = function(player, text)
-    if not CHAT_ACTIVE or xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) then
+    if not CHAT_ACTIVE or xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) or
+        not xi.squad.chatOwnerOk(player) then
         return false
     end
 
@@ -11268,7 +11305,9 @@ local function chatOnEmote(player, emoteId)
 
     if mateName then
         chatLastEmote[target:getID()] = now
-        chatSend('EMOTE', verb, mateName)
+        if xi.squad.chatOwnerOk(player) then -- (the character that has the conversation, chatOwnerOk)
+            chatSend('EMOTE', verb, mateName)
+        end
         if EMOTE_RETURNED[emoteId] and math.random() < 0.6 then
             target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
         end
