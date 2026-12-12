@@ -1969,6 +1969,15 @@ local function step(id, e, list, t, cache)
     local gilSeen = r.gil
     r.gil = nil -- (kept only while it is in its owner's party, below)
     local bot = row.online and GetPlayerByID(id) or nil
+    -- (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) "Monsters don't notice it":
+    -- while it is called and online, the map server's aggro check passes it over (V2BodyUnseen, v2_body.cpp: kept by
+    -- id, so a change of area keeps it); dismissed, released, offline or the perk off: noticed again
+    local unseen = bot ~= nil and e.owner ~= 0 and e.out == 1 and e.off ~= 1 and perkOn(bot, 'unseen')
+    if r.unseen ~= unseen and type(V2BodyUnseen) == 'function' then
+        pcall(V2BodyUnseen, id, unseen)
+        r.unseen = unseen
+    end
+
     if not row.online then
         r.applied, r.onlineSince = nil, nil -- (the row is looked at again at its next log in)
     else
@@ -3191,7 +3200,7 @@ end
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
 -- list = { { name, on, own } } in the order of the design's table }
 R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'noPlace',
-    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit' }
+    'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'unseen' }
 R.perksLine = function()
     local M = member()
     local base = (type(M) == 'table' and type(M.preset) == 'function') and M.preset() or 'comforts'

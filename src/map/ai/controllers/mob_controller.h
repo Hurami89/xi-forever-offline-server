@@ -169,3 +169,15 @@ private:
     position_t lastDirectProbeTargetPos_{};
     bool       lastDirectProbeWasDirect_{ true };
 };
+
+// XI: Forever Offline (2026-12-11, Squadmates V2 perk "unseen", "Monsters don't notice it"): the characters a monster
+// never aggroes by sight, sound, magic or low HP, as monsters never noticed a trust. Kept by character id in the map
+// server's memory, so a change of area keeps it; set by modules/custom/cpp/v2_body.cpp (V2BodyUnseen) for a squad mate's
+// body while the perk is on. A fight it is in counts it as before: enmity, links and attacks are unchanged.
+namespace unseen
+{
+
+void Set(uint32 charId, bool on);
+auto Has(uint32 charId) -> bool;
+
+} // namespace unseen

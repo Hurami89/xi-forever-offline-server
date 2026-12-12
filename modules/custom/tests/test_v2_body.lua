@@ -199,7 +199,7 @@ check(M.perk(body, 'flying') == false and M.control(body, 'pets') == 'self', 'a 
 check(#logs == nLogs + 2 and M.perk(body, 'flying') == false and #logs == nLogs + 2, 'a name not on a list is told once in the log')
 local count = 0
 for _ in pairs(M.PERKS) do count = count + 1 end
-check(count == 13, 'the perk list is the design\'s 3.3 table (13 rows)')
+check(count == 14, 'the perk list is the design\'s 3.3 table (13 rows) and "Monsters don\'t notice it" (2026-12-11)')
 
 -- ------------------------------------------------------------ 2. settings: read from the card, leftovers go home once
 owner.vars['SQUAD_RANGE_7'] = 2

@@ -47,6 +47,7 @@ M.PERKS =
     ownerProgress = true, -- your limit breaks, quested weapon skills and open jobs (laid over, never written)
     jobAnywhere   = true, -- changes jobs anywhere
     levelLimit    = true, -- never above your level
+    unseen        = true, -- (2026-12-11) monsters don't notice it, as a trust (a fight it is in counts it as before)
 }
 
 -- (step 4) every perk off at once, whatever the world says: the twin tests (design 4.5.2, tests/test_v2_twins.lua)

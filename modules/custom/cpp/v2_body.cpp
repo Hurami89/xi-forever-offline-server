@@ -25,10 +25,16 @@
 //         traits, abilities and weapon skills are built again when that changes, or when the body is a new one in
 //         memory (a change of area or a log in builds a character again). -> true when they were built again
 //
+// (2026-12-11, Discord: players want squad mates that monsters ignore, as trusts were) the perk "Monsters don't notice it"
+//     V2BodyUnseen(charid, on) -> bool
+//         monsters never aggro this character while on (mob_controller.h, unseen): kept by id, so a change of area keeps
+//         it. squad_recruits.lua sets it for a called body with the perk and clears it otherwise. -> true
+//
 
 #include "map/utils/moduleutils.h"
 
 #include "common/lua.h"
+#include "map/ai/controllers/mob_controller.h"
 #include "map/entities/char_entity.h"
 #include "map/job_points.h"
 #include "map/merit.h"
@@ -122,6 +128,11 @@ class V2BodyModule : public CPPModule
         ::lua.set_function("V2BodyLevelCap", levelCap);
         ::lua.set_function("V2BodySkill", skill);
         ::lua.set_function("V2BodyMerits", merits);
+        ::lua.set_function("V2BodyUnseen", [](const uint32 charId, const bool on) -> bool
+                           {
+                               unseen::Set(charId, on);
+                               return true;
+                           });
         ::lua.set_function("V2BodyEngine", []() -> int32 { return 1; });
     }
 };

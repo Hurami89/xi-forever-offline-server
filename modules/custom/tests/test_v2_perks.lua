@@ -519,6 +519,43 @@ check(toldAbout('Zelda: logged in after 0 s') and toldAbout('The pass:'), '!recr
 R.command(owner, 'perf', 'off')
 check(R.perf.on == false, '!recruit perf off')
 
+-- ------------------------------------------------------------ 14. (2026-12-11, Discord) "Monsters don't notice it"
+-- players want squad mates that monsters ignore, as trusts were: a perk of Squadmate comforts. The recruit pass keeps the
+-- map server's list (V2BodyUnseen, v2_body.cpp; mob_controller.cpp CanAggroTarget skips those characters)
+local unseenSet = {}
+V2BodyUnseen = function(id, on)
+    unseenSet[id] = on
+    return true
+end
+
+check(M.PERKS.unseen == true and R.PERK_ORDER[#R.PERK_ORDER] == 'unseen', 'the perk is on the list and in the menu line')
+preset(nil)
+check(M.perk(body, 'unseen') == true and M.perk(stranger, 'unseen') == false, 'comforts: on for a squad mate, never for an invited bot')
+local realBotList = BotList
+BotList = function()
+    return { [16000020] = { online = true } }
+end
+
+players[16000020] = body
+local clock = 2000000000 -- (after every pass above)
+R.tick(clock)
+check(unseenSet[16000020] == true, 'comforts: a called body is not noticed by monsters')
+preset('normal')
+clock = clock + 100
+R.tick(clock)
+check(unseenSet[16000020] == false, 'Normal rules: monsters notice it as any player')
+preset(nil)
+clock = clock + 100
+R.tick(clock)
+check(unseenSet[16000020] == true, 'back on Squadmate comforts: not noticed again')
+e.out = 0
+clock = clock + 100
+R.tick(clock)
+check(unseenSet[16000020] == false, 'dismissed: noticed again')
+e.out = 1
+BotList = realBotList
+players[16000020] = nil
+
 preset(nil)
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_perks: %d passed, %d failed\n', passed, failed))
