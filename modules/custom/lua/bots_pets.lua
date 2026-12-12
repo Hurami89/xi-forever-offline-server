@@ -529,6 +529,7 @@ end
 -- (2026-12-11, Gambits on bot bodies E) a Beastmaster bot's Reward is the real ability now, as a player's: Pet Food in the
 -- ammo slot (the best for its level from its bag is put there when none is), its recast, its own healing (MND, Reward gear).
 -- Before, the pet got 30 % of its HP for nothing. No Pet Food: no Reward (the rule waits; trade it Pet Food).
+-- Returns done, and when not done why: 'recast' (Reward is recharging), or nil (it cannot use Reward at all).
 function Pets.reward(bot)
     if bot:getMainLvl() < Pets.REWARD_LEVEL or type(BotAbility) ~= 'function' or not xi.jobAbility or not xi.jobAbility.REWARD then
         return false
@@ -537,8 +538,12 @@ function Pets.reward(bot)
     local okR, onRecast = pcall(function()
         return bot:hasRecast(xi.recast.ABILITY, GetAbility(xi.jobAbility.REWARD):getRecastID())
     end)
-    if not okR or onRecast then
+    if not okR then
         return false
+    end
+
+    if onRecast then
+        return false, 'recast'
     end
 
     local foods = xi.job_utils and xi.job_utils.beastmaster and xi.job_utils.beastmaster.petFoodData or {}
@@ -567,14 +572,25 @@ end
 -- (review of #88) a Beastmaster bot tends its pet: the real Reward when it carries Pet Food and has the level; else the
 -- tending it had before (30 % of the pet's HP), since no bot buys Pet Food yet and a trust's tending is free. Without this
 -- every Beastmaster bot (hunting alone, in your party, a mate-body) stopped healing its pet.
+-- The free tending keeps Reward's pace: never while Reward is recharging, and at most once per TEND_EVERY (90 s, Reward's
+-- recast) by itself, so a Reward rule that fires often does not heal the pet faster than Reward could.
 function Pets.tend(bot, pet)
-    if Pets.reward(bot) then
+    local done, why = Pets.reward(bot)
+    if done then
         return true
+    end
+
+    local t = now()
+    if why == 'recast' or t < bot:getLocalVar('BOT_PET_TEND_AT') then
+        return false
     end
 
     local ok = pcall(function()
         pet:addHP(math.floor(pet:getMaxHP() * 0.3))
     end)
+    if ok then
+        bot:setLocalVar('BOT_PET_TEND_AT', t + TEND_EVERY)
+    end
 
     return ok
 end

@@ -449,6 +449,12 @@ b.getEquipID = function() return 0 end
 mark = #abilities
 check(Pets.command(b, C.REWARD) == true and not rewarded(mark) and b.pet.hp > 400,
     'Reward: no Pet Food: the pet is tended as before (no Reward)')
+local hpAfter = b.pet.hp
+check(Pets.command(b, C.REWARD) == false and b.pet.hp == hpAfter, 'Reward: no Pet Food: the free tending waits Reward\'s 90 s before the next')
+b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) }))
+b.hasRecast = function() return true end
+mark = #abilities
+check(Pets.command(b, C.REWARD) == false and not rewarded(mark) and b.pet.hp == 400, 'Reward: recharging: no Reward and no free tending')
 b = bot({ job = xi.job.BST, pet = pet({ hp = 1000 }) })
 check(Pets.command(b, C.REWARD) == false, 'Reward: a pet at full HP: nothing')
 b = bot({ job = xi.job.DRG, pet = pet({ hp = 400 }) })
