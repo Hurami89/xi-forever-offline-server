@@ -290,8 +290,22 @@ local function restockItem(bot, s, free)
         s.label, free and 0 or n * s.price, s.have, s.note or ''))
 end
 
+-- (Squadmates V2, 2026-12-12, the owner) a squad mate's body whose supplies are never used up (squad_recruit_kit.lua
+-- K.freeSupplies, battleutils.cpp HasFreeSupplies): it needs no tools or cards in its bag, and one stack of ammunition
+function L.neverSpends(bot)
+    local ok, v = pcall(function()
+        return bot:getLocalVar('SQUAD_FREE_SUPPLIES')
+    end)
+
+    return ok and (tonumber(v) or 0) ~= 0
+end
+
 -- Shihei, then the other tools of its job (restockItem each)
 local function restockTools(bot, free)
+    if L.neverSpends(bot) then
+        return
+    end
+
     local nin = ninLevel(bot)
     if L.mode('ninjatools') ~= 'off' and nin >= 12 then
         pcall(restockItem, bot, { feature = 'ninjatools', id = SHIHEI, label = 'Shihei', have = L.carriedCount(bot, SHIHEI), low = KEEP_STACK,
@@ -448,12 +462,16 @@ end
 L.playsOrFavors = playsOrFavors
 
 function L.keepsSupply(bot, id)
+    if id == SHIHEI and L.neverSpends(bot) then
+        return false -- (2026-12-12) what is left from before may go
+    end
+
     if id == SHIHEI then
         return L.mode('ninjatools') == 'on' and (ninLevel(bot) >= 12 or playsOrFavors(bot, xi.job.NIN))
     end
 
     -- (2026-12-05) the other tools of its job (L.jobTools), while it plays the job
-    if L.mode('jobtools') == 'on' then
+    if L.mode('jobtools') == 'on' and not L.neverSpends(bot) then
         for _, t in ipairs(L.jobTools(bot)) do
             if t.id == id then
                 return true
@@ -574,6 +592,22 @@ local function restockAmmo(bot, free)
 
     local have, skill, sub = L.ammoCount(bot)
     if not have then
+        return
+    end
+
+    -- (2026-12-12) never used up: what it has is enough (its outfit's, as a rule); a second kind only filled its bag
+    if have > 0 and L.neverSpends(bot) then
+        if L.mode('ammo') == 'on' and bot:getEquipID(xi.slot.AMMO) == 0 then
+            for _, c in ipairs(CARRY_AMMO) do
+                for _, it in ipairs(bot:getItems(c) or {}) do
+                    local id = it:getID()
+                    if bot:getEquipID(xi.slot.AMMO) == 0 and L.ammoFits(id, skill, sub) and bot:canEquipItem(id, true) then
+                        bot:equipItem(id, c, xi.slot.AMMO)
+                    end
+                end
+            end
+        end
+
         return
     end
 

@@ -1530,6 +1530,26 @@ end
 -- Use item rules).
 -- (2026-12-08, items like mates) HP potions and ethers only through a "Use item" rule, as for a mate: no automatic use.
 P.UPKEEP_EVERY = 4
+-- (Squadmates V2, 2026-12-12, the owner: "medicine and juice need a Gambits rule, for now") false: a squad mate's body uses no
+-- medicine and no juice by itself; only its "Use item" rules do (gambits_member.lua). Food stays automatic. A bot that is no
+-- squad mate (no card: in your party or on its own) keeps using them by itself (the owner: a bot with a juice in its bag drinks
+-- it). true: the automatic medicine and juice for squad mates' bodies too, as before.
+P.AUTO_MEDS_JUICE = false
+
+-- may this bot use medicine and juice by itself?
+function P.autoMedsJuice(bot)
+    if P.AUTO_MEDS_JUICE then
+        return true
+    end
+
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and rawget(v2, 'member') or nil
+    local ok, mateId = pcall(function()
+        return type(member) == 'table' and type(member.cardOf) == 'function' and member.cardOf(bot) or nil
+    end)
+
+    return not (ok and mateId ~= nil)
+end
 local function carried(bot, want)
     local ok, items = pcall(function()
         return bot:getItems(xi.inv.INVENTORY)
@@ -1589,6 +1609,10 @@ end
 -- the one with the most MP it carries. True when it drank. Also asked by bots.lua before the bot sits down to rest, as a mate
 -- drinks when its MP runs low.
 function P.juice(bot, st)
+    if not P.autoMedsJuice(bot) then
+        return false
+    end
+
     local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
     local drink = okJ and type(juice) == 'table' and not st.resting and bot:getMaxMP() > 0 and
         bot:getMPP() < juice.MP_BELOW and not bot:hasStatusEffect(xi.effect.REFRESH) and
@@ -1627,7 +1651,7 @@ function P.upkeep(bot, st, leader)
     -- a status one of its medicines cures (Echo Drops for Silence ...): the cheapest one that cures it. As a squad mate
     -- (squad_meds.lua): with a healer near who can cure it, it waits GRACE_SECS first; Doom never waits.
     st.medSince = st.medSince or {}
-    for id, med in pairs(meds) do
+    for id, med in pairs(P.autoMedsJuice(bot) and meds or {}) do
         for _, name in ipairs(med.cures or {}) do
             local effect = xi.effect[name]
             if effect and bot:hasStatusEffect(effect) then

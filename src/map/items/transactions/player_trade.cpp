@@ -265,7 +265,8 @@ auto PlayerTradeTransaction::setSlot(CCharEntity* who, const uint8 transactionSl
     auto* item = who->getStorage(xi::Container::Inventory)->GetItem(inventorySlot);
 
     const bool wrongItem     = !item || item->getID() != expectedItemId;
-    const bool exclusiveItem = item && item->hasFlag(xi::ItemFlag::Exclusive);
+    // (XI Forever Offline, 2026-12-12) unless a module lets it through for this partner (AllowExclusive, player_trade.h)
+    const bool exclusiveItem = item && item->hasFlag(xi::ItemFlag::Exclusive) && !(AllowExclusive && AllowExclusive(who, other, item));
     const bool qtyExceeds    = item && qty > item->getQuantity();
     const bool rareOnPartner = item && item->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(other, item->getID());
 

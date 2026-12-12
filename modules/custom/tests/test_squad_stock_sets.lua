@@ -737,6 +737,44 @@ do
           'squad.lua: a pet command of a rule is not held by the squad\'s own waits')
 end
 
+-- ---------------------------------------------------------------- (Squadmates V2, 2026-12-12) a ranged attack with chosen ammunition
+do
+    dofile(SERVER .. '/scripts/enum/item.lua')
+    package.path = SERVER .. '/?.lua;' .. package.path
+    GetReadOnlyItem = function() return nil end
+    SquadAmmoEngine = function() return 1 end
+    xi.v2 = {}
+    dofile(SERVER .. '/modules/custom/v2/items.lua')
+    local rule = { id = 'r1', on = true, target = 'TARGET', cond = { 'NOT_STATUS', 'SLEEP_I' }, action = { 'shot', 'SLEEP_BOLT' }, retry = 10 }
+    check(#R.ruleProblems(rule) == 0, 'shot: a rule with Sleep Bolt is accepted: ' .. table.concat(R.ruleProblems(rule), ';'))
+    check(#R.ruleProblems({ target = 'SELF', cond = { 'ALWAYS' }, action = { 'shot', 'SLEEP_BOLT' } }) > 0, 'shot: not on itself')
+    check(#R.ruleProblems({ target = 'TARGET', cond = { 'ALWAYS' }, action = { 'shot', 'ECHO_DROPS' } }) > 0, 'shot: ammunition only')
+    local G = dofile(LUA .. '/gambits_squad.lua')
+    local wire = G.encodeRule(rule, 1)
+    local back, why = G.decodeRule(wire or '', 1)
+    check(back ~= nil and back.action[1] == 'shot' and back.action[2] == 'SLEEP_BOLT' and back.retry == 10, 'shot: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(why))
+    -- squad.lua's own builder (a local function: found through the functions that use it)
+    local seen, build = {}, nil
+    local function walk(fn)
+        if seen[fn] or build then return end
+        seen[fn] = true
+        for i = 1, 60 do
+            local n, v = debug.getupvalue(fn, i)
+            if n == nil then break end
+            if n == 'ruleAction' then build = v return end
+            if type(v) == 'function' then walk(v) end
+        end
+    end
+    walk(H.squadSpawn)
+    check(build ~= nil, 'the rule builder is found')
+    local a = build and build({ 'shot', 'SLEEP_BOLT' }) or {}
+    check(a[1] == ai.r.RATTACK and a[3] == 18149, 'shot: a ranged attack that carries the item id')
+    local plain = build and build({ 'ranged' }) or {}
+    check(plain[1] == ai.r.RATTACK and plain[3] == 0, 'a plain ranged attack: no ammunition named')
+    SquadAmmoEngine = nil
+    check(build and build({ 'shot', 'SLEEP_BOLT' }) == nil, 'shot: an older map server leaves the rule out')
+end
+
 if REPORT then
     local f = assert(io.open(REPORT, 'wb'))
     f:write(table.concat(report, '\n'))
