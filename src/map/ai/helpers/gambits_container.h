@@ -521,6 +521,7 @@ private:
     auto TrySettingsTrustSkill(CBattleEntity* target, bool dryRun = false) -> bool; // the OPEN_AT_TP .. AT_TP triggers
     // XI: Forever Offline (Gambits-only plan, phase 2b): a weapon skill as a Rule Set row (G_REACTION::WS)
     auto TryRuleWeaponSkill(const Action_t& action, bool dryRun = false, bool ignoreHold = false) -> bool;
+    auto RequestRuleAmmo(uint32 itemId) -> bool; // (Squadmates V2) the ammunition a ranged attack rule names is on (0 = the usual one)
     // XI: Forever Offline (owner, 2026-12-07: a squad Thief's Sneak / Trick Attack with a rule weapon skill) the squad SA/TA
     // pairing (gambits_sata.h) for a member whose weapon skills come by rules:
     //   GambitConditionsHold  the conditions of one rule hold now for its own target (Self, or the member's enemy)

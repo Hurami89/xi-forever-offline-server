@@ -258,6 +258,7 @@ auto CalculateSpellRecastTime(CBattleEntity*, CSpell*) -> timer::duration;
 auto CanAffordSpell(CBattleEntity* PEntity, CSpell* PSpell, uint8 flags = 0) -> bool;
 auto CalculateWeaponSkillTP(CBattleEntity*, CWeaponSkill*, int16) -> int16;
 auto RemoveAmmo(CCharEntity*, int quantity = 1) -> bool;
+auto HasFreeSupplies(const CBattleEntity* PEntity) -> bool;        // XI: Forever Offline (Squadmates V2): a squad mate's body whose ammunition, ninja tools and cards are not used up
 // (XI: Forever Offline, 2026-12-03, squad bags level 3, D4) a squad mate's ammo out of its own bag
 auto SquadAmmoCounted(CBattleEntity* PEntity) -> bool;            // is this a squad mate whose shots use up bag ammo now?
 auto SquadAmmoLeft(CBattleEntity* PEntity) -> uint32;             // how many it has left (only when counted)

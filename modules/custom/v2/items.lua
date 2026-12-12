@@ -429,6 +429,19 @@ local function say(bot, text)
     end
 end
 
+-- the enemy a request is about: the one you have targeted, else the bot's own; nil = none
+function IT.requestEnemy(player, bot)
+    local mob = player:getCursorTarget() or player:getTarget()
+    if not (mob and mob:getObjType() == xi.objType.MOB and mob:isAlive()) then
+        local okT, own = pcall(bot.getTarget, bot)
+        mob = okT and own or nil
+    end
+
+    return mob and mob:getObjType() == xi.objType.MOB and mob:isAlive() and mob or nil
+end
+
+IT.nameFits, IT.say = nameFits, say -- (custom/v2/ammo.lua)
+
 -- the items a bot could be asked for: what it carries, what is unlocked for the squad, the Classic medicines and juices
 local function candidates(bot, owner)
     local ids, seen = {}, {}
@@ -462,7 +475,10 @@ local function candidates(bot, owner)
 end
 
 -- -> true when the line was an item request (handled or answered); false: not one, the line goes on
-function IT.partyRequest(player, text)
+-- least: only an item named with at least that many words (bots.lua asks with 2 before it looks for a spell: "sleep bolt" is
+-- no Sleep, "holy water" no Holy); nil = any
+function IT.partyRequest(player, text, least)
+    least = least or 1
     local w = words(text)
     if #w < 2 or #w > 8 then
         return false
@@ -484,7 +500,8 @@ function IT.partyRequest(player, text)
     local owner = bodyOwner(bot:getID()) or player
     local list = candidates(bot, owner)
     local itemId, target, fits = nil, nil, {}
-    for n = #w - 1, 1, -1 do
+    local all = { (table.unpack or unpack)(w, 2) }
+    for n = #w - 1, least, -1 do
         local asked = { (table.unpack or unpack)(w, 2, 1 + n) }
         local rest = { (table.unpack or unpack)(w, 2 + n) }
         local who = nil
@@ -514,7 +531,9 @@ function IT.partyRequest(player, text)
     end
 
     if itemId == nil then
-        return false
+        -- (2026-12-12, the owner) ammunition: one shot with it ("/p Mira sleep bolt", custom/v2/ammo.lua)
+        local AM = rawget(xi.v2, 'ammo')
+        return type(AM) == 'table' and #all >= least and AM.partyRequest(player, bot, all) == true
     end
 
     if not bot:isAlive() then
@@ -535,13 +554,8 @@ function IT.partyRequest(player, text)
     -- who it goes on: the named one; else itself, or the enemy for an item that only goes on one
     if target == nil or target:getID() == bot:getID() then
         if not IT.targets(itemId, 'self') and IT.targets(itemId, 'enemy') then
-            local mob = player:getCursorTarget() or player:getTarget()
-            if not (mob and mob:getObjType() == xi.objType.MOB and mob:isAlive()) then
-                local okT, own = pcall(bot.getTarget, bot)
-                mob = okT and own or nil
-            end
-
-            if not (mob and mob:getObjType() == xi.objType.MOB and mob:isAlive()) then
+            local mob = IT.requestEnemy(player, bot)
+            if not mob then
                 say(bot, 'no enemy to use ' .. label .. ' on')
                 return true
             end
@@ -717,6 +731,12 @@ if type(rawget(xi, 'bots')) == 'table' and not IT._giftWrapped then
             return base(bot, info, ...)
         end
     end
+end
+
+-- (2026-12-12) the ammunition of a squad mate's body
+local okAmmo, whyAmmo = pcall(require, 'modules/custom/v2/ammo')
+if not okAmmo then
+    print('[v2] error: custom/v2/ammo.lua could not be loaded: ' .. tostring(whyAmmo))
 end
 
 return IT

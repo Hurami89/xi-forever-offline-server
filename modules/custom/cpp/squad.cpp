@@ -2666,6 +2666,9 @@ class SquadModule : public CPPModule
         // (2026-12-03, squad bags step 5) marker: this xi_map runs "Use item" rule actions (G_REACTION::ITEM); squad_rulesets.lua
         // refuses item rules on an older one
         ::lua.set_function("SquadItemEngine", []() -> int32 { return 1; });
+        // (Squadmates V2, 2026-12-12) marker: this xi_map has free supplies for squad mates' bodies (battleutils::HasFreeSupplies,
+        // local var SQUAD_FREE_SUPPLIES) and ranged attack rules that name their ammunition (RequestRuleAmmo)
+        ::lua.set_function("SquadAmmoEngine", []() -> int32 { return 1; });
         // (2026-11-30, squad Corsair Gambits) marker: this xi_map has the roll conditions (ROLL_BELOW, ROLL_BELOW_LUCKY,
         // ROLL_UNLUCKY: squad_roll_pick.h), a player's checks for a squad Corsair's abilities, rolls for party roles
         // (SQUAD_ROLL_ROLES, xi.squad.rollRecipient) and Wild Card / Random Deal for squad mates

@@ -3656,6 +3656,16 @@ void MakeEntityStandUp(CBattleEntity* PEntity)
  *                                                                       *
  ************************************************************************/
 
+// XI: Forever Offline (Squadmates V2, 2026-12-12, the owner): a squad mate's body with the "Supplies" perk at world levels 1
+// and 2 uses up no ammunition, ninja tools or cards, as a Classic squad mate. modules/custom/lua/squad_recruit_kit.lua
+// (K.freeSupplies) sets the mark at each look; only a bot's character counts, never a player's.
+auto HasFreeSupplies(const CBattleEntity* PEntity) -> bool
+{
+    constexpr uint32 botAccountBase = 21000000; // (modules/custom/cpp/bots.cpp BotAccBase)
+    const auto*      PChar          = dynamic_cast<const CCharEntity*>(PEntity);
+    return PChar != nullptr && PChar->accid >= botAccountBase && PChar->GetLocalVar("SQUAD_FREE_SUPPLIES") != 0;
+}
+
 auto HasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, bool ConsumeTool) -> bool
 {
     if (PEntity == nullptr || PSpell == nullptr)
@@ -3666,6 +3676,11 @@ auto HasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, bool ConsumeTool) -> b
 
     if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity))
     {
+        if (HasFreeSupplies(PChar))
+        {
+            return true; // XI: Forever Offline (Squadmates V2): no tool needed, none used up
+        }
+
         uint8  SlotID = 0;
         uint16 toolID = PSpell->getMPCost();
 
@@ -6176,6 +6191,14 @@ auto CalculateWeaponSkillTP(CBattleEntity* PEntity, CWeaponSkill* PWeaponSkill, 
 auto RemoveAmmo(CCharEntity* PChar, int quantity) -> bool
 {
     CItemWeapon* PItem = static_cast<CItemWeapon*>(PChar->getEquip(SLOT_AMMO));
+
+    // XI: Forever Offline (Squadmates V2): the worn stack of a body with free supplies is never used up (arrows, bolts,
+    // bullets, things thrown; a jug or pet food goes on as before)
+    if (PItem && HasFreeSupplies(PChar) &&
+        (PItem->getSkillType() == xi::SkillType::Archery || PItem->getSkillType() == xi::SkillType::Marksmanship || PItem->getSkillType() == xi::SkillType::Throwing))
+    {
+        return true;
+    }
 
     if (PItem)
     {

@@ -3962,19 +3962,24 @@ xi.bots.partyOrder = function(player, text)
         return
     end
 
-    if spellRequest(player, text) then
-        return
-    end
+    -- (Squadmates V2, 2026-12-12, the owner) "/p X <item> [Y]": a bot of your party uses an item (custom/v2/items.lua). An
+    -- item named with two words or more goes before the spells: "sleep bolt" was answered as the spell Sleep
+    local function itemRequest(least)
+        local v2items = xi.v2 ~= nil and rawget(xi.v2, 'items') or nil
+        if v2items == nil or type(v2items.partyRequest) ~= 'function' then
+            return false
+        end
 
-    -- (Squadmates V2, 2026-12-12, the owner) "/p X <item> [Y]": a bot of your party uses an item (custom/v2/items.lua)
-    local v2items = xi.v2 ~= nil and rawget(xi.v2, 'items') or nil
-    if v2items ~= nil and type(v2items.partyRequest) == 'function' then
-        local okI, took = pcall(v2items.partyRequest, player, text)
-        if okI and took == true then
-            return
-        elseif not okI then
+        local okI, took = pcall(v2items.partyRequest, player, text, least)
+        if not okI then
             print('[bots] item request: ' .. tostring(took))
         end
+
+        return okI and took == true
+    end
+
+    if itemRequest(2) or spellRequest(player, text) or itemRequest() then
+        return
     end
 
     local word = string.lower((text or ''):match('^%s*(%a+)') or '')

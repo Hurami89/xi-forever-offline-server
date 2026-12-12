@@ -649,6 +649,13 @@ end
 -- after its row was put on it (why 'apply': its log in or a job change) and at each look ('sync')
 K.pass = function(bot, owner, e, mate, why)
     local id = bot:getID()
+    -- (2026-12-12, the owner) its ammunition, ninja tools and cards: used up or not (battleutils.cpp HasFreeSupplies)
+    bot:setLocalVar('SQUAD_FREE_SUPPLIES', K.freeSupplies(bot) and 1 or 0)
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' then
+        pcall(v2.ammo.restore, bot) -- (a rule's ammunition left on after a zone change)
+    end
+
     -- (2026-12-11) its free food, before the outfit (which returns early on some paths)
     local okF, whyF = pcall(K.food, bot, owner, mate)
     if not okF then
@@ -727,6 +734,7 @@ K.leave = function(id, bot, owner, e)
     end
 
     if bot then
+        bot:setLocalVar('SQUAD_FREE_SUPPLIES', 0)
         K.strip(bot)
         pcall(K.foodBack, bot)
         pcall(K.suppliesBack, bot, owner, mateId) -- (2026-12-12) free items back, yours back to your count
@@ -1238,6 +1246,28 @@ K.supplyFor = function(bot, id)
     mark(bot, K.WANT_PREFIX, id, 1)
     K.supplyIssue(bot, id)
     return carried(bot, id) > 0
+end
+
+-- (2026-12-12, the owner: as a Classic squad mate) the "Supplies" perk at world levels 1 and 2 on a map server that has it:
+-- ammunition, ninja tools and cards are not used up, so no tools or cards lie in its bag
+K.freeSupplies = function(bot)
+    return type(rawget(_G, 'SquadAmmoEngine')) == 'function' and not K.levelThree() and perkOn(bot, 'supplies') == true
+end
+
+-- a stack of ammunition a rule or a /p asks for (custom/v2/ammo.lua, which checked that your squad may wear it). Marked as
+-- issued ammunition: K.outfit takes it back at the first look out of combat. -> true when it came
+K.ammoFor = function(bot, id)
+    if not K.freeSupplies(bot) or (tonumber(bot:getFreeSlotsCount()) or 0) < 1 then
+        return false
+    end
+
+    local ok, done = pcall(bot.addItem, bot, id, isRare(id) and 1 or K.AMMO_STACK)
+    if not ok or done == false then
+        return false
+    end
+
+    bot:setCharVar(K.GEAR_PREFIX .. id, 2)
+    return true
 end
 
 -- (2026-12-12) its free Rare item is used up: none until its next town

@@ -67,7 +67,8 @@ R.JOB_IDS =
 -- { 'cleanse', mask }: the spell that removes one of the ticked ailments the target has (squad_smart.lua S.AILMENTS:
 -- 1 Petrification, 2 Sleep, 4 Silence, 8 Paralysis, 16 Doom / Curse, 32 Blindness, 64 Poison, 128 Disease, 256 the rest
 -- by Erase). Both need R.smartReady's map server.
-local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
+local ACTION_KINDS = { shot = true, -- (2026-12-12) { 'shot', NAME }: a ranged attack with that ammunition (custom/v2/ammo.lua)
+                       spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
                        pact = true, enweak = false, item = true, pet = true, ws = true, curefit = false, cleanse = 'mask',
                        erase = 'emask' } -- (2026-12-10) erase = { 'erase', mask }: Erase for the ticked erasable effects (squad_smart.lua S.ERASABLES, 1-32767)
 R.ACTION_KINDS = ACTION_KINDS
@@ -1337,7 +1338,7 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects } or { ranged|nuke|burst|gaweak|enweak|curefit }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws|shot, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects } or { ranged|nuke|burst|gaweak|enweak|curefit }'
     elseif action[1] == 'pet' then
         problem = 'action pet needs a NAME'
         if isName(action[2]) then
@@ -1358,6 +1359,13 @@ function R.ruleProblems(rule)
         end
     elseif action[1] == 'item' then
         problem = R.itemProblem(action[2], rule.target)
+        if problem then
+            out[#out + 1] = problem
+        end
+    elseif action[1] == 'shot' then
+        local AM = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'ammo') or nil
+        problem = type(AM) ~= 'table' and 'a ranged attack with chosen ammunition is not available on this server (custom/v2/ammo.lua)'
+            or AM.ruleProblem(action[2], rule.target, R.PACT_ENEMY_TARGETS)
         if problem then
             out[#out + 1] = problem
         end

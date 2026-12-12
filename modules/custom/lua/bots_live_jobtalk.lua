@@ -1217,6 +1217,10 @@ local function supplyCheck()
                     end
                 end
 
+                if type(L.neverSpends) == 'function' and L.neverSpends(bot) then
+                    return -- (Squadmates V2, 2026-12-12) its supplies never run low
+                end
+
                 local what, n
                 if type(L.ninLevel) == 'function' and L.ninLevel(bot) >= 12 and L.mode('ninjatools') == 'on' then
                     local have = type(L.carriedCount) == 'function' and L.carriedCount(bot, xi.item.SHIHEI) or bot:getItemCount(xi.item.SHIHEI)

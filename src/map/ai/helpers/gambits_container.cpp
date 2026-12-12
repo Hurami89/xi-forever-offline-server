@@ -1314,6 +1314,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
             if (action.reaction == G_REACTION::RATTACK)
             {
+                // (Squadmates V2, 2026-12-12) "Ranged attack with <ammunition>": a character puts that ammunition on first
+                // (RequestRuleAmmo). A Trust wears none: it shoots as with a plain ranged attack.
+                if (!RequestRuleAmmo(action.select_arg))
+                {
+                    continue;
+                }
+
                 executedAnyAction = controller->RangedAttack(target->entityId()) || executedAnyAction;
             }
             else if (action.reaction == G_REACTION::MA)
@@ -1809,6 +1816,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             else if (action.reaction == G_REACTION::WS)
             {
                 // (Gambits-only plan, phase 2b) the rule's conditions said when; pick the weapon skill and use it
+                RequestRuleAmmo(0); // (2026-12-12) a ranged weapon skill goes with the usual ammunition
                 const bool usedSkill = TryRuleWeaponSkill(action);
                 if (usedSkill)
                 {
@@ -3566,6 +3574,27 @@ auto CGambitsContainer::WeaponSkillsByRules() const -> bool
 //   otherwise the engine's HIGHEST, as the weapon skill settings pick (TrySettingsTrustSkill): the closer that forms the
 //   best skillchain when the enemy has a skillchain effect, else the opening pick.
 // A squad Thief preparing Sneak / Trick Attack keeps its TP for a moment (HoldWeaponSkill), as on the automatic path.
+// XI: Forever Offline (Squadmates V2, 2026-12-12): the ammunition a ranged attack rule names (an item id; 0 = the usual one).
+// Asks modules/custom/v2/ammo.lua (listener SQUAD_AMMO_REQUEST), which puts it on and answers in SQUAD_AMMO_READY at once
+// (1 = it is on). False: not now (none to use, or the character is busy: the ammunition is never changed during a shot).
+auto CGambitsContainer::RequestRuleAmmo(const uint32 itemId) -> bool
+{
+    // (nothing named and nothing special on: nothing to do)
+    if (POwner->objtype != TYPE_PC || (itemId == 0 && POwner->GetLocalVar("SQUAD_AMMO_ON") == 0))
+    {
+        return true;
+    }
+
+    if (!POwner->PAI->CanChangeState())
+    {
+        return false;
+    }
+
+    POwner->SetLocalVar("SQUAD_AMMO_READY", 0);
+    POwner->PAI->EventHandler.triggerListener("SQUAD_AMMO_REQUEST", POwner, itemId);
+    return itemId == 0 || POwner->GetLocalVar("SQUAD_AMMO_READY") != 0;
+}
+
 auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dryRun, const bool ignoreHold) -> bool
 {
     auto* target = POwner->GetBattleTarget();

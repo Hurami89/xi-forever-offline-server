@@ -112,10 +112,11 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (2026-12-09, cap smart1) h = curefit: the Cure tier that fits the target's missing HP, without a NAME; a = cleanse: the
 -- spell that removes one of the ailments ticked in NAME (a number 1-511, squad_smart.lua S.AILMENTS)
 local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
-                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
+                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
+                       x = 'shot' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
 local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', shot = 'x' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -536,7 +537,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t or w'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w or x'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -1452,6 +1453,11 @@ function G.capsMore2()
     -- itl lists them with the targets each allows: custom/v2/items.lua), on itself, an enemy or a party member
     if type(v2) == 'table' and type(rawget(v2, 'items')) == 'table' then
         words[#words + 1] = 'items2'
+    end
+
+    -- (Squadmates V2, 2026-12-12) shot1: the action "Ranged attack with <ammunition>" (kind x; request aml lists the names)
+    if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' and v2.ammo.ready() then
+        words[#words + 1] = 'shot1'
     end
 
     return #words > 0 and table.concat(words, ',') or '-'
@@ -2719,6 +2725,53 @@ requests.itl = function(player, w)
     end
 
     G.reply(player, w[2], 'end', lines, #list)
+end
+
+-- (Squadmates V2, 2026-12-12, cap shot1) "aml <id> <slot>": the ammunition for the "Ranged attack with" picker. For a member
+-- that is out (a squad mate's body, a bot): what fits its ranged weapon; else everything your squad may wear. Lines
+-- GSQ|id|aml|<item id>:<NAME>,... then GSQ|id|end|<lines>|<items>
+requests.aml = function(player, w)
+    local v2 = rawget(xi, 'v2')
+    local AM = type(v2) == 'table' and rawget(v2, 'ammo') or nil
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    local entity, slot = nil, tonumber(w[3] or '')
+    pcall(function()
+        local rec = slot and slot >= xi.squad.MEMBER_SLOT_BOTS and xi.squad.botMember(player, slot) or nil
+        entity = rec and rec.entity or nil
+        if slot and not rec then
+            local mateId = nil
+            for _, m in ipairs(GetSquad(player:getID()) or {}) do
+                mateId = m.slot == slot and m.id or mateId
+            end
+
+            for _, b in ipairs(require('modules/custom/lua/gambits_member').mateBodies(player)) do
+                entity = b.mateId == mateId and b.entity or entity
+            end
+        end
+    end)
+
+    local lines, line, size, n = 0, {}, 0, 0
+    local budget = REPLY_MAX - #string.format('GSQ|%s|aml|', w[2])
+    for _, id in ipairs(type(AM) == 'table' and type(IT) == 'table' and AM.editorList(player, entity) or {}) do
+        local name = IT.ruleName(id)
+        if name then
+            local entry = string.format('%d:%s', id, string.sub(name, 1, 40))
+            if #line > 0 and size + #entry + 1 > budget then
+                G.reply(player, w[2], 'aml', table.concat(line, ','))
+                lines, line, size = lines + 1, {}, 0
+            end
+
+            size = size + #entry + (#line > 0 and 1 or 0)
+            line[#line + 1], n = entry, n + 1
+        end
+    end
+
+    if #line > 0 then
+        G.reply(player, w[2], 'aml', table.concat(line, ','))
+        lines = lines + 1
+    end
+
+    G.reply(player, w[2], 'end', lines, n)
 end
 -- ---------------------------------------------------------------- (version 7) party roles (squad_jobs.lua)
 local function partyRoles()

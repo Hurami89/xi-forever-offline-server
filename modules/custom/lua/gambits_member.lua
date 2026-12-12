@@ -471,6 +471,12 @@ function M.install(member, leader)
             end
 
             xi.squad.spawnRules(proxy)
+            -- (2026-12-12) "Ranged attack with <ammunition>" rules: custom/v2/ammo.lua puts it on when the engine asks
+            local v2 = rawget(xi, 'v2')
+            if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' then
+                pcall(v2.ammo.listen, member)
+            end
+
             local kit = rawget(xi, 'recruits') and xi.recruits.kit
             if #ruleItems > 0 and type(kit) == 'table' and type(kit.wantItems) == 'function' then
                 pcall(kit.wantItems, member, ruleItems)

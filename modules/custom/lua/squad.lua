@@ -4224,6 +4224,11 @@ function squadAllGearAllows(player, itemId)
     return ok and has == true
 end
 
+-- (2026-12-12) must gear be given to the squad before a mate wears it? (custom/v2/ammo.lua)
+function squadGearNeedsUnlock()
+    return xi.squad.requireUnlock ~= false
+end
+
 function squadNotGivenWhy(info, itemText)
     if squadAllGear() then
         return string.format('%s cannot be had on this server (not from this era): give it to your squad first if you have it (!squad give %s).', info.name, itemText)
@@ -10534,6 +10539,17 @@ local function ruleAction(spec)
         return { ai.r.JA, ai.s.SPECIFIC, id }
     elseif kind == 'ranged' then
         return { ai.r.RATTACK, 0, 0 }
+    elseif kind == 'shot' then
+        -- (Squadmates V2, 2026-12-12) a ranged attack with the named ammunition (custom/v2/ammo.lua puts it on when the engine
+        -- asks). A Classic squad mate wears no ammunition of its own: a plain ranged attack.
+        local IT = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'items') or nil
+        local id = type(IT) == 'table' and IT.idOf(spec[2]) or nil
+        if id == nil or type(rawget(_G, 'SquadAmmoEngine')) ~= 'function' then
+            print(string.format('[squad] ranged attack with %s needs known ammunition and the updated map server - rule skipped', tostring(spec[2])))
+            return nil
+        end
+
+        return { ai.r.RATTACK, ai.s.SPECIFIC, id }
     elseif kind == 'nuke' then
         -- (2026-11-18) the best nuke of the element the monster is weakest to. HIGHEST with no family picked from
         -- every spell without a family, i.e. Shock and Drown (Kennyj2007: a BLM that only cast those). The spell id 0

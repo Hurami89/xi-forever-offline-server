@@ -3506,7 +3506,8 @@ void CBattleEntity::OnRangedAttack(CRangeState& state, action_t& action)
             StatusEffectContainer->DelStatusEffect(xi::StatusEffect::FlashyShot);
             StatusEffectContainer->DelStatusEffect(xi::StatusEffect::StealthShot);
 
-            if (PAmmo != nullptr)
+            // XI: Forever Offline (Squadmates V2): free supplies: nothing is used up, and nothing is left to scavenge
+            if (PAmmo != nullptr && !battleutils::HasFreeSupplies(this))
             {
                 const bool recycleProc = xirand::GetRandomNumber(100) < recycleChance;
 
