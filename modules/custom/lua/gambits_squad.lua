@@ -1448,6 +1448,12 @@ function G.capsMore2()
         words[#words + 1] = 'botsec1'
     end
 
+    -- (Squadmates V2, 2026-12-12, the owner: every item) items2: "Use item" takes any item unlocked for your squad (request
+    -- itl lists them with the targets each allows: custom/v2/items.lua), on itself, an enemy or a party member
+    if type(v2) == 'table' and type(rawget(v2, 'items')) == 'table' then
+        words[#words + 1] = 'items2'
+    end
+
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
@@ -2676,6 +2682,44 @@ requests.wxl = function(player, w)
     G.reply(player, w[2], 'end', lines, #list)
 end
 
+-- (Squadmates V2, 2026-12-12, cap items2) "itl <id>": the items unlocked for your squad, for the "Use item" picker. Lines
+-- GSQ|id|itl|<item id>:<NAME>:<targets>,... (NAME as a rule names it, xi.item; targets: s = itself, e = an enemy, p = a
+-- party member), then GSQ|id|end|<lines>|<items>
+requests.itl = function(player, w)
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    local list = {}
+    if type(IT) == 'table' then
+        for _, id in ipairs(IT.list(player)) do
+            local name = IT.why(id) == nil and IT.ruleName(id) or nil
+            if name then
+                local t = (IT.targets(id, 'self') and 's' or '') .. (IT.targets(id, 'enemy') and 'e' or '') .. (IT.targets(id, 'party') and 'p' or '')
+                list[#list + 1] = string.format('%d:%s:%s', id, string.sub(name, 1, 40), t ~= '' and t or 's')
+            end
+        end
+    end
+
+    local lines, line, size = 0, {}, 0
+    local budget = REPLY_MAX - #string.format('GSQ|%s|itl|', w[2])
+    for _, entry in ipairs(list) do
+        local add = #entry + (#line > 0 and 1 or 0)
+        if #line > 0 and size + add > budget then
+            G.reply(player, w[2], 'itl', table.concat(line, ','))
+            lines, line, size = lines + 1, {}, 0
+            add = #entry
+        end
+
+        line[#line + 1] = entry
+        size = size + add
+    end
+
+    if #line > 0 then
+        G.reply(player, w[2], 'itl', table.concat(line, ','))
+        lines = lines + 1
+    end
+
+    G.reply(player, w[2], 'end', lines, #list)
+end
 -- ---------------------------------------------------------------- (version 7) party roles (squad_jobs.lua)
 local function partyRoles()
     local ok, J = pcall(require, 'modules/custom/lua/squad_jobs')

@@ -3966,6 +3966,17 @@ xi.bots.partyOrder = function(player, text)
         return
     end
 
+    -- (Squadmates V2, 2026-12-12, the owner) "/p X <item> [Y]": a bot of your party uses an item (custom/v2/items.lua)
+    local v2items = xi.v2 ~= nil and rawget(xi.v2, 'items') or nil
+    if v2items ~= nil and type(v2items.partyRequest) == 'function' then
+        local okI, took = pcall(v2items.partyRequest, player, text)
+        if okI and took == true then
+            return
+        elseif not okI then
+            print('[bots] item request: ' .. tostring(took))
+        end
+    end
+
     local word = string.lower((text or ''):match('^%s*(%a+)') or '')
     -- (2026-12-06 review) the orders first: "stay" and "release" are also job ability names (pet commands)
     local isOrder = word == 'follow' or word == 'stay' or word == 'attack' or word == 'stop' or word == 'release'

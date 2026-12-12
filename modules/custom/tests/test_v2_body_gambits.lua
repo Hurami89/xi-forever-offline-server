@@ -2,7 +2,7 @@
 -- run on the real bots_pets.lua, gambits_member.lua, squad_summoner.lua and squad_item_rule.lua with stand-ins for the map
 -- server: a Summoner / Beastmaster bot, its player (char vars) and the bot calls (BotAbility, spawnPet ...).
 --   A  the Summoner section: avatar (a fixed one, None), normal attacks off, between pulls, the chosen avatar back
---   C  Use item: an item it does not carry, traded to its card at bag levels 1-2
+--   C  Use item: an item it does not carry is issued by the kit (the Supplies perk) and used from its bag
 --   D  Blood Pact rule: no avatar out calls the pact's avatar; a Rage pact only in a fight; one switch per hold
 --   E  Reward: the real ability with Pet Food in the ammo slot
 -- An invited bot nobody set anything for plays as before (the defaults). Reads and writes nothing on disk.
@@ -283,41 +283,88 @@ do
 end
 
 -- ---------------------------------------------------------------- C: Use item
+-- (2026-12-12, one supplies model) an item it does not carry is issued by the kit (squad_recruit_kit.lua K.supplyFor: the
+-- "Supplies" perk, levels 1 and 2) and used from its bag; your traded counts are moved into its bag by the kit, never read here
 do
     local use = GM.BOT_LISTENERS.SQUAD_ITEM_REQUEST
+    local asked, allow = {}, true
+    xi.recruits = { kit = { supplyFor = function(bot, id)
+        asked[#asked + 1] = id
+        if not allow then
+            return false
+        end
+
+        bot.items[#bot.items + 1] = item(id)
+        return true
+    end } }
+
     local b = bot({ job = xi.job.WHM, card = CARD })
     b.vars.GAMBIT_LEADER = owner:getID()
     b.effects[xi.effect.SILENCE] = true
     owner.cv[meds.varName(CARD, 4151)] = 2
     use(b, 4151)
-    check(b.vars.SQUAD_ITEM_USED == 1 and b.cured == 1, 'C: an Echo Drops traded to its card is used by the body (the item\'s own script)')
-    check(owner.cv[meds.varName(CARD, 4151)] == 1, 'C: ... one off the card\'s counter')
+    check(b.vars.SQUAD_ITEM_USED == 1 and asked[1] == 4151, 'C: an item it does not carry is issued by the kit and used from its own bag')
+    check(owner.cv[meds.varName(CARD, 4151)] == 2 and b.cured == nil, 'C: ... the counts on you are never read or used here (no stand-in use)')
     use(b, 4151)
-    check(b.vars.SQUAD_ITEM_USED == 0 and b.cured == 1, 'C: ... and not again within the item gap')
+    check(b.vars.SQUAD_ITEM_USED == 0, 'C: ... and not again within the item gap')
 
-    -- an invited bot: nothing traded, nothing used, no line to the player
+    -- the perk off, level 3, an invited bot: the kit gives nothing, nothing is used, no line to the player
+    clock = clock + 10
+    allow = false
     local said = #owner.said
     local invited = bot({ id = 16000099, job = xi.job.WHM })
     invited.vars.GAMBIT_LEADER = owner:getID()
     invited.effects[xi.effect.SILENCE] = true
     use(invited, 4151)
-    check(invited.vars.SQUAD_ITEM_USED == 0 and #owner.said == said, 'C: a bot with nothing traded uses nothing and says nothing')
+    check(invited.vars.SQUAD_ITEM_USED == 0 and #owner.said == said, 'C: nothing issued: nothing used, nothing said')
 
-    -- squad bags (level 3): the body's own bags, not the counters
-    xi.settings.main.XITROVE_SQUAD_BAGS, xi.settings.main.XITROVE_ENABLED = true, true
+    -- carried in its own bag: used, the kit is not asked
     clock = clock + 10
-    use(b, 4151)
-    check(b.vars.SQUAD_ITEM_USED == 0, 'C: with squad bags the counters are not used (its items are in its own bags)')
-    xi.settings.main.XITROVE_SQUAD_BAGS, xi.settings.main.XITROVE_ENABLED = nil, nil
-
-    -- carried in its own bag: its own item first
-    clock = clock + 10
+    allow, asked = true, {}
     local b2 = bot({ job = xi.job.WHM, card = CARD, items = { item(4151) } })
     b2.vars.GAMBIT_LEADER = owner:getID()
     b2.effects[xi.effect.SILENCE] = true
     use(b2, 4151)
-    check(b2.vars.SQUAD_ITEM_USED == 1 and b2.cured == nil and owner.cv[meds.varName(CARD, 4151)] == 1,
-        'C: an item it carries is used from its own bag first (the counter is left alone)')
+    check(b2.vars.SQUAD_ITEM_USED == 1 and #asked == 0, 'C: an item it carries is used from its own bag, the kit is not asked')
+
+    -- (Squadmates V2, 2026-12-12, every item) an item unlocked for the squad, on the rule's target (an Anima on the enemy)
+    clock = clock + 10
+    local unlocked = { [5261] = true }
+    xi.v2.items = {
+        why = function() return nil end,
+        unlocked = function(o, id) return o == owner and unlocked[id] == true end,
+        bodyOwner = function() return owner end,
+    }
+    local calls, realUse = {}, BotUseItem
+    BotUseItem = function(...) calls[#calls + 1] = { ... }; return true end
+    local enemy = { getID = function() return 17000001 end, getTargID = function() return 321 end }
+    local b3 = bot({ job = xi.job.WAR, card = CARD, items = { item(5261) } })
+    b3.vars.GAMBIT_LEADER = owner:getID()
+    use(b3, 5261, 1, enemy)
+    check(b3.vars.SQUAD_ITEM_USED == 1 and calls[1] and calls[1][4] == 17000001 and calls[1][5] == 321,
+        'C: an unlocked item is used on the rule\'s target (an Anima on the enemy: its id and index go to BotUseItem)')
+    clock = clock + 10
+    unlocked[5261] = nil
+    local b4 = bot({ job = xi.job.WAR, card = CARD, items = { item(5261) } })
+    b4.vars.GAMBIT_LEADER = owner:getID()
+    use(b4, 5261, 1, enemy)
+    check(b4.vars.SQUAD_ITEM_USED == 0 and #calls == 1, 'C: ... not unlocked for the squad: not used, even when it carries one')
+    clock = clock + 10
+    local b5 = bot({ job = xi.job.WHM, card = CARD, items = { item(4151) } })
+    b5.vars.GAMBIT_LEADER = owner:getID()
+    b5.effects[xi.effect.SILENCE] = true
+    use(b5, 4151, 1, b5)
+    check(b5.vars.SQUAD_ITEM_USED == 1 and calls[2] and calls[2][4] == nil, 'C: on itself: no target given to BotUseItem')
+    BotUseItem, xi.v2.items = realUse, nil
+
+    -- no kit (a server without recruits): as an invited bot
+    clock = clock + 10
+    xi.recruits = nil
+    local b3 = bot({ job = xi.job.WHM, card = CARD })
+    b3.vars.GAMBIT_LEADER = owner:getID()
+    b3.effects[xi.effect.SILENCE] = true
+    use(b3, 4151)
+    check(b3.vars.SQUAD_ITEM_USED == 0, 'C: no kit: nothing used')
 end
 
 print = realPrint

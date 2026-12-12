@@ -29,6 +29,7 @@
 #include "items/transaction.h"
 
 #include <array>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,11 @@ public:
 
     // Cancel for `leaving`, whether or not the transaction got as far as being created
     static void cancel(CCharEntity* leaving);
+
+    // (XI Forever Offline, Squadmates V2, 2026-12-12) a hook a module may set: true lets an Exclusive (Ex) item be staged for
+    // this partner. The bots module sets it so an Ex item can be given to a squad mate's body to unlock it for the squad
+    // (modules/custom/v2/items.lua). Unset: Ex items are refused, as retail.
+    static inline std::function<bool(CCharEntity* from, CCharEntity* to, CItem* item)> AllowExclusive{};
 
     PlayerTradeTransaction(xi::Badge<PlayerTradeTransaction>, CCharEntity* initiator, CCharEntity* target);
     ~PlayerTradeTransaction() override;

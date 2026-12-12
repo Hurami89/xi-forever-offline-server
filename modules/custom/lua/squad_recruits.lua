@@ -2239,6 +2239,14 @@ local function step(id, e, list, t, cache)
             busy = true
         end
 
+        -- (2026-12-12, the owner's DEV test) a new area: the look runs now, not up to a minute later (its free supplies,
+        -- a Rare one only in a town: squad_recruit_kit.lua K.supplyIssue; a short stop in a town is enough)
+        local zoneNow = tonumber(bot:getZoneID()) or 0
+        if r.zoneSeen ~= zoneNow then
+            r.zoneSeen = zoneNow
+            r.syncAt = 0
+        end
+
         if t >= (r.syncAt or 0) then
             r.syncAt = t + R.SYNC_EVERY
             local borrowed = R.sync(bot, owner, e)

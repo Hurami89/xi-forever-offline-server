@@ -526,12 +526,31 @@ function R.itemProblem(name, target)
         return 'Use item is not available on this server (squad_item_rule.lua)'
     end
 
-    if type(name) ~= 'string' or itemRule.itemId(name) == nil then
-        return 'item must be one of ' .. table.concat(itemRule.names(), ', ')
+    local id = type(name) == 'string' and itemRule.itemId(name) or nil
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    if id == nil then
+        -- (Squadmates V2, 2026-12-12) why another item cannot be used, when it is an item
+        local other = type(IT) == 'table' and type(name) == 'string' and IT.idOf(name) or nil
+        local why = other and IT.why(other) or nil
+        if why then
+            return string.format('%s %s', name, IT.WHY_TEXT[why] or 'cannot be used')
+        end
+
+        return 'item must be one of ' .. table.concat(itemRule.names(), ', ') ..
+            ', or another usable item unlocked for your squad (its name as in xi.item, e.g. BOTTLE_OF_PSYCHOANIMA)'
     end
 
+    -- (Squadmates V2, 2026-12-12) the target the item itself allows (the game's data: bots.cpp BotItemUseInfo): itself, an
+    -- enemy (an Anima) or a party member. A squad mate's body uses it there; a Classic squad mate only on itself.
     if target ~= 'SELF' then
-        return 'Use item works on the mate itself only: use the target SELF'
+        local kind = R.PACT_ENEMY_TARGETS[target] and 'enemy' or 'party'
+        if type(IT) ~= 'table' or not IT.targets(id, kind) then
+            return string.format('%s is used on %s: use the target SELF', name,
+                (type(IT) == 'table' and IT.targets(id, 'enemy')) and 'an enemy (target Enemy) or the mate itself' or 'the mate itself')
+        end
+    elseif type(IT) == 'table' and IT.info(id) ~= nil and not IT.targets(id, 'self') then
+        return string.format('%s is not used on oneself: use the target Enemy%s', name, IT.targets(id, 'party') and ' or a party member' or '')
     end
 
     if not R.itemReady() then
@@ -1949,6 +1968,19 @@ end
 -- squad.lua calls this while a mate spawns. Returns the set to apply (with only the usable rules): the Rule Set chosen for
 -- the mate, else the Stock set of its main job (set.stock = true). nil only when there is no Stock set either (the file
 -- is missing): the built-in job rules then run, as before.
+-- (2026-12-12, the owner) a warning said once: true the first time this player meets this key since the server started
+R._told = R._told or {}
+function R.firstTime(player, key)
+    local okI, pid = pcall(function() return player:getID() end)
+    local k = tostring(okI and pid or '?') .. '|' .. tostring(key)
+    if R._told[k] then
+        return false
+    end
+
+    R._told[k] = true
+    return true
+end
+
 function R.forMob(mob)
     local master = mob:getMaster()
     local mateId = mob:getLocalVar('SQUAD_ID')
@@ -1972,7 +2004,8 @@ function R.forMob(mob)
 
     local set, reason = R.resolve(master, mateId, jobId)
     if set == nil then
-        if reason ~= nil then
+        -- (2026-12-12, the owner) said once per mate and reason until the server restarts, not at every call or zoning
+        if reason ~= nil and R.firstTime(master, 'rs:' .. tostring(mateId) .. ':' .. tostring(jobId) .. ':' .. tostring(reason)) then
             tell(master, string.format('Squad: the Rule Set chosen for your %s squad mate is %s, so it uses the Stock set. See !squad ruleset.',
                 R.jobName(jobId), reason == 'replaced' and 'now a different set' or 'no longer usable'))
         end

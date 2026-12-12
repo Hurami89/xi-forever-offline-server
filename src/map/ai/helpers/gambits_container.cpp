@@ -1246,8 +1246,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else if (action.reaction == G_REACTION::ITEM)
             {
-                // (2026-12-03, D14) "Use item": only a squad mate, and only on itself
-                if (!squadMate || target != POwner)
+                // (2026-12-03, D14) "Use item": only a squad mate, and only on itself. (Squadmates V2, 2026-12-12) a character (a
+                // squad mate's body, a bot) may use it on the rule's target too: an enemy (an Anima), a party member; the item's
+                // own check decides (modules/custom/v2/items.lua, the game's item use). A Trust stays on itself.
+                if (!squadMate || target == nullptr || (target != POwner && POwner->objtype != TYPE_PC))
                 {
                     canExecute[i] = false;
                 }
@@ -1791,7 +1793,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // (1 = used: the item is gone and the mate's turn with it; 0 = it has none, or nothing to use it for)
                 const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
                 POwner->SetLocalVar("SQUAD_ITEM_USED", 0);
-                POwner->PAI->EventHandler.triggerListener("SQUAD_ITEM_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex);
+                // (2026-12-12) the rule's target last: a Trust's listener reads (mate, itemId) and never sees it
+                POwner->PAI->EventHandler.triggerListener("SQUAD_ITEM_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex, target != nullptr ? target : POwner);
                 executedAnyAction = POwner->GetLocalVar("SQUAD_ITEM_USED") != 0 || executedAnyAction;
             }
             else if (action.reaction == G_REACTION::PET)

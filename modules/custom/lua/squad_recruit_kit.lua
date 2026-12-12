@@ -27,6 +27,9 @@
 --     the squad's own pick for its job and level) is issued as real items, K.FOOD_KEEP of them, and filled up again.
 --     The character eats them as any bot does (bots_party.lua P.upkeep, P.foodRule names the meal). Issued food is
 --     counted ([RF]<item id>) and taken back at release, at level 3, with the perk off and when the meal changes.
+--   * (2026-12-12, the owner: the "Supplies" perk makes everything free) its juice, medicine and the items its "Use item"
+--     rules ask for, issued the same way (K.supplies), and the juice and medicine you traded to it moved into its bag,
+--     never copied (back to your count at release). See the block above K.wrap.
 --
 -- NOT here: gear of world gear level 3 (the squad bag's real items; that outfit is left to a later stage), and the
 -- mate's body size.
@@ -652,6 +655,12 @@ K.pass = function(bot, owner, e, mate, why)
         print(string.format('[recruits] kit food: %s', tostring(whyF)))
     end
 
+    -- (2026-12-12) its juice, medicine and other items (K.supplies)
+    local okS, whyS = pcall(K.supplies, bot, owner, mate)
+    if not okS then
+        print(string.format('[recruits] kit supplies: %s', tostring(whyS)))
+    end
+
     -- (Squadmates V2 step 3) its settings are read from its card; leftovers under the character id go home once a stay
     if bot:getLocalVar('[Recruit]KitVars') == 0 then
         K.settingsHome(owner, id, mate.id)
@@ -720,6 +729,7 @@ K.leave = function(id, bot, owner, e)
     if bot then
         K.strip(bot)
         pcall(K.foodBack, bot)
+        pcall(K.suppliesBack, bot, owner, mateId) -- (2026-12-12) free items back, yours back to your count
     end
 
     fitted[id], told[id], dressed[id] = nil, nil, nil
@@ -867,6 +877,373 @@ K.food = function(bot, owner, mate)
     end
 
     return changed
+end
+
+-----------------------------------
+-- (2026-12-12, the owner: the "Supplies" perk makes everything free; world level 3 stays "nothing is free") juice,
+-- medicine and the other items a squad mate uses, in its own bag as real items, one model for all of them:
+--   * free (levels 1 and 2, the perk on), of what is unlocked for the squad (trade one first: custom/v2/items.lua): a base
+--     stock, the juice for its level and Echo Drops when it casts, Antidote, Eye Drops and Holy Water, plus every item one of
+--     its "Use item" rules has asked for ([RW]<id>), each kept at K.SUPPLY_KEEP (a Rare one: 1, filled only in a town). Issued items are counted ([RS]<id>) and go back with the perk off, at level 3 and at release.
+--   * yours (levels 1 and 2, any perk): what you traded to the squad mate while it was Classic (squad_juice.lua /
+--     squad_meds.lua counts on you) is moved into its bag, never copied: the count goes down by what its bag took, and
+--     the rest stays for the next pass. Counted ([RT]<id>); what is left goes back to your count at release.
+--   * one item from both: yours are used first (the free stock is only filled up to K.SUPPLY_KEEP in all) and yours go
+--     back first.
+-- The body uses them as any bot does: bots_party.lua P.upkeep (medicine, juice) and its "Use item" rules
+-- (gambits_member.lua SQUAD_ITEM_REQUEST, K.supplyFor). Classic squad mates are not changed.
+-----------------------------------
+K.SUPPLY_PREFIX = '[RS]'  -- bot var [RS]<item id> = how many were issued free and are not used yet
+K.MOVED_PREFIX  = '[RT]'  -- bot var [RT]<item id> = how many came from its owner's traded counts
+K.WANT_PREFIX   = '[RW]'  -- bot var [RW]<item id> = 1: a "Use item" rule asked for it, kept topped up
+K.ISSUED_AT     = 'KIT_ISSUED_'  -- (2026-12-12) bot local var KIT_ISSUED_<item id> = when a free one came (os.time)
+K.SUPPLY_HOLD   = 30      -- seconds an issued free item stays for its use before it goes back
+K.SPENT_PREFIX  = '[RX]'  -- (2026-12-12) bot var [RX]<item id> = 1: its free Rare one is used; none until its next town
+K.SUPPLY_KEEP   = 2       -- free items are filled up again to this many
+K.SUPPLY_ROOM   = 2       -- a new kind is issued only with at least this many free slots (room for loot)
+K.SUPPLY_STACK  = 12      -- items are added at most this many at a time
+K.MEDS_BASE     = { 4148, 4150, 4154 } -- Antidote, Eye Drops, Holy Water
+K.ECHO_DROPS    = 4151                 -- for a character with MP
+
+local function supplyLibs()
+    local okM, meds = pcall(require, 'modules/custom/lua/squad_meds')
+    local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
+    return (okM and type(meds) == 'table') and meds or nil, (okJ and type(juice) == 'table') and juice or nil
+end
+
+-- the traded count an item belongs to on its owner ([SqM] / [SqJ], squad_meds.lua / squad_juice.lua), or nil
+local function countVar(mateId, id)
+    local meds, juice = supplyLibs()
+    if meds and meds.items[id] then
+        return string.format('[SqM]%d:%d', mateId, id)
+    elseif juice and juice.items[id] then
+        return string.format('[SqJ]%d:%d', mateId, id)
+    end
+end
+
+-- { [item id] = n } of a bot var prefix
+local function marks(bot, prefix)
+    local out = {}
+    local okV, vars = pcall(bot.getCharVarsWithPrefix, bot, prefix)
+    local pattern = '^' .. prefix:gsub('%p', '%%%0') .. '(%d+)$'
+    for name in pairs((okV and type(vars) == 'table') and vars or {}) do
+        local id = tonumber(string.match(name, pattern))
+        local n = id and bot:getCharVar(name) or 0
+        if n > 0 then
+            out[id] = n
+        end
+    end
+
+    return out
+end
+
+local function mark(bot, prefix, id, n)
+    bot:setCharVar(string.format('%s%d', prefix, id), math.max(0, n))
+end
+
+local function carried(bot, id)
+    return tonumber(bot:getItemCount(id)) or 0
+end
+
+-- n copies out of its bags (not worn ones first): how many went
+local function remove(bot, id, n)
+    local gone = 0
+    for _ = 1, 40 do
+        local loc = gone < n and whereIs(bot, id)
+        if not loc then
+            break
+        end
+
+        local okD, done = pcall(bot.delItem, bot, id, 1, loc)
+        if not okD or not done then
+            break
+        end
+
+        gone = gone + 1
+    end
+
+    return gone
+end
+
+-- up to n copies into its bags: how many came in (what its bags really took)
+local function add(bot, id, n)
+    local before = carried(bot, id)
+    local left = n
+    for _ = 1, 20 do
+        if left <= 0 then
+            break
+        end
+
+        local chunk = math.min(left, K.SUPPLY_STACK)
+        local now = carried(bot, id)
+        if now == 0 and (tonumber(bot:getFreeSlotsCount()) or 0) < 1 then
+            break
+        end
+
+        pcall(bot.addItem, bot, id, chunk)
+        local grown = carried(bot, id) - now
+        if grown <= 0 then
+            break
+        end
+
+        left = left - grown
+    end
+
+    return carried(bot, id) - before
+end
+
+local function isRareItem(id)
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    return type(IT) == 'table' and IT.isRare(id)
+end
+
+-- the marks follow what it really carries: a used item was a free one first, then one of yours
+K.supplyCheck = function(bot)
+    local free, moved = marks(bot, K.SUPPLY_PREFIX), marks(bot, K.MOVED_PREFIX)
+    local ids = {}
+    for id in pairs(free) do ids[id] = true end
+    for id in pairs(moved) do ids[id] = true end
+
+    for id in pairs(ids) do
+        local f, m = free[id] or 0, moved[id] or 0
+        local over = f + m - carried(bot, id)
+        if over > 0 then
+            local df = math.min(f, over)
+            if df > 0 and isRareItem(id) then
+                mark(bot, K.SPENT_PREFIX, id, 1) -- (2026-12-12) its free Rare one was used: none until its next town
+            end
+            mark(bot, K.SUPPLY_PREFIX, id, f - df)
+            mark(bot, K.MOVED_PREFIX, id, m - math.min(m, over - df))
+        end
+    end
+end
+
+-- (2026-12-12, the owner: trade one first) only what is unlocked for the squad (custom/v2/items.lua) is free
+local function unlockedFor(owner, id)
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    return type(IT) == 'table' and owner ~= nil and IT.why(id) == nil and IT.unlocked(owner, id)
+end
+
+-- the body stands in a town (zone type CITY; as bots_inventory.lua)
+K.inTown = function(bot)
+    local ok, town = pcall(function()
+        return bit.band(bot:getZone():getTypeMask(), xi.zoneType.CITY) ~= 0
+    end)
+
+    return ok and town == true
+end
+
+local function isRare(id)
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    return type(IT) == 'table' and IT.isRare(id)
+end
+
+-- the free stock it should have now: { [item id] = true }, of what is unlocked for its owner's squad
+K.supplyBase = function(bot, owner)
+    local want = {}
+    for _, id in ipairs(K.MEDS_BASE) do
+        want[id] = true
+    end
+
+    local okMp, maxMp = pcall(bot.getMaxMP, bot)
+    if okMp and (tonumber(maxMp) or 0) > 0 then
+        want[K.ECHO_DROPS] = true
+        local _, juice = supplyLibs()
+        local level, drink = bot:getMainLvl(), nil
+        for _, tier in ipairs((juice and juice.freeTiers) or {}) do
+            if level >= tier.from then
+                drink = tier.item
+            end
+        end
+
+        if drink then
+            want[drink] = true
+        end
+    end
+
+    for id in pairs(marks(bot, K.WANT_PREFIX)) do
+        want[id] = true
+    end
+
+    for id in pairs(want) do
+        if not unlockedFor(owner, id) or (isRare(id) and carried(bot, id) == 0) then
+            want[id] = nil -- (a Rare one: kept only while an issued one is still unused)
+        end
+    end
+
+    return want
+end
+
+-- one free item filled up to K.SUPPLY_KEEP (what it carries counts, yours too): true when some came in
+K.supplyIssue = function(bot, id)
+    -- (2026-12-12, the owner, second model) never kept in its bag: issued when a rule or a /p asks (K.supplyFor), used at
+    -- once, then none until its next town ([RX]; K.supplies clears it there). One slot is enough: it is used at once.
+    local rare = isRare(id)
+    if rare and bot:getCharVar(K.SPENT_PREFIX .. id) > 0 then
+        return false
+    end
+
+    local have = carried(bot, id)
+    local need = 1 - have -- (2026-12-12: one, used at once; one free slot is enough)
+    if need <= 0 or (have == 0 and (tonumber(bot:getFreeSlotsCount()) or 0) < 1) then
+        return false
+    end
+
+    local came = add(bot, id, need)
+    if came > 0 then
+        bot:setLocalVar(K.ISSUED_AT .. id, os.time())
+        mark(bot, K.SUPPLY_PREFIX, id, bot:getCharVar(K.SUPPLY_PREFIX .. id) + came)
+    end
+
+    return came > 0
+end
+
+-- free items go back (yours stay): every one, or those not in keep ({ [id] = true }). -> true when some went
+K.supplyFreeBack = function(bot, keep)
+    K.supplyCheck(bot)
+    local moved, changed = marks(bot, K.MOVED_PREFIX), false
+    for id, n in pairs(marks(bot, K.SUPPLY_PREFIX)) do
+        if not (keep and keep[id]) then
+            remove(bot, id, math.min(n, math.max(0, carried(bot, id) - (moved[id] or 0))))
+            mark(bot, K.SUPPLY_PREFIX, id, 0)
+            changed = true
+        end
+    end
+
+    if not keep then
+        for id in pairs(marks(bot, K.WANT_PREFIX)) do
+            mark(bot, K.WANT_PREFIX, id, 0)
+        end
+    end
+
+    return changed
+end
+
+-- your traded juice and medicine into its bag (levels 1 and 2): never copied. -> true when some moved
+K.supplyMoveIn = function(bot, owner, mate)
+    if not owner or not mate or not mate.id or K.levelThree() then
+        return false
+    end
+
+    local meds, juice = supplyLibs()
+    local changed = false
+    for _, lib in ipairs({ meds or false, juice or false }) do
+        if lib and type(lib.stock) == 'function' then
+            for id, n in pairs(lib.stock(owner, mate.id) or {}) do
+                local var = countVar(mate.id, id)
+                if var and n > 0 then
+                    local came = add(bot, id, n)
+                    if came > 0 then
+                        owner:setCharVar(var, math.max(0, owner:getCharVar(var) - came))
+                        mark(bot, K.MOVED_PREFIX, id, bot:getCharVar(K.MOVED_PREFIX .. id) + came)
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+
+    return changed
+end
+
+-- what is left of yours goes back to your count (release). Without its owner the marks stay for the next time.
+K.supplyMoveBack = function(bot, owner, mateId)
+    if not owner or not mateId or mateId == 0 then
+        return false
+    end
+
+    K.supplyCheck(bot)
+    local changed = false
+    for id, n in pairs(marks(bot, K.MOVED_PREFIX)) do
+        local var = countVar(mateId, id)
+        local gone = var and remove(bot, id, math.min(n, carried(bot, id))) or 0
+        if gone > 0 then
+            owner:setCharVar(var, owner:getCharVar(var) + gone)
+            changed = true
+        end
+
+        mark(bot, K.MOVED_PREFIX, id, 0)
+    end
+
+    return changed
+end
+
+-- each pass (K.pass): the free stock filled up or taken back; your counts moved in only without the perk
+-- (2026-12-12, the owner: "with unlimited supply it needs no counter") the perk on: your Classic counts stay yours (any
+-- moved in before go back to them), the body lives on the free stock of what is unlocked. The perk off (levels 1-2):
+-- your counts move into its bag as before, so it has something to use. Level 3: nothing moved, nothing free.
+K.supplies = function(bot, owner, mate)
+    K.supplyCheck(bot)
+    if K.levelThree() then
+        return K.supplyFreeBack(bot)
+    end
+
+    if not perkOn(bot, 'supplies') then
+        local moved = K.supplyMoveIn(bot, owner, mate)
+        return K.supplyFreeBack(bot) or moved
+    end
+
+    if K.inTown(bot) then
+        for id in pairs(marks(bot, K.SPENT_PREFIX)) do
+            mark(bot, K.SPENT_PREFIX, id, 0) -- (2026-12-12) a town: its Rare items can be asked for again
+        end
+    end
+
+    -- (2026-12-12, the owner: everything on demand) nothing is kept in its bag: a rule or a /p asks (K.supplyFor), one
+    -- comes and is used at once. What is left over goes back at this look, unless it came in the last K.SUPPLY_HOLD seconds
+    -- (an item use takes a moment).
+    local changed = (owner and mate and mate.id) and K.supplyMoveBack(bot, owner, mate.id) or false
+    local keep, now = {}, os.time()
+    for id in pairs(marks(bot, K.SUPPLY_PREFIX)) do
+        if now - bot:getLocalVar(K.ISSUED_AT .. id) < K.SUPPLY_HOLD and unlockedFor(owner, id) then
+            keep[id] = true
+        end
+    end
+
+    return K.supplyFreeBack(bot, keep) or changed
+end
+
+-- release: free items back, yours back to your count
+K.suppliesBack = function(bot, owner, mateId)
+    local a = K.supplyFreeBack(bot)
+    local b = K.supplyMoveBack(bot, owner, mateId)
+    return a or b
+end
+
+-- a "Use item" rule asks for an item it does not carry (gambits_member.lua): with the perk, at levels 1 and 2, it is issued
+-- now and kept from then on. -> true when it carries one now
+-- (2026-12-12, the owner: option 1) the items of a body's "Use item" rules, when its rules are built (gambits_member.lua
+-- M.install): kept topped up from now on, as one a rule asked for ([RW] marks; K.supplyBase keeps only unlocked ones;
+-- a Rare one is never kept: it comes when asked, see K.supplyIssue)
+K.wantItems = function(bot, ids)
+    for _, id in ipairs(ids or {}) do
+        if (tonumber(id) or 0) > 0 and bot:getCharVar(K.WANT_PREFIX .. id) == 0 then
+            mark(bot, K.WANT_PREFIX, id, 1)
+        end
+    end
+end
+
+K.supplyFor = function(bot, id)
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    local owner = type(IT) == 'table' and IT.bodyOwner(bot:getID()) or nil
+    if K.levelThree() or not perkOn(bot, 'supplies') or not unlockedFor(owner, id) then
+        return false
+    end
+
+    K.supplyCheck(bot) -- (a Rare one used since the last look counts as spent now)
+    mark(bot, K.WANT_PREFIX, id, 1)
+    K.supplyIssue(bot, id)
+    return carried(bot, id) > 0
+end
+
+-- (2026-12-12) its free Rare item is used up: none until its next town
+K.rareSpent = function(bot, id)
+    K.supplyCheck(bot)
+    return isRare(id) and bot:getCharVar(K.SPENT_PREFIX .. id) > 0
 end
 
 K.wrap = function()

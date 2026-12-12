@@ -6776,7 +6776,28 @@ xi.squad.onTrade = function(player, trust, items)
     for _, offer in ipairs(items) do
         local info = GetSquadItemInfo(offer.itemId)
 
-        if xi.squad.juice and xi.squad.juice.isJuice(offer.itemId) then
+        -- (Squadmates V2, 2026-12-12, the owner) every usable item: the first one you give unlocks it for the whole squad and
+        -- is used up (custom/v2/items.lua). Juice and medicine: the rest go on as before (this mate's count); anything else
+        -- stops here. Gear, scrolls, food and the rest are not this (v2 items answers nil) and go on below.
+        local v2items = rawget(xi, 'v2') and rawget(xi.v2, 'items')
+        local unlockedNow = nil
+        if type(v2items) == 'table' and type(v2items.offer) == 'function' then
+            unlockedNow = v2items.offer(player, owner, offer.itemId, function()
+                return player:delItemAt(offer.itemId, 1, xi.inv.INVENTORY, offer.slot)
+            end)
+        end
+
+        local classicItem = (xi.squad.juice and xi.squad.juice.isJuice(offer.itemId)) or (xi.squad.meds and xi.squad.meds.isMedicine(offer.itemId))
+        local count = math.max(1, tonumber(offer.quantity) or 1)
+        if unlockedNow == 'unlocked' and classicItem and count > 1 then
+            offer.quantity = count - 1
+        end
+
+        if unlockedNow == 'unlocked' and not (classicItem and count > 1) then
+            speak(player, who, 'thanks', { item = v2items.name(offer.itemId) })
+        elseif unlockedNow == 'already' and not classicItem then
+            speak(player, who, 'alreadyhave', { item = v2items.name(offer.itemId) })
+        elseif xi.squad.juice and xi.squad.juice.isJuice(offer.itemId) then
             -- (2026-11-23) juices: this mate keeps them and drinks one when its MP runs low (squad_juice.lua)
             xi.squad.juice.onTrade(player, owner, trust, offer, function(event, vars)
                 speak(player, who, event, vars)
@@ -7124,6 +7145,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             xi.squad.rewards.command(player, GetSquad(player:getID()) or {}, arg1, arg2, arg3, say)
             return
         end
+    end
+
+    -- (Squadmates V2, 2026-12-12, the owner) !squad unlock [<item>]: unlock a usable item for the whole squad from your own
+    -- bag (custom/v2/items.lua: Ex items too, which the trade window never offers a squad mate's body)
+    if action == 'unlock' then
+        local v2items = rawget(xi, 'v2') and rawget(xi.v2, 'items')
+        if type(v2items) == 'table' and type(v2items.command) == 'function' then
+            v2items.command(player, { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 })
+        else
+            say(player, 'Unlocking items is not available (custom/v2/items.lua did not load).')
+        end
+
+        return
     end
 
     -- (2026-11-23) !squad juice: the juices each mate carries (squad_juice.lua)
@@ -10760,6 +10794,32 @@ end
 
 -- Runs when a squad mate spawns: the main job at the main level, then the sub job (if any) at the sub level.
 -- Returns true if we handled it, false to let the template script run.
+-- (2026-12-12, the owner) a Rule Set warning at a call is said once per mate and kind until the server restarts, not at
+-- every call or zoning; the mate's name as you know it (a character's packet name can be empty)
+local squadWarned = {}
+local function squadWarnOnce(player, mob, kind)
+    local okK, key = pcall(function()
+        return string.format('%d|%d|%d|%s', player:getID(), mob:getLocalVar('SQUAD_ID'), mob:getMainJob(), kind)
+    end)
+    if not okK or squadWarned[key] then
+        return not okK
+    end
+
+    squadWarned[key] = true
+    return true
+end
+
+local function squadWarnName(mob)
+    local okP, name = pcall(mob.getPacketName, mob)
+    if not okP or name == nil or name == '' then
+        local okN, plain = pcall(mob.getName, mob)
+        name = okN and plain or ''
+        name = name:gsub('_', ' ')
+    end
+
+    return name ~= '' and name or 'Your squad mate'
+end
+
 local function squadSpawn(mob)
     -- (2026-11-25) the position the player chose for this mate (!squad position), for every job, also one without rules
     local posMaster = mob:getMaster()
@@ -10874,18 +10934,18 @@ local function squadSpawn(mob)
         if mob:getLocalVar('SQUAD_PET_BYRULES') == 1 and mob:getLocalVar('SQUAD_PET_RULES') == 0
             and (petJob == xi.job.BST or petJob == xi.job.DRG or petJob == xi.job.PUP) then
             local petOwner = mob:getMaster()
-            if petOwner ~= nil and petOwner.printToPlayer ~= nil then
+            if petOwner ~= nil and petOwner.printToPlayer ~= nil and squadWarnOnce(petOwner, mob, 'pet') then
                 petOwner:printToPlayer(string.format('Squad: %s\'s Rule Set has no pet command, so it calls no pet. Add "Pet command" rules in Gambits (the Stock set shows them).',
-                    mob:getPacketName()))
+                    squadWarnName(mob)))
             end
         end
 
         -- (weapon skills only by rules) the same for a fighting job whose set holds no weapon skill rule
         if wsOnly and mob:getLocalVar('SQUAD_WS_RULES') == 0 and (SC_MELEE[petJob] or petJob == xi.job.RNG) then
             local wsOwner = mob:getMaster()
-            if wsOwner ~= nil and wsOwner.printToPlayer ~= nil then
+            if wsOwner ~= nil and wsOwner.printToPlayer ~= nil and squadWarnOnce(wsOwner, mob, 'ws') then
                 wsOwner:printToPlayer(string.format('Squad: %s\'s Rule Set has no weapon skill rule, so it uses no weapon skills. In Gambits, open the set and press "Add weapon skill rules".',
-                    mob:getPacketName()))
+                    squadWarnName(mob)))
             end
         end
     else
