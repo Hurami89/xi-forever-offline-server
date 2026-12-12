@@ -1082,6 +1082,81 @@ local function isSummoned(player, squadId)
     return summonedMate(player, squadId) ~= nil
 end
 
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the character playing this mate's card (New): a member of the player's
+-- party in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
+-- not out. summonedMate stays Trust-only for the V1 callers.
+local function mateBody(player, squadId)
+    local v2 = rawget(xi, 'v2')
+    if
+        type(v2) ~= 'table' or
+        type(v2.member) ~= 'table' or
+        type(v2.member.cardOf) ~= 'function'
+    then
+        return nil
+    end
+
+    local selfId, zoneId = player:getID(), player:getZoneID()
+    for _, member in pairs(player:getParty() or {}) do
+        if
+            member:getID() ~= selfId and
+            member:getObjType() ~= xi.objType.TRUST and
+            member:getZoneID() == zoneId
+        then
+            local mateId, ownerId = v2.member.cardOf(member)
+            if mateId == squadId and ownerId == selfId then
+                return member
+            end
+        end
+    end
+
+    return nil
+end
+
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the spells and job abilities a mate's body can use now, for the profile
+-- window's list, in the shape SquadKnownActions gives for a Trust: { spells = { { name, mp } }, abilities = { { id, name,
+-- level } } }. SquadKnownActions reads a Trust's spell lists, so for a character it had nothing. Spells: the ones it has
+-- learned (hasSpell) that its main or support job reaches at its level now. Abilities: its main job's up to its level, its
+-- support job's up to that level (never a two hour); the sheet then applies SQ_LOGIC.mayUse as for a Trust.
+local function bodyKnownActions(body)
+    local out = { spells = {}, abilities = {} }
+    local okData, data = pcall(require, 'modules/custom/lua/core_spell_data')
+    if
+        not okData or
+        type(data) ~= 'table' or
+        type(data.SPELL) ~= 'table' or
+        type(data.ABILITY) ~= 'table'
+    then
+        return out
+    end
+
+    local mjob, mlvl = body:getMainJob(), body:getMainLvl()
+    local sjob, slvl = body:getSubJob() or 0, body:getSubLvl() or 0
+    for name, s in pairs(data.SPELL) do
+        local lv = type(s.lv) == 'table' and s.lv or {}
+        local reached = (lv[mjob] ~= nil and lv[mjob] <= mlvl) or (sjob ~= 0 and lv[sjob] ~= nil and lv[sjob] <= slvl)
+        if reached and body:hasSpell(s.id) then
+            table.insert(out.spells, { id = s.id, name = string.lower(name), mp = s.mp or 0 })
+        end
+    end
+
+    for name, a in pairs(data.ABILITY) do
+        local reached = (a.job == mjob and a.level <= mlvl) or (sjob ~= 0 and a.job == sjob and a.level > 0 and a.level <= slvl)
+        if reached then
+            table.insert(out.abilities, { id = a.id, name = string.lower(name), level = a.level })
+        end
+    end
+
+    table.sort(out.spells, function(x, y)
+        return x.id < y.id
+    end)
+
+    table.sort(out.abilities, function(x, y)
+        return x.level < y.level or (x.level == y.level and x.id < y.id)
+    end)
+
+    return out
+end
+
 -----------------------------------
 -- Camp and pull (!squad camp, !squad pull): the squad holds a spot while someone pulls monsters to it.
 -- This file keeps the camp and picks what to pull. The trust controller (core trust_controller.cpp) does the holding,
@@ -7168,6 +7243,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
+        -- (V2, Discord bug reports 12-11) a mate's body that pulls (as a bot puller) shows as that mate in the Puller list
+        local v2member = type(rawget(xi, 'v2')) == 'table' and xi.v2.member or nil
+        if c and c.pullerBot and v2member and type(v2member.cardOf) == 'function' then
+            local mateId, ownerId = v2member.cardOf(c.pullerBot)
+            for _, mate in ipairs(squad) do
+                if ownerId == charId and mate.id == mateId then
+                    pullerSlot = mate.slot
+                end
+            end
+        end
+
         say(player, string.format('squadpanel:camp|%d|%d|%d|%d', c and 1 or 0, pullerSlot, c and c.paused and 1 or 0, c and c.pulls or 0))
         -- (F5-F7, 2026-11-25) campst|...: the camp's state and the two pull settings, also said by itself when the camp changes
         -- (SQUAD_CAMPX.push) so the compact controls follow commands and the server; an older menu ignores the line
@@ -7197,7 +7283,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if BotIsBot then
             local botNames, pullerName = {}, '-'
             for _, member in pairs(player:getParty() or {}) do
-                if BotIsBot(member:getID()) and member:getZoneID() == player:getZoneID() then
+                -- (V2, Discord bug reports 12-11) a squad mate's body is in the mate list already: listing it here too put it
+                -- in the Puller list twice (and gave the menu a duplicate ImGui id)
+                local heldHere = v2member and type(v2member.heldBy) == 'function' and v2member.heldBy(member) == charId
+                if
+                    BotIsBot(member:getID()) and
+                    member:getZoneID() == player:getZoneID() and
+                    not heldHere
+                then
                     botNames[#botNames + 1] = member:getName()
                     if c and c.pullerBot == member:getID() then
                         pullerName = member:getName()
@@ -7388,7 +7481,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local main, sub, subLevel = levelsFor(mate, nil, player)
         local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        local live               = summonedMate(player, mate.id)
+        -- (V2, Discord bug reports 12-11) a mate out as a character (New) has live stats too
+        local live               = summonedMate(player, mate.id) or mateBody(player, mate.id)
+        local liveBody           = live ~= nil and live:getObjType() ~= xi.objType.TRUST
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
         -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male
         local sheetRace          = mate.race
@@ -7492,6 +7587,23 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         local worn = mate.equip[mate.mjob] or {}
+        -- (V2, Discord bug reports 12-11) a mate out as a character wears real items: the sheet lists what it wears now
+        -- (level sync takes off pieces above the synced level), and names each saved piece that is not on
+        if liveBody then
+            local saved = worn
+            worn = {}
+            for slot = 0, 15 do
+                local okE, itemId = pcall(live.getEquipID, live, slot)
+                worn[slot] = okE and tonumber(itemId) or 0
+                local want = saved[slot]
+                if want ~= nil and want ~= 0 and want ~= worn[slot] then
+                    local info = GetSquadItemInfo(want)
+                    say(player, string.format('squadsheet:note|Saved %s %s is not worn now (it plays at level %d).', equipSlotNames[slot],
+                        clean(info.valid and info.name or want), live:getMainLvl()))
+                end
+            end
+        end
+
         for slot = 0, 15 do
             local itemId = worn[slot]
             if itemId ~= nil and itemId ~= 0 then
@@ -7516,8 +7628,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (2026-11-23, Frost) the spells and job abilities a called mate can use now (squad.cpp SquadKnownActions):
         --   squadsheet:spell|<name>|<MP cost>      squadsheet:ability|<name>|<level>
-        if live ~= nil and SquadKnownActions then
-            local okKnown, known = pcall(SquadKnownActions, live)
+        -- (V2, Discord bug reports 12-11) a mate's body: from the character (SquadKnownActions knows only a Trust's lists)
+        if live ~= nil and (SquadKnownActions or liveBody) then
+            local okKnown, known = pcall(liveBody and bodyKnownActions or SquadKnownActions, live)
             if okKnown and type(known) == 'table' then
                 for _, sp in ipairs(known.spells or {}) do
                     say(player, string.format('squadsheet:spell|%s|%d', clean(sp.name), tonumber(sp.mp) or 0))
@@ -7946,6 +8059,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     pullBot = member
                 end
             end
+        end
+
+        -- (V2, Discord bug reports 12-11) a mate out as a character (New): !squad pull <slot|name> makes its body the puller,
+        -- as a bot player (before: "Call that mate first", the check only knew Trusts)
+        if pullBot == nil and who ~= 'me' and who ~= 'off' then
+            local byName = findMate(squad, tonumber(who) or -1)
+            for _, m in ipairs(squad) do
+                if byName == nil and string.lower(m.name) == who then
+                    byName = m
+                end
+            end
+
+            pullBot = byName and mateBody(player, byName.id) or nil
         end
 
         if pullBot then
