@@ -102,13 +102,22 @@ local function newBody(id, name, main, sub, levels)
     b.getObjType = function() return 1 end
     b.getMainJob = function() return b.main end
     b.getSubJob = function() return b.sub end
-    b.getMainLvl = function() return (b.jobs[b.main] or { level = 1 }).level end
+    b.getMainLvl = function() return b.played or (b.jobs[b.main] or { level = 1 }).level end
     b.getSubLvl = function() return b.sub ~= 0 and math.floor(((b.jobs[b.sub] or { level = 1 }).level) / 2) or 0 end
     b.getJobLevel = function(_, job) return (b.jobs[job] or { level = 0 }).level end
     b.unlockJob = function(_, job) if job ~= 0 then b.jobs[job] = b.jobs[job] or { level = 1, exp = 0 } end end
     b.changeJob = function(_, job) b.main = job end
     b.changesJob = function(_, job) b.sub = job end
-    b.setLevel = function(_, level) b.jobs[b.main].level = level; b.jobs[b.main].exp = NEEDED - 1 end
+    b.setLevel = function(_, level) b.jobs[b.main].level = level; b.played = nil; b.jobs[b.main].exp = NEEDED - 1 end
+    -- as the binding: no argument reads the limit; a limit under its own level is the level it plays at
+    b.hasStatusEffect = function() return false end
+    b.levelRestriction = function(_, n)
+        if n == nil then return b.restrict or 0 end
+        local own = (b.jobs[b.main] or { level = 1 }).level
+        b.restrict = (n ~= 0) and n or nil
+        b.played = (n ~= 0 and n < own) and n or nil
+        return n
+    end
     b.delExp = function(_, n) b.jobs[b.main].exp = math.max(0, b.jobs[b.main].exp - n) end
     b.getCharVar = function(_, k) return b.vars[k] or 0 end
     b.setCharVar = function(_, k, v) b.vars[k] = (v ~= 0) and v or nil end
@@ -362,6 +371,10 @@ xi.effect = { LEVEL_RESTRICTION = 143, LEVEL_SYNC = 269, HEALING = 2, DISEASE = 
 local effects, restricted = {}, {}
 body.hasStatusEffect = function(_, id) return effects[id] == true end
 body.levelRestriction = function(_, n)
+    if n == nil then
+        return body.restrict or 0
+    end
+
     restricted[#restricted + 1] = n
     body.restrict = (n ~= 0) and n or nil
 end

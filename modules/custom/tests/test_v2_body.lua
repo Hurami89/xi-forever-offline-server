@@ -104,13 +104,21 @@ local function newBody(id, name, main, sub, levels)
     b.getObjType = function() return 1 end
     b.getMainJob = function() return b.main end
     b.getSubJob = function() return b.sub end
-    b.getMainLvl = function() return (b.jobs[b.main] or { level = 1 }).level end
+    b.getMainLvl = function() return b.played or (b.jobs[b.main] or { level = 1 }).level end
     b.getSubLvl = function() return b.sub ~= 0 and math.floor(((b.jobs[b.sub] or { level = 1 }).level) / 2) or 0 end
     b.getJobLevel = function(_, job) return (b.jobs[job] or { level = 0 }).level end
     b.unlockJob = function(_, job) if job ~= 0 then b.jobs[job] = b.jobs[job] or { level = 1, exp = 0 } end end
     b.changeJob = function(_, job) b.main = job end
     b.changesJob = function(_, job) b.sub = job end
-    b.setLevel = function(_, level) b.jobs[b.main].level = level; b.jobs[b.main].exp = NEEDED - 1 end
+    b.setLevel = function(_, level) b.jobs[b.main].level = level; b.played = nil; b.jobs[b.main].exp = NEEDED - 1 end
+    -- as the binding: no argument reads the limit; a limit under its own level is the level it plays at
+    b.levelRestriction = function(_, n)
+        if n == nil then return b.restrict or 0 end
+        local own = (b.jobs[b.main] or { level = 1 }).level
+        b.restrict = (n ~= 0) and n or nil
+        b.played = (n ~= 0 and n < own) and n or nil
+        return n
+    end
     b.delExp = function(_, n) b.jobs[b.main].exp = math.max(0, b.jobs[b.main].exp - n) end
     b.getCharVar = function(_, k) return b.vars[k] or 0 end
     b.setCharVar = function(_, k, v) b.vars[k] = (v ~= 0) and v or nil end
@@ -235,6 +243,18 @@ check(jobs[7][5].level == 31 and jobs[7][5].exp == 150 and body.jobs[5].level ==
 body.engaged = false
 check(R.rebuild(body) == true and body.jobs[5].level == 31 and body.main == 5, 'after the fight the body is built from the record (31)')
 check(R.rebuild(body) == false, 'built already: nothing to do')
+-- (Discord bug report) a body that levels under Level Sync stays at the synced level: setLevel alone put it at its new
+-- level, above the sync, and the party's exp stopped until the sync was set again
+body:levelRestriction(25)
+check(body:getMainLvl() == 25, 'synced: it plays at 25')
+jobs[7][5] = { level = 32, exp = 0 }
+check(R.rebuild(body) == true and body.jobs[5].level == 32 and body:getMainLvl() == 25,
+    'a level in the record while synced: its own level is 32, it still plays at 25')
+check(R.rebuild(body) == false, 'synced and built: nothing more to do at the next pass')
+body:levelRestriction(0)
+check(body:getMainLvl() == 32, 'the sync ends: it plays at its own level (32)')
+jobs[7][5] = { level = 31, exp = 150 }
+R.rebuild(body)
 body.jobs[5].level = 75
 local atTop = calc(body, mob, {})
 check(atTop.exp == 300 and #grants == 3, 'at the top (the cap): the game\'s rules, for its own limit points')

@@ -994,7 +994,15 @@ local function putJob(bot, job, level, exp)
         bot:changeJob(job)
     end
 
+    -- setLevel sets the level outright, past any limit on it (Level Sync, a battlefield cap, the "never above yours"
+    -- perk): a body that levelled while synced played at its new level and the party lost its exp. The limit it had is
+    -- laid over again at once, as the game's own level up does (charutils AddExperiencePoints).
+    local cap = tonumber(bot:levelRestriction()) or 0
     bot:setLevel(level)
+    if cap > 0 then
+        bot:levelRestriction(cap)
+    end
+
     -- setLevel leaves the exp one point under the next level (it is the GM command's): back down to the row's
     local okN, needed = pcall(GetSquadExpNeeded, level)
     needed = okN and tonumber(needed) or 0
@@ -1308,7 +1316,8 @@ local function jobsWait(bot, owner, e, mate)
     local okD, fallen = pcall(bot.isDead, bot)
     local job = bot:getMainJob()
     local level = rowLevel(mate, job)
-    if not bot:isEngaged() and not (okD and fallen) and level > 0 and level ~= (tonumber(bot:getMainLvl()) or 0) then
+    -- (the job's own level: under Level Sync its played level is lower, and is not a reason to build it again)
+    if not bot:isEngaged() and not (okD and fallen) and level > 0 and level ~= (tonumber(bot:getJobLevel(job)) or 0) then
         putJob(bot, job, level)
         moved = remember(bot, e)
     end
