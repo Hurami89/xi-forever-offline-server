@@ -21,6 +21,8 @@
 
 #include "mob_controller.h"
 
+#include <unordered_set>
+
 #include "ai/ai_container.h"
 #include "ai/helpers/squad_wyvern.h" // XI: Forever Offline (2026-12-03): a squad mate's wyvern follows the player's rules
 #include "ai/helpers/targetfind.h"
@@ -721,8 +723,41 @@ auto CMobController::CanAggroTarget(CBattleEntity* PTarget) const -> bool
         return false;
     }
 
+    // XI: Forever Offline (Squadmates V2 perk "unseen"): a squad mate's body monsters do not notice (mob_controller.h)
+    if (PTarget->objtype == TYPE_PC && unseen::Has(PTarget->id))
+    {
+        return false;
+    }
+
     return PMob->PMaster == nullptr && PMob->PAI->IsSpawned() && !PMob->PAI->IsEngaged() && CanDetectTarget(PTarget);
 }
+
+namespace unseen
+{
+
+namespace
+{
+std::unordered_set<uint32> ids; // characters monsters do not notice
+} // namespace
+
+void Set(const uint32 charId, const bool on)
+{
+    if (on)
+    {
+        ids.insert(charId);
+    }
+    else
+    {
+        ids.erase(charId);
+    }
+}
+
+auto Has(const uint32 charId) -> bool
+{
+    return !ids.empty() && ids.contains(charId);
+}
+
+} // namespace unseen
 
 void CMobController::TapDeaggroTime()
 {
