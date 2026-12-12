@@ -38,6 +38,7 @@
 #include "common/database.h"
 #include "common/lua.h"
 #include "common/utils.h"
+#include "common/xirand.h"
 
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
@@ -3569,6 +3570,53 @@ class BotsModule : public CPPModule
                                GP_CLI_COMMAND_TROPHY_ABSENCE pkt{};
                                pkt.TrophyItemIndex = slot;
                                return inject(b, pkt);
+                           });
+
+        // XI: Forever Offline (Squadmates V2, 2026-12-11, Discord bug report) a squad mate's body passes on everything
+        // (squad_recruits.lua passLoot, the "no share" perk), but a party pool waits for every member, so a drop sat in the
+        // pool until its timer. A Classic squad mate is a Trust, not a pool member, so the player got it at once. When every
+        // other member of the player's pool has passed on this slot, the player lots on it here, as its own lot button does
+        // (0x041 trophy entry), and wins it at once. Never over the player's own lot or pass, never with a full bag, never
+        // for a Rare it already holds: then the pool waits as usual. A bot that lotted is never overruled.
+        // Returns true when the player lotted.
+        ::lua.set_function("BotOwnerTakes", [](uint32 playerId, uint8 slot) -> bool
+                           {
+                               CCharEntity* PChar = zoneutils::GetChar(playerId);
+                               if (PChar == nullptr || PChar->PTreasurePool == nullptr || slot >= TREASUREPOOL_SIZE)
+                               {
+                                   return false;
+                               }
+
+                               CTreasurePool* pool   = PChar->PTreasurePool;
+                               const uint16   itemId = pool->getItems()[slot].ID;
+                               if (itemId == 0 || pool->hasLottedItem(PChar, slot) ||
+                                   PChar->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+                               {
+                                   return false;
+                               }
+
+                               const CItem* PDef = xi::items::lookup(itemId);
+                               if (PDef && PDef->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, itemId))
+                               {
+                                   return false;
+                               }
+
+                               if (pool->memberCount() < 2)
+                               {
+                                   return false; // (alone: the pool hands it over by itself)
+                               }
+
+                               for (CCharEntity* PMember : pool->getMembers())
+                               {
+                                   if (PMember != PChar && !pool->hasPassedItem(PMember, slot))
+                                   {
+                                       return false;
+                                   }
+                               }
+
+                               pool->lotItem(PChar, slot, xirand::GetRandomNumber(1, 1000));
+                               ShowInfoFmt("[bots-loot] {} takes item {} (pool slot {}): everyone else passed", PChar->getName(), itemId, slot);
+                               return true;
                            });
 
         // (2026-12-10, recruits) the exp a bot character has on a job, or -1. squad_recruits.lua writes an enlisted squad
