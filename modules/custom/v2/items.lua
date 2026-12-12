@@ -238,6 +238,39 @@ function IT.list(owner)
     return out
 end
 
+-- the Gambits editor's Use item list (gambits_squad.lua itl): what is unlocked; at world level 3 the usable items your
+-- own inventory and your mate-bodies in the party carry instead (their bags decide)
+function IT.editorList(player)
+    if not IT.levelThree() then
+        return IT.list(player)
+    end
+
+    local out, seen = {}, {}
+    local function scan(who)
+        local ok, items = pcall(function()
+            return who:getItems(xi.inv.INVENTORY)
+        end)
+        for _, item in ipairs((ok and items) or {}) do
+            local okI, id = pcall(item.getID, item)
+            if okI and id and not seen[id] and IT.why(id) == nil then
+                seen[id], out[#out + 1] = true, id
+            end
+        end
+    end
+
+    scan(player)
+    local okM, GM = pcall(require, 'modules/custom/lua/gambits_member')
+    if okM and type(GM) == 'table' and type(GM.mateBodies) == 'function' then
+        local okB, bodies = pcall(GM.mateBodies, player)
+        for _, b in ipairs((okB and bodies) or {}) do
+            scan(b.entity)
+        end
+    end
+
+    table.sort(out)
+    return out
+end
+
 function IT.forget(owner, id)
     owner:setCharVar(IT.PREFIX .. tostring(id), 0)
 end
@@ -252,8 +285,19 @@ end
 
 -- a trade to a Classic squad mate (squad.lua xi.squad.onTrade). take() removes one from the player: true when it did.
 -- -> 'unlocked' (one used up), 'already' (unlocked before, nothing taken), or nil (not an item for this: the trade goes on)
+-- (2026-12-12, the owner) world level 3 (squad bags: nothing is free): no unlocks. What a mate's bag holds is what it can
+-- use: a trade puts the item in its bag, Trove / the Bag window move Rare and Ex items as before.
+function IT.levelThree()
+    local ok, on = pcall(function()
+        local B = require('modules/custom/lua/squad_bags')
+        return type(B) == 'table' and type(B.worldOn) == 'function' and B.worldOn() == true
+    end)
+
+    return ok and on == true
+end
+
 function IT.offer(player, owner, id, take)
-    if IT.why(id) ~= nil then
+    if IT.why(id) ~= nil or IT.levelThree() then
         return nil
     end
 
@@ -289,7 +333,7 @@ IT.bodyOwner = bodyOwner
 function SquadItemMayTradeEx(fromId, toId, itemId)
     local ok, yes = pcall(function()
         local owner = bodyOwner(toId)
-        return owner ~= nil and IT.why(itemId) == nil and not IT.unlocked(owner, itemId)
+        return owner ~= nil and not IT.levelThree() and IT.why(itemId) == nil and not IT.unlocked(owner, itemId)
     end)
 
     return ok and yes == true
@@ -531,7 +575,9 @@ function IT.partyRequest(player, text)
         local hint = ''
         if bodyOwner(bot:getID()) then
             local kit = rawget(xi, 'recruits') and xi.recruits.kit
-            if not IT.unlocked(owner, itemId) then
+            if IT.levelThree() then
+                hint = ' (give me one: a trade or the Bag window)'
+            elseif not IT.unlocked(owner, itemId) then
                 hint = ' (trade me one or use !squad unlock to unlock it)'
             elseif IT.isRare(itemId) and type(kit) == 'table' and type(kit.rareSpent) == 'function' and kit.rareSpent(bot, itemId) then
                 -- (2026-12-12, the owner) a Rare one: one use, then none until a town; say so
@@ -580,6 +626,11 @@ function IT.command(player, args)
                 asked[#asked + 1] = w
             end
         end
+    end
+
+    if IT.levelThree() then
+        tell(player, 'At this level nothing is unlocked: a squad mate uses what its own bag holds. Trade it the item, or move it with the Bag window or Trove (Rare and Ex items too).')
+        return
     end
 
     if #asked == 0 then

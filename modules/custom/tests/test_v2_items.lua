@@ -310,5 +310,25 @@ owner.said = {}
 IT.command(owner, {})
 check(#owner.said == 2 and owner.said[1]:find('Catholicon', 1, true) ~= nil, '!squad unlock alone: the list and how to unlock')
 
+-- ---------------------------------------------------------------- world level 3 (squad bags: nothing is free)
+print('== world level 3: nothing is unlocked; the bag decides')
+local bagsBefore = package.loaded['modules/custom/lua/squad_bags']
+package.loaded['modules/custom/lua/squad_bags'] = { worldOn = function() return true end }
+check(IT.levelThree() == true, 'level 3 seen (squad_bags.worldOn)')
+owner:setCharVar('SQUAD_ITEMU_4116', 0)
+owner.bag[4116] = 1
+local took = false
+check(IT.offer(owner, owner, 4116, function() took = true; return true end) == nil and not took and not IT.unlocked(owner, 4116),
+    'a trade: nothing used up, nothing unlocked (the item stays where the trade put it)')
+owner.said = {}
+IT.command(owner, { 'hi-potion' })
+check(owner.bag[4116] == 1 and #owner.said == 1 and owner.said[1]:find('Bag window', 1, true) ~= nil, '!squad unlock: says it is not used at this level, takes nothing')
+check(SquadItemMayTradeEx(OWNER, BODY, 4206) == false, 'no Ex trade to a body (Trove and the Bag window move Rare / Ex items)')
+local listed = {}
+for _, id in ipairs(IT.editorList(owner)) do listed[id] = true end
+check(listed[4116] and listed[4206] and not listed[16535], 'the editor list: the usable items you carry (not gear)')
+package.loaded['modules/custom/lua/squad_bags'] = bagsBefore
+check(IT.levelThree() == false, 'levels 1-2 again')
+
 print(string.format('test_v2_items: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

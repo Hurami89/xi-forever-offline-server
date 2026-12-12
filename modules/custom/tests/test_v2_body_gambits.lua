@@ -349,6 +349,15 @@ do
     b4.vars.GAMBIT_LEADER = owner:getID()
     use(b4, 5261, 1, enemy)
     check(b4.vars.SQUAD_ITEM_USED == 0 and #calls == 1, 'C: ... not unlocked for the squad: not used, even when it carries one')
+    -- (2026-12-12, the owner) world level 3: what its bag holds is enough
+    clock = clock + 10
+    xi.v2.items.levelThree = function() return true end
+    local b4b = bot({ job = xi.job.WAR, card = CARD, items = { item(5261) } })
+    b4b.vars.GAMBIT_LEADER = owner:getID()
+    use(b4b, 5261, 1, enemy)
+    check(b4b.vars.SQUAD_ITEM_USED == 1 and #calls == 2, 'C: world level 3: carried, not unlocked: used (its bag decides)')
+    xi.v2.items.levelThree = nil
+    table.remove(calls)
     clock = clock + 10
     local b5 = bot({ job = xi.job.WHM, card = CARD, items = { item(4151) } })
     b5.vars.GAMBIT_LEADER = owner:getID()

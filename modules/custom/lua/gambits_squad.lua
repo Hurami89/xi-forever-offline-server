@@ -2690,7 +2690,7 @@ requests.itl = function(player, w)
     local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
     local list = {}
     if type(IT) == 'table' then
-        for _, id in ipairs(IT.list(player)) do
+        for _, id in ipairs((IT.editorList or IT.list)(player)) do
             local name = IT.why(id) == nil and IT.ruleName(id) or nil
             if name then
                 local t = (IT.targets(id, 'self') and 's' or '') .. (IT.targets(id, 'enemy') and 'e' or '') .. (IT.targets(id, 'party') and 'p' or '')

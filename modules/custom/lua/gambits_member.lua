@@ -308,7 +308,9 @@ M.BOT_LISTENERS =
                 local v2 = rawget(xi, 'v2')
                 local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
                 local owner = type(IT) == 'table' and (IT.bodyOwner(bot:getID()) or M.leaderOf(bot)) or nil
-                if owner == nil or IT.why(itemId) ~= nil or not IT.unlocked(owner, itemId) then
+                -- (2026-12-12, the owner) world level 3: what its bag holds is enough (nothing is unlocked there)
+                local bagOnly = type(IT) == 'table' and type(IT.levelThree) == 'function' and IT.levelThree()
+                if owner == nil or IT.why(itemId) ~= nil or not (bagOnly or IT.unlocked(owner, itemId)) then
                     return
                 end
             end
