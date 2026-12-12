@@ -1667,7 +1667,11 @@ R.giveRow, R.freeSlot, R.dropRow = giveRow, freeSlot, dropRow -- (tests)
 -----------------------------------
 -- A recruit takes no loot (decided: it goes to the player): it passes on everything in its pool, whatever the bots'
 -- own loot rules say. An item it has passed already costs nothing to ask again (bots.cpp BotPass).
-local function passLoot(id, bot)
+-- (2026-12-11, Discord bug report) A party pool waits for every member, so a drop sat there until its timer, where a
+-- Classic mate (a Trust, not a pool member) left it to the player at once. Once everyone else in the pool has passed,
+-- the owner lots on it (bots.cpp BotOwnerTakes; never over its own choice, a full bag or a Rare it holds) and wins it
+-- now. A bot of the party that lotted keeps its fair roll. Asked again at each pass, so a bot that passes later counts.
+local function passLoot(id, bot, owner)
     if type(BotPass) ~= 'function' then
         return
     end
@@ -1681,6 +1685,9 @@ local function passLoot(id, bot)
     for _, it in ipairs((okI and type(items) == 'table') and items or {}) do
         if it.id and it.id ~= 0 and it.slotId ~= nil then
             pcall(BotPass, id, it.slotId)
+            if owner ~= nil and type(BotOwnerTakes) == 'function' then
+                pcall(BotOwnerTakes, owner:getID(), it.slotId)
+            end
         end
     end
 end
@@ -1717,7 +1724,7 @@ R.handOver = function(id, bot, owner, r, gilSeen)
         return false
     end
 
-    pcall(passLoot, id, bot)
+    pcall(passLoot, id, bot, owner)
     r.gil = gilSeen
     local ok, gave = pcall(handGil, bot, owner, r)
     return ok and (tonumber(gave) or 0) > 0

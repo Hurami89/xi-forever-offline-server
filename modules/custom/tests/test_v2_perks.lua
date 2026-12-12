@@ -280,8 +280,10 @@ xi.squad.fallenWait = nil
 BotHomepoint = nil
 
 -- ------------------------------------------------------------ 4. "Gil and drops" off: it keeps its share
-local passes = {}
+local passes, takes = {}, {}
 BotPass = function(id, slot) passes[#passes + 1] = slot end
+-- (2026-12-11, Discord bug report) bots.cpp BotOwnerTakes: the owner lots once everyone else passed (its own rules in C++)
+BotOwnerTakes = function(playerId, slot) takes[#takes + 1] = { playerId, slot }; return true end
 body.gil = 500
 body.getGil = function() return body.gil end
 body.delGil = function(_, n) body.gil = body.gil - n; return true end
@@ -292,9 +294,13 @@ owner.addGil = function(_, n) owner.gil = owner.gil + n end
 local rr = { }
 check(R.handOver(16000020, body, owner, rr, 300) == false and #passes == 0 and body.gil == 500 and owner.gil == 0,
     'off: nothing passed, its gil kept (the world\'s loot option, as any bot)')
+check(#takes == 0, 'off: nobody lots for you (the pool works as for any party)')
 serverVars[M.PERK_VAR .. 'noShare'] = 1
 check(R.handOver(16000020, body, owner, rr, 300) == true and #passes == 1 and owner.gil == 200 and body.gil == 300,
     'on: it passes its drops and hands you its gil (200 since the last look)')
+check(#takes == 1 and takes[1][1] == owner:getID() and takes[1][2] == 0,
+    'on: after its pass, you take the item when everyone else passed (BotOwnerTakes, your id and the slot)')
+BotOwnerTakes = nil
 serverVars[M.PERK_VAR .. 'noShare'] = 0
 
 -- ------------------------------------------------------------ 5. "Limit breaks, weapon skills" off: nothing borrowed
