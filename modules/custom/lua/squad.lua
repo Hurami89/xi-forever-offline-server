@@ -956,6 +956,8 @@ end
 xi = xi or {}
 xi.squad = xi.squad or {}
 xi.squad.eatNow = eatIfNeeded
+-- (2026-12-11) the squad's own meal for a job and level, for a squad mate's body (squad_recruit_kit.lua K.mealFor)
+xi.squad.chooseFood = chooseFood
 
 -- WAR MNK WHM BLM RDM THF (job ids 1-6) are available from the start. The other jobs are advanced jobs and
 -- only work for squad mates once your character has unlocked them (like the job unlock quests in the game).
