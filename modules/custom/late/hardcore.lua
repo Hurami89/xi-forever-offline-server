@@ -204,6 +204,10 @@ H.isHub = world.hub == true                   -- the hub shows other worlds' lin
 H.visitorRates = world.visitor_rates == true -- (2026-11-25) The Hub: visitors play at the rates they bring from home
 H.shareOnline = world.share ~= false          -- write lines for the launcher to send online (hub, Stinkshell)
 H.worldName = type(world.world) == 'string' and world.world or ''
+-- (2026-12-11, Hurami: "you should only be able to play hardcore characters when you press that card") the mode this
+-- session was started for from a character's card in the launcher: 0 = plain PLAY, 1-4 = that mode's session, nil = an
+-- older launcher that does not say (nothing is checked then). See the log-in check in onGameIn.
+H.session = type(world.session) == 'number' and world.session or nil
 
 -----------------------------------
 -- small helpers
@@ -665,6 +669,26 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                 tell(player, 'This character has already gained a level, so it cannot become hardcore. Start a new character from the HARDCORE menu.')
             end
         end
+    end
+
+    -- (2026-12-11, Hurami) a hardcore or Randomized character plays only in a session started from its own card (so
+    -- its mode's world rules are always the ones in force), and such a session takes only characters of that mode.
+    -- Not on the hub, and not for a visitor in a friend's world: there the character's own rates travel with it.
+    if not zoning and H.session ~= nil and not H.isHub and mode ~= H.session and
+        not (xi.coop and xi.coop.isGuest and xi.coop.isGuest(player)) then
+        if mode ~= 0 then
+            tell(player, string.format('%s is %s %s character: start it from its card in the launcher (press STOP, then its card and PLAY). Taking you out...',
+                player:getName(), mode == 1 and 'an' or 'a', H.modeName(mode)))
+        else
+            tell(player, string.format('This session was started for %s characters only. For this character press STOP, then PLAY. Taking you out...',
+                H.modeName(H.session)))
+        end
+
+        print(string.format('[hardcore] %s (mode %d) is not let into a session of mode %d', player:getName(), mode, H.session))
+        player:timer(8000, function(entity)
+            entity:leaveGame()
+        end)
+        return result
     end
 
     pcall(H.wearTitle, player, mode)
