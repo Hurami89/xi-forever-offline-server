@@ -63,6 +63,7 @@
 #include "map/items/exdata.h"
 #include "map/items/item.h"
 #include "map/items/item_equipment.h"
+#include "map/items/item_furnishing.h"
 #include "map/items/item_usable.h"
 #include "map/items/transaction.h"
 #include "map/items/transactions/item_claim.h"
@@ -933,6 +934,31 @@ auto transferBlock(CCharEntity* PChar) -> std::string
 // Item policy
 // ---------------------------------------------------------------------------------------------------------------------
 
+// Is the item's exdata (Exdata::getType, which goes by WHAT the item is) only about the item itself?
+// (2026-12-10) Besides plain items, augments and charges also:
+//   - Fish: everything on the fishing list (fishingutils::IsFish), also rings, swords and shells that can be fished
+//     up. A fish's data is its size and weight; one entered in a fishing contest (IsRanked) stays refused. Equipment
+//     on the list is equipment like any other (its bytes are its augments / signature).
+//   - WeaponUnlock: the weapon's own weapon skill points.
+//   - Furniture / FlowerPot: see the furnishing rule in itemPolicy.
+auto ownExdata(const CItem* PItem, Exdata::Type kind) -> bool
+{
+    switch (kind)
+    {
+        case Exdata::Type::None:
+        case Exdata::Type::Augment:
+        case Exdata::Type::Usable:
+        case Exdata::Type::WeaponUnlock:
+        case Exdata::Type::Furniture:
+        case Exdata::Type::FlowerPot:
+            return true;
+        case Exdata::Type::Fish:
+            return PItem->isType(ITEM_EQUIPMENT) || PItem->exdata<Exdata::Fish>().IsRanked == 0;
+        default:
+            return false;
+    }
+}
+
 // Conservative MVP policy (MVP specification section 6). "" = may be stored / taken out. `partial` = a part of a stack.
 auto itemPolicy(const CItem* PItem, bool partial) -> std::string
 {
@@ -944,7 +970,11 @@ auto itemPolicy(const CItem* PItem, bool partial) -> std::string
     {
         return "linkshell"; // points at a linkshell of this world
     }
-    if (PItem->isType(ITEM_FURNISHING)) // includes flowerpots and mannequins
+    // (2026-12-10, owner decision) Furnishings ARE stored: their own data (Exdata::Furniture / FlowerPot: where it
+    // stood, the plant in a pot) belongs to the item. Not stored: a mannequin (its data names gear kept in the Mog
+    // House) and anything that stands in a Mog House (a deposit only comes from the inventory and the mog bags, so
+    // that is a guard). Until then every furnishing was refused.
+    if (PItem->isType(ITEM_FURNISHING) && (PItem->isMannequin() || static_cast<const CItemFurnishing*>(PItem)->isInstalled()))
     {
         return "furnishing";
     }
@@ -971,7 +1001,7 @@ auto itemPolicy(const CItem* PItem, bool partial) -> std::string
     // Only exdata whose meaning is the item's own: plain items, augments, charged items. Everything that points at
     // a world, zone, event, instance, serial number or somebody's progress is refused.
     const auto kind = Exdata::getType(PItem);
-    if (kind != Exdata::Type::None && kind != Exdata::Type::Augment && kind != Exdata::Type::Usable)
+    if (!ownExdata(PItem, kind))
     {
         return "exdata";
     }
@@ -1741,14 +1771,94 @@ auto apiItem(CLuaBaseEntity* player, sol::object rowIdArg, sol::object mateArg =
     return out;
 }
 
-auto apiInvSlot(CLuaBaseEntity* player, sol::object slotArg) -> sol::table
+// (2026-12-10, Minx on Discord: "allow trove to see other bags") The places a deposit may come from: the inventory,
+// as always, and the Mog Satchel, Sack and Case - the bags a player carries everywhere. Never the Mog Safe, Storage or
+// Locker (only in the Mog House) and never a Wardrobe (it holds worn gear; owner 2026-12-10: not needed).
+// sourceArg: nil = the inventory (every request from before this, and every addon that does not know it).
+// Returns the container, or the refusal code: badreq (not one of these numbers), closed (that bag is not open for
+// this character: size 0).
+auto sourceNumbered(CCharEntity* PChar, uint32 number, xi::Container& out) -> std::string
+{
+    out = xi::Container::Inventory;
+    switch (number)
+    {
+        case 0:
+            out = xi::Container::Inventory;
+            break;
+        case 5:
+            out = xi::Container::MogSatchel;
+            break;
+        case 6:
+            out = xi::Container::MogSack;
+            break;
+        case 7:
+            out = xi::Container::MogCase;
+            break;
+        default:
+            return "badreq";
+    }
+    const auto* PContainer = PChar->getStorage(out);
+    if (PContainer == nullptr || PContainer->GetSize() == 0)
+    {
+        return "closed";
+    }
+    return "";
+}
+
+auto depositSource(CCharEntity* PChar, const sol::object& sourceArg, xi::Container& out) -> std::string
+{
+    out = xi::Container::Inventory;
+    // (a missing argument is an object without a Lua state: valid() first, as in toUInt)
+    if (!sourceArg.valid() || sourceArg.get_type() == sol::type::lua_nil)
+    {
+        return "";
+    }
+    const auto number = toUInt(sourceArg, 0, 255);
+    if (!number)
+    {
+        return "badreq";
+    }
+    return sourceNumbered(PChar, *number, out);
+}
+
+// the open places a deposit may come from, besides the inventory (the addon's bag picker): { 5, 6, ... }
+auto apiSources(CLuaBaseEntity* player) -> sol::table
 {
     auto* PChar = toChar(player);
     if (const auto code = eligibility(PChar); !code.empty())
     {
         return refuse(code);
     }
-    auto*      PInventory = PChar->getStorage(xi::Container::Inventory);
+    sol::table out  = ::lua.create_table();
+    sol::table list = ::lua.create_table();
+    int        n    = 0;
+    for (const uint32 c : { 5u, 6u, 7u })
+    {
+        xi::Container container{};
+        if (sourceNumbered(PChar, c, container).empty())
+        {
+            list[++n] = c;
+        }
+    }
+    out["ok"]      = true;
+    out["code"]    = "ok";
+    out["sources"] = list;
+    return out;
+}
+
+auto apiInvSlot(CLuaBaseEntity* player, sol::object slotArg, sol::object sourceArg = sol::lua_nil) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+    xi::Container source{};
+    if (const auto code = depositSource(PChar, sourceArg, source); !code.empty())
+    {
+        return refuse(code);
+    }
+    auto*      PInventory = PChar->getStorage(source);
     const auto slot       = toUInt(slotArg, 1, PInventory->GetSize());
     if (!slot)
     {
@@ -2113,8 +2223,12 @@ void testRaceVoidAt(int step)
 
 // (squad bags) mateArg: nil / 0 = the account's trove, as always; a squad mate's id = that mate's bag. The transfer is
 // the same in every step; only the table the stack goes into, its limit, and the name in the log ("bput") differ.
+// (2026-12-10) sourceArg: where the stack comes from (depositSource): nil = the inventory, else the Mog Satchel (5),
+// Sack (6) or Case (7). Every step is the same for each; the slot is a slot of that container. A deposit from the
+// inventory is logged exactly as before; one from a bag adds "|from=<n>" to its parameters, so a repeated request id
+// with another source is refused ("reqid") instead of being replayed.
 auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object slotArg, sol::object itemIdArg, sol::object qtyArg, sol::object fpArg,
-            sol::object mateArg = sol::lua_nil) -> sol::table
+            sol::object mateArg = sol::lua_nil, sol::object sourceArg = sol::lua_nil) -> sol::table
 {
     auto* PChar = toChar(player);
 
@@ -2124,7 +2238,13 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
         return refuse(code);
     }
 
-    auto*      PInventory = PChar->getStorage(xi::Container::Inventory);
+    xi::Container source{};
+    if (const auto code = depositSource(PChar, sourceArg, source); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto location   = static_cast<uint8>(source);
+    auto*      PInventory = PChar->getStorage(source);
     const auto scope      = toText(scopeArg);
     const auto reqid      = toText(reqidArg);
     const auto slot       = toUInt(slotArg, 1, PInventory->GetSize());
@@ -2149,9 +2269,10 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
     }
     const std::string op = store.mate != 0 ? "bput" : "put";
 
-    const auto params = store.mate != 0
-                            ? fmt::format("bput|actor={}|bag={}|slot={}|item={}|qty={}|fp={}", PChar->id, store.mate, *slot, *itemId, *qty, *fp)
-                            : fmt::format("put|actor={}|slot={}|item={}|qty={}|fp={}", PChar->id, *slot, *itemId, *qty, *fp);
+    const auto params = (store.mate != 0
+                             ? fmt::format("bput|actor={}|bag={}|slot={}|item={}|qty={}|fp={}", PChar->id, store.mate, *slot, *itemId, *qty, *fp)
+                             : fmt::format("put|actor={}|slot={}|item={}|qty={}|fp={}", PChar->id, *slot, *itemId, *qty, *fp)) +
+                        (location != 0 ? fmt::format("|from={}", location) : std::string());
 
     // 1b. the scope, before this account's request history is read at all (and again in the transaction, under the
     //     account lock: openAccount)
@@ -2209,7 +2330,7 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
 
     // claim it: from here nothing else (trade, equip, bazaar, sort, use) can change this stack
     auto claim = ItemClaimTransaction::start(PChar);
-    if (!claim || claim->claimSlot(xi::Container::Inventory, static_cast<uint8>(*slot)) != PItem)
+    if (!claim || claim->claimSlot(source, static_cast<uint8>(*slot)) != PItem)
     {
         if (claim)
         {
@@ -2256,8 +2377,9 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                 XITROVE_FAULT(3, "inventory");
                 if (!partial)
                 {
-                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 PChar->id,
+                                                location,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -2272,11 +2394,12 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
                     // but never the `signature` column - which LoadInventory then re-applies over the bytes. The
                     // deposited half stores getSignature() too, so both halves stay the same signed stack.
                     mustAffect(db::preparedStmt("UPDATE char_inventory SET quantity = ?, extra = ?, signature = ? "
-                                                "WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                                                "WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 remaining,
                                                 PItem->m_extra,
                                                 signature,
                                                 PChar->id,
+                                                location,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -2446,12 +2569,12 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
     if (partial)
     {
         PItem->setQuantity(remaining);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(xi::Container::Inventory, static_cast<uint8>(*slot), remaining);
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(source, static_cast<uint8>(*slot), remaining);
     }
     else
     {
         auto removed = PInventory->RemoveItem(static_cast<uint8>(*slot));
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, xi::Container::Inventory, static_cast<uint8>(*slot));
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, source, static_cast<uint8>(*slot));
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
         // no luautils::OnItemDrop: the item did not drop, it went into storage (and items with one are refused)
     }
@@ -4626,8 +4749,9 @@ auto apiRecruitStock(CLuaBaseEntity* player, sol::object botArg) -> sol::table
 }
 
 // The player's inventory -> the recruit. As a deposit (apiPut) in every step; the stack goes into one of its slots.
+// sourceArg: where the stack comes from, as in apiPut (nil = the inventory, else the Mog Satchel, Sack or Case).
 auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object botArg, sol::object slotArg, sol::object itemIdArg, sol::object qtyArg,
-                   sol::object fpArg) -> sol::table
+                   sol::object fpArg, sol::object sourceArg = sol::lua_nil) -> sol::table
 {
     auto* PChar = toChar(player);
     if (const auto code = eligibility(PChar); !code.empty())
@@ -4635,7 +4759,13 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
         return refuse(code);
     }
 
-    auto*      PInventory = PChar->getStorage(xi::Container::Inventory);
+    xi::Container source{};
+    if (const auto code = depositSource(PChar, sourceArg, source); !code.empty())
+    {
+        return refuse(code);
+    }
+    const auto from       = static_cast<uint8>(source);
+    auto*      PInventory = PChar->getStorage(source);
     const auto scope      = toText(scopeArg);
     const auto reqid      = toText(reqidArg);
     const auto slot       = toUInt(slotArg, 1, PInventory->GetSize());
@@ -4658,7 +4788,8 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
         return refuse(code);
     }
 
-    const auto params = fmt::format("rput|actor={}|bot={}|slot={}|item={}|qty={}|fp={}", PChar->id, r.charid, *slot, *itemId, *qty, *fp);
+    const auto params = fmt::format("rput|actor={}|bot={}|slot={}|item={}|qty={}|fp={}", PChar->id, r.charid, *slot, *itemId, *qty, *fp) +
+                        (from != 0 ? fmt::format("|from={}", from) : std::string());
     if (!scope || !scopeMatches(PChar->id, *scope))
     {
         return refuse("epoch");
@@ -4712,7 +4843,7 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     }
 
     auto claim = ItemClaimTransaction::start(PChar);
-    if (!claim || claim->claimSlot(xi::Container::Inventory, static_cast<uint8>(*slot)) != PItem)
+    if (!claim || claim->claimSlot(source, static_cast<uint8>(*slot)) != PItem)
     {
         if (claim)
         {
@@ -4756,8 +4887,9 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
                 XITROVE_FAULT(3, "inventory");
                 if (!partial)
                 {
-                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                    mustAffect(db::preparedStmt("DELETE FROM char_inventory WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 PChar->id,
+                                                from,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -4767,11 +4899,12 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
                 else
                 {
                     mustAffect(db::preparedStmt("UPDATE char_inventory SET quantity = ?, extra = ?, signature = ? "
-                                                "WHERE charid = ? AND location = 0 AND slot = ? AND itemId = ? AND quantity = ?",
+                                                "WHERE charid = ? AND location = ? AND slot = ? AND itemId = ? AND quantity = ?",
                                                 remaining,
                                                 PItem->m_extra,
                                                 signature,
                                                 PChar->id,
+                                                from,
                                                 *slot,
                                                 *itemId,
                                                 before),
@@ -4892,12 +5025,12 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     if (partial)
     {
         PItem->setQuantity(remaining);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(xi::Container::Inventory, static_cast<uint8>(*slot), remaining);
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(source, static_cast<uint8>(*slot), remaining);
     }
     else
     {
         auto removed = PInventory->RemoveItem(static_cast<uint8>(*slot));
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, xi::Container::Inventory, static_cast<uint8>(*slot));
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_ATTR>(nullptr, source, static_cast<uint8>(*slot));
         PChar->pushPacket<GP_SERV_COMMAND_ITEM_SAME>(PChar);
     }
     PChar->updateCharVarCache(GenVar, static_cast<int32>(gen));
@@ -6443,6 +6576,42 @@ void registerTestApi()
         Extra extra{};
         return db::preparedStmt("INSERT INTO char_inventory (charid, location, slot, itemId, quantity, signature, extra) VALUES (?, 0, ?, ?, ?, '', ?)", charid, slot, itemid, quantity, extra) != nullptr;
     };
+    // (2026-12-10) a plain stack into a container (Mog Satchel 5, Sack 6, Case 7), the way the game adds one: memory
+    // and its char_inventory row. -> the slot, or 0
+    t["addToContainer"] = [](CLuaBaseEntity* player, uint8 container, uint16 itemId, uint32 quantity) -> uint32
+    {
+        auto* PChar = toChar(player);
+        if (!PChar)
+        {
+            return 0U;
+        }
+        auto tx = ItemClaimTransaction::start(PChar);
+        if (!tx)
+        {
+            return 0U;
+        }
+        const auto slot = tx->give(static_cast<xi::Container>(container), itemId, quantity, Silence(true));
+        if (!slot || !tx->commit())
+        {
+            return 0U;
+        }
+        return *slot;
+    };
+    // what memory holds in a slot of any container: { itemId, qty } or nil
+    t["containerItem"] = [](CLuaBaseEntity* player, uint8 container, uint8 slot) -> sol::object
+    {
+        auto* PChar      = toChar(player);
+        auto* PContainer = PChar ? PChar->getStorage(static_cast<xi::Container>(container)) : nullptr;
+        auto* PItem      = PContainer ? PContainer->GetItem(slot) : nullptr;
+        if (!PItem)
+        {
+            return sol::lua_nil;
+        }
+        sol::table out = ::lua.create_table();
+        out["itemId"]  = PItem->getID();
+        out["qty"]     = PItem->getQuantity();
+        return out;
+    };
     // the in-memory item's extra bytes, without the database (a "dirty" item whose flush is still to come)
     t["setMemoryExtra"] = [](CLuaBaseEntity* player, uint8 slot, const std::string& extraHex, bool dirty)
     {
@@ -6978,11 +7147,14 @@ class XiTroveModule : public CPPModule
                            { return guarded([&] { return apiPage(player, arg(va, 0), arg(va, 1)); }); });
         ::lua.set_function("XiTroveItem", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiItem(player, arg(va, 0)); }); });
+        // (2026-12-10) an optional last argument on InvSlot, Put and BagPut: the container the stack is in (depositSource)
         ::lua.set_function("XiTroveInvSlot", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiInvSlot(player, arg(va, 0)); }); });
+                           { return guarded([&] { return apiInvSlot(player, arg(va, 0), arg(va, 1)); }); });
+        ::lua.set_function("XiTroveSources", [](CLuaBaseEntity* player)
+                           { return guarded([&] { return apiSources(player); }); });
         // protocol 2: the scope (XiTroveScope) is the first argument of every request that changes or reports a transfer
         ::lua.set_function("XiTrovePut", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiPut(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5)); }); });
+                           { return guarded([&] { return apiPut(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), sol::lua_nil, arg(va, 6)); }); });
         ::lua.set_function("XiTroveTake", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiTake(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4)); }); });
         ::lua.set_function("XiTroveStatus", [](CLuaBaseEntity* player, sol::variadic_args va)
@@ -7001,7 +7173,7 @@ class XiTroveModule : public CPPModule
         ::lua.set_function("XiTroveBagItem", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiItem(player, arg(va, 1), arg(va, 0)); }); });
         ::lua.set_function("XiTroveBagPut", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiPut(player, arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6), arg(va, 0)); }); });
+                           { return guarded([&] { return apiPut(player, arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6), arg(va, 0), arg(va, 7)); }); });
         ::lua.set_function("XiTroveBagTake", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiTake(player, arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 0)); }); });
         ::lua.set_function("XiTroveBagMove", [](CLuaBaseEntity* player, sol::variadic_args va)
@@ -7026,7 +7198,7 @@ class XiTroveModule : public CPPModule
         ::lua.set_function("XiTroveRecruitStock", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiRecruitStock(player, arg(va, 0)); }); });
         ::lua.set_function("XiTroveRecruitPut", [](CLuaBaseEntity* player, sol::variadic_args va)
-                           { return guarded([&] { return apiRecruitPut(player, arg(va, 1), arg(va, 2), arg(va, 0), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6)); }); });
+                           { return guarded([&] { return apiRecruitPut(player, arg(va, 1), arg(va, 2), arg(va, 0), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6), arg(va, 7)); }); });
         ::lua.set_function("XiTroveRecruitTake", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiRecruitTake(player, arg(va, 1), arg(va, 2), arg(va, 0), arg(va, 3), arg(va, 4), arg(va, 5)); }); });
         ::lua.set_function("XiTroveRecruitMove", [](CLuaBaseEntity* player, sol::variadic_args va)

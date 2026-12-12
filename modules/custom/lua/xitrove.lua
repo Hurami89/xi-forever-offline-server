@@ -34,6 +34,12 @@
 --   stat <scope> <reqid>                stat|reqid|found 0/1|op or -|rowId|slot|qty|left|rev
 --   void <scope> <reqid>                void|reqid|voided 0/1   (1: the request was never carried out and is now
 --                                       refused for good; 0: it was carried out - ask stat)
+--   (2026-12-10, Minx: "allow trove to see other bags") inv, put and bput take an optional LAST word, the container
+--   the stack is in: 0 inventory (the same as leaving it out), 5 Mog Satchel, 6 Mog Sack, 7 Mog Case (the C++ module's
+--   depositSource decides; any other number is err|badreq, a bag that is not open err|closed). An addon only sends it
+--   after "srcs" was answered; a server from before it answers err|badreq to "srcs" (and to a put with the word), so
+--   such an addon offers the inventory only.
+--   srcs                                srcs|<container>|<container>|...   the open bags a deposit may come from
 --   <scope> is the scope of the last "info" answer. The C++ module compares it with the value it computes itself and
 --   refuses the request with err|epoch when they differ (another world timeline, another place, another character):
 --   the addon then asks "info" again and repeats nothing by itself.
@@ -193,10 +199,11 @@ local function call(answer, name, ...)
     return r
 end
 
--- the signature and the 24 extra bytes of the item in an inventory slot, as hex (read only; the item is not changed)
-local function slotInstance(player, slot)
+-- the signature and the 24 extra bytes of the item in an inventory slot (or a slot of `container`, a bag the C++
+-- module accepted), as hex (read only; the item is not changed)
+local function slotInstance(player, slot, container)
     local ok, sig, extra = pcall(function()
-        local item = player:getStorageItem(0, slot, 255)
+        local item = player:getStorageItem(container or 0, slot, 255)
         if item == nil then
             return '-', '-'
         end
@@ -405,16 +412,42 @@ ops.item = function(player, w, answer)
     end
 end
 
+-- the optional container word at w[at] (see "srcs" in the header): nil when there is none, false when it is malformed
+local function sourceWord(w, at)
+    if #w < at then
+        return nil
+    end
+
+    return number(w[at], 0, 255) or false
+end
+
 ops.inv = function(player, w, answer)
-    local slot = number(w[4], 1, 80)
-    if #w ~= 4 or slot == nil then
+    local slot, source = number(w[4], 1, 80), sourceWord(w, 5)
+    if (#w ~= 4 and #w ~= 5) or slot == nil or source == false then
         return answer.add('err', 'badreq', '-')
     end
 
-    local r = call(answer, 'XiTroveInvSlot', player, slot)
+    local r = call(answer, 'XiTroveInvSlot', player, slot, source)
     if r then
         answer.add('inv', r.slot, r.itemId, r.qty, r.stackSize, orDash(r.policy), bit01(r.canSplit), r.fp)
-        answer.add('invx', slotInstance(player, slot))
+        answer.add('invx', slotInstance(player, slot, source))
+    end
+end
+
+-- srcs: the open bags a deposit may come from besides the inventory (Mog Satchel 5, Sack 6, Case 7)
+ops.srcs = function(player, w, answer)
+    if #w ~= 3 or backend('XiTroveSources') == nil then
+        return answer.add('err', 'badreq', '-') -- (a C++ module from before it: like a server that does not know "srcs")
+    end
+
+    local r = call(answer, 'XiTroveSources', player)
+    if r then
+        local list = {}
+        for _, c in ipairs(r.sources or {}) do
+            list[#list + 1] = c
+        end
+
+        answer.add('srcs', (unpack or table.unpack)(list))
     end
 end
 
@@ -424,12 +457,12 @@ end
 
 ops.put = function(player, w, answer)
     local scope, id, slot, itemId = scopeWord(w[4]), reqid(w[5]), number(w[6], 1, 80), number(w[7], 1, 65534)
-    local qty, fp = number(w[8], 1, 4294967295), fingerprint(w[9])
-    if #w ~= 9 or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil then
+    local qty, fp, source = number(w[8], 1, 4294967295), fingerprint(w[9]), sourceWord(w, 10)
+    if (#w ~= 9 and #w ~= 10) or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil or source == false then
         return answer.add('err', 'badreq', '-')
     end
 
-    local r = call(answer, 'XiTrovePut', player, scope, id, slot, itemId, qty, fp)
+    local r = call(answer, 'XiTrovePut', player, scope, id, slot, itemId, qty, fp, source)
     if r then
         transferred(answer, 'put', id, r)
     end
@@ -744,8 +777,8 @@ end
 
 ops.bput = function(player, w, answer)
     local scope, id, slot, itemId = scopeWord(w[4]), reqid(w[5]), number(w[7], 1, 80), number(w[8], 1, 65534)
-    local qty, fp = number(w[9], 1, 4294967295), fingerprint(w[10])
-    if #w ~= 10 or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil then
+    local qty, fp, source = number(w[9], 1, 4294967295), fingerprint(w[10]), sourceWord(w, 11)
+    if (#w ~= 10 and #w ~= 11) or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil or source == false then
         return answer.add('err', 'badreq', '-')
     end
 
@@ -760,9 +793,9 @@ ops.bput = function(player, w, answer)
 
     local r = nil
     if bot then
-        r = call(answer, 'XiTroveRecruitPut', player, bot, scope, id, slot, itemId, qty, fp)
+        r = call(answer, 'XiTroveRecruitPut', player, bot, scope, id, slot, itemId, qty, fp, source)
     else
-        r = call(answer, 'XiTroveBagPut', player, mate, scope, id, slot, itemId, qty, fp)
+        r = call(answer, 'XiTroveBagPut', player, mate, scope, id, slot, itemId, qty, fp, source)
     end
 
     if r then
