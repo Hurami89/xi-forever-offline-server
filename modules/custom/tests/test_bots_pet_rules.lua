@@ -451,6 +451,18 @@ check(Pets.command(b, C.REWARD) == true and not rewarded(mark) and b.pet.hp > 40
     'Reward: no Pet Food: the pet is tended as before (no Reward)')
 local hpAfter = b.pet.hp
 check(Pets.command(b, C.REWARD) == false and b.pet.hp == hpAfter, 'Reward: no Pet Food: the free tending waits Reward\'s 90 s before the next')
+-- a crystal next to the Pet Food in the bag: only the Pet Food's level is asked (getReqLvl on a crystal crashes the map
+-- server), and the Pet Food is put on for Reward
+b = bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) })
+b.getEquipID = function() return 0 end
+local askedCrystal, equipped = false, nil
+local crystal = { getID = function() return 4096 end, getReqLvl = function() askedCrystal = true return 0 end }
+local food = { getID = function() return 17016 end, getReqLvl = function() return 12 end }
+b.getItems = function() return { crystal, food } end
+b.equipItem = function(_, id) equipped = id end
+mark = #abilities
+check(Pets.command(b, C.REWARD) == true and rewarded(mark) and equipped == 17016, 'Reward: Pet Food found in a bag with a crystal')
+check(not askedCrystal, 'Reward: the crystal\'s level is never asked (getReqLvl is for gear only)')
 b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) }))
 b.hasRecast = function() return true end
 mark = #abilities

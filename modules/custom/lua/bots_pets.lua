@@ -514,12 +514,20 @@ local function petFoodFor(bot)
 
     local best, lvl = nil, bot:getMainLvl()
     for _, item in ipairs((ok and items) or {}) do
-        local okI, id, req = pcall(function()
-            return item:getID(), item:getReqLvl()
+        local okI, id = pcall(function()
+            return item:getID()
         end)
 
-        if okI and foods[id] ~= nil and (tonumber(req) or 0) <= lvl and (best == nil or id > best) then
-            best = id
+        -- getReqLvl is for gear only: on a crystal or food it reads past the item and crashes the map server (pcall
+        -- cannot catch that). Pet Food is gear, so its level is asked only once the ID says it is Pet Food.
+        if okI and foods[id] ~= nil then
+            local okL, req = pcall(function()
+                return item:getReqLvl()
+            end)
+
+            if okL and (tonumber(req) or 0) <= lvl and (best == nil or id > best) then
+                best = id
+            end
         end
     end
 
