@@ -184,6 +184,39 @@ end
 xi = xi or {}
 xi.squad = xi.squad or {}
 xi.squad.MAX_ACTIVE = MAX_ACTIVE -- (Call all reads it here: its function is at Lua's 60-upvalue limit)
+-- (2026-12-11, Tetsu: "a setting to completely turn OFF chat from bots/squad members. Quiet is not enough") the world
+-- rule QUIET_CHATTER (launcher: RULES > Comforts > "No squad or bot chatter"): squad mates say nothing (greetings, fight
+-- and idle lines, camp callouts, the chat AI, linkshell lines) and bot players neither talk nor emote. System lines
+-- (what the puller waits for is in the Squads menu; "has fallen"; level ups) and a bot's /tell answers stay.
+xi.squad.quiet = function()
+    return (tonumber(xi.settings and xi.settings.main and xi.settings.main.QUIET_CHATTER) or 0) == 1
+end
+
+-- every line a bot player says, shouts or writes to its party or linkshell goes through BotChat, every emote through
+-- BotEmote (bots.cpp): with the rule on both do nothing. Put around them once, at the first log in (they exist by then).
+xi.squad.quietBots = function()
+    if rawget(_G, 'BotChatLoud') == nil and type(rawget(_G, 'BotChat')) == 'function' then
+        BotChatLoud = BotChat
+        BotChat = function(...)
+            if xi.squad.quiet() then
+                return false
+            end
+
+            return BotChatLoud(...)
+        end
+    end
+
+    if rawget(_G, 'BotEmoteLoud') == nil and type(rawget(_G, 'BotEmote')) == 'function' then
+        BotEmoteLoud = BotEmote
+        BotEmote = function(...)
+            if xi.squad.quiet() then
+                return false
+            end
+
+            return BotEmoteLoud(...)
+        end
+    end
+end
 xi.squad.MAX_SLOTS = MAX_SLOTS   -- (2026-11-29) read by hardcore.lua: a random squad fills every free slot
 do
     local okPack, pack = pcall(require, 'modules/custom/lua/squad_pack')
@@ -272,6 +305,10 @@ end
 -- Makes a squad mate say a line for this event in your party chat. The mate's own lines (edited in the launcher's
 -- Squad tab) come first; otherwise the lines of their voice are used. vars fills in {item}, {level}, {zone}, {job}, ...
 local function speak(player, name, event, vars)
+    if xi.squad.quiet() then
+        return
+    end
+
     local voiceName = voiceFor(name)
     local text
 
@@ -2243,6 +2280,10 @@ local function campSay(player, mate, text)
         end)
     end
 
+    if xi.squad.quiet() then
+        return
+    end
+
     if name then
         player:printToPlayer(text, 4, name)
     else
@@ -3534,7 +3575,7 @@ local function chatRead(player)
             -- characters literally, so strip them before the line goes into party chat.
             text = chatClean(text):gsub('^%s+', ''):gsub('%s+$', '')
         end
-        if kind == 'SAY' and mate ~= '' and text ~= '' then
+        if kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
@@ -11294,7 +11335,7 @@ local function chatOnEmote(player, emoteId)
             if party and okT and type(talk) == 'table' and talk.onEmote then
                 chatLastEmote[target:getID()] = now
                 talk.onEmote(player, target, verb)
-                if EMOTE_RETURNED[emoteId] and math.random() < 0.6 then
+                if EMOTE_RETURNED[emoteId] and math.random() < 0.6 and not xi.squad.quiet() then
                     target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
                 end
             end
@@ -11308,7 +11349,7 @@ local function chatOnEmote(player, emoteId)
         if xi.squad.chatOwnerOk(player) then -- (the character that has the conversation, chatOwnerOk)
             chatSend('EMOTE', verb, mateName)
         end
-        if EMOTE_RETURNED[emoteId] and math.random() < 0.6 then
+        if EMOTE_RETURNED[emoteId] and math.random() < 0.6 and not xi.squad.quiet() then
             target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
         end
     end
@@ -11322,6 +11363,7 @@ end
 
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
+    pcall(xi.squad.quietBots)
 
     -- (spells from scrolls) a squad Blue Mage out with you may learn blue magic from what the party defeats
     if not (BotIsBot and BotIsBot(player:getID())) then

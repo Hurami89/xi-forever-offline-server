@@ -144,7 +144,7 @@ end
 
 S.say = function(player, mate, text)
     local channel = S.channel(player)
-    if channel == nil or text == nil then
+    if channel == nil or text == nil or (xi.squad and xi.squad.quiet and xi.squad.quiet()) then -- (2026-12-11: QUIET_CHATTER)
         return false
     end
 

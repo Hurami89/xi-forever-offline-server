@@ -259,7 +259,7 @@ local function R(player)
 end
 
 local function sayNow(player, name, text)
-    if text and text ~= '' then
+    if text and text ~= '' and not (xi.squad and xi.squad.quiet and xi.squad.quiet()) then -- (2026-12-11: QUIET_CHATTER)
         player:printToPlayer(text, 4, name)
         local r = R(player)
         r.last = now()
