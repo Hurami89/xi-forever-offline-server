@@ -1,7 +1,7 @@
 dofile('hardcore_harness.lua')
 bit = bit or require('bit')
 xi.job = { WAR = 1, SMN = 15, PUP = 18 }
-xi.magic = { spell = { CARBUNCLE = 296 } }; xi.petType = { AUTOMATON = 2 }; xi.item = { HARLEQUIN_FRAME = 8224, HARLEQUIN_HEAD = 8193 }
+xi.magic = { spell = { CARBUNCLE = 296 } }; xi.petType = { AUTOMATON = 2 }; xi.item = { HARLEQUIN_FRAME = 8224, HARLEQUIN_HEAD = 8193, ANIMATOR = 17859 }
 local masks = {}
 HardcoreSetJobs = function(id, mask) masks[id] = mask; players[id].unlocked = mask; return true end
 HardcoreCanSwap = function(id) return id >= 1000 and id < 2000 end

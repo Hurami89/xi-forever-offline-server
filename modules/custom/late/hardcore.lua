@@ -787,6 +787,12 @@ local function jobKit(player, job)
             player:unlockAttachment(xi.item.HARLEQUIN_FRAME)
             player:unlockAttachment(xi.item.HARLEQUIN_HEAD)
         end)
+
+        -- (2026-12-11, Discord: a Randomized Puppetmaster started without an Animator) the Animator No Strings Attached
+        -- gives: without one in the ranged slot the job cannot call its automaton. A Rare item: never a second one.
+        if not player:hasItem(xi.item.ANIMATOR) then
+            player:addItem(xi.item.ANIMATOR)
+        end
     end
 end
 
@@ -885,6 +891,7 @@ H.RANGED_KIT =
 {
     [11] = { weapon = 17152, level = 1, ammo = 17318, count = 99 }, -- RNG: Shortbow, Wooden Arrow x99
     [17] = { weapon = 19221, level = 5, ammo = 17343, count = 99 }, -- COR: Firefly (level 5), Bronze Bullet x99
+    [18] = { weapon = 17859, level = 1 },                            -- PUP: Animator (given with the job: worn here)
 }
 
 -- (2026-12-11, Jun.exe, Velderen: Randomized characters started with 0 MP) never in the starting set: the Cassie
@@ -930,7 +937,10 @@ H.starterGear = function(player, job)
     -- can wear; it waits in the bag until then) for a Corsair
     local ranged = H.RANGED_KIT[job]
     if ranged then
-        if ranged.weapon and player:addItem(ranged.weapon) then
+        if
+            ranged.weapon and
+            (player:hasItem(ranged.weapon) or player:addItem(ranged.weapon))
+        then
             if ranged.level <= player:getMainLvl() then
                 player:equipItem(ranged.weapon, nil, 2)
             end
@@ -993,6 +1003,16 @@ H.randomLogin = function(player)
     end
 
     starterKit(player)
+
+    -- (2026-12-11) a Puppetmaster rolled before the Animator came with the job, or one that lost it: one in its bag again
+    -- (a Rare item that cannot be sold or traded, as No Strings Attached hands out a lost one again)
+    if
+        hasBit(player:getCharVar(VAR_JOBS), xi.job.PUP) and
+        not player:hasItem(xi.item.ANIMATOR) and
+        player:addItem(xi.item.ANIMATOR)
+    then
+        tell(player, 'Fate left an Animator in your bag: a Puppetmaster calls its automaton with it in the ranged slot.')
+    end
 end
 
 H.randomGrants = function(player)
