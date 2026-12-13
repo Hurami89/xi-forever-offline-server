@@ -228,7 +228,6 @@ struct StatementFailed : std::runtime_error
 // Fail closed
 // ---------------------------------------------------------------------------------------------------------------------
 
-#ifndef XITROVE_TEST_HOOKS
 // The database outcome of a transfer could not be established, or memory could not be made to match a known commit.
 // The server stops, like the database layer itself does when the database can no longer be used
 // (caching_database.cpp runWithRetry): the database is consistent, and every character's memory is rebuilt from it
@@ -239,7 +238,6 @@ struct StatementFailed : std::runtime_error
     std::this_thread::sleep_for(std::chrono::seconds(1));
     std::terminate();
 }
-#endif
 
 void failClosed(CCharEntity* PChar, const std::string& reason)
 {

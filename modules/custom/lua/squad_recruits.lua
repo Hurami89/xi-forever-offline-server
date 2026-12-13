@@ -49,7 +49,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = {} -- Command-only: do not register an empty override module.
+local m = Module:new('squad_recruits')
 
 xi = xi or {}
 xi.recruits = xi.recruits or {}

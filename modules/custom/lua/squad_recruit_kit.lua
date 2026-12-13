@@ -56,7 +56,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = {} -- Helper-only: do not register an empty override module.
+local m = Module:new('squad_recruit_kit')
 
 xi = xi or {}
 xi.recruits = xi.recruits or {}
