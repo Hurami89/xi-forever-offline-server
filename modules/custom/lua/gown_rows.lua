@@ -118,9 +118,11 @@ R.conditions = {
         end,
         -- (BRD-1) no walk row waits on ballad_pending any more, so the refresh before it wears off (the song timer inside H.due) has to pass THIS row's gate too:
         -- without it Ballad was only sung again after it ran out (122 s instead of about 94 s)
-        fn = function(mob, ctx, a)
-            if H.casterLacks(mob, ctx, a.song) then return true end
-            return a.song == 'BALLAD' and R.conditions.ballad_pending.fn(mob, ctx) == true
+        fn = function(mob, ctx, a, row)
+            -- The two rest songs use their own MP threshold, not the combat Ballad default.
+            if row and row.song ~= a.song then row = nil end
+            if H.casterLacks(mob, ctx, a.song, row) then return true end
+            return a.song == 'BALLAD' and R.conditions.ballad_pending.fn(mob, ctx, nil, row) == true
         end,
     },
     -- vocab: caster_mp_under. A caster is at or under the row's MP gate (setting `key`, default key mp; 0 = no gate). A player-run Bard has no
@@ -296,7 +298,8 @@ R.conditions.fighters_need_songs = {
 -- she stands with the mages until every one of them has it, then walks to the fighters for March and Minuet, and comes back when Ballad is due again.
 -- A pure test: it creates queue entries but writes nothing else. Without a Ballad she knows it is false, so a low level Bard still reaches the fighters.
 R.conditions.ballad_pending = {
-    fn = function(mob, ctx)
+    fn = function(mob, ctx, _, line)
+        if line and line.song ~= 'BALLAD' then line = nil end -- standalone walk checks keep their original gate
         if ctx.isPlayer then return false end
         if H.spellFor('BALLAD', mob:getMainLvl()) == nil then return false end
         -- the mage jobs always count; another MP user (PLD, DRK, BLU) only while she is within song reach of him (runSong leaves him out when he is
@@ -305,7 +308,7 @@ R.conditions.ballad_pending = {
         for _, e in ipairs(H.party(mob)) do
             if e ~= mob and (H.CASTER_JOBS[e:getMainJob()] or mob:checkDistance(e) <= H.songRange()) then others[#others + 1] = e end
         end
-        return H.due(mob, 'BALLAD', others, { id = 'sing_ballad', song = 'BALLAD', casters = true })
+        return H.due(mob, 'BALLAD', others, { id = line and line.id or 'sing_ballad', keys = line and line.keys, song = 'BALLAD', casters = true })
     end,
 }
 

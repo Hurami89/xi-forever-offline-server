@@ -446,6 +446,8 @@ end
 
 -- tier for a slot: GOWN_TIER_<slot> 1..3 when chosen by !gown load; else Standard (Intermediate) for a squad mate, and by level for you (slot 0)
 local function tierOf(master, slot, mob, def)
+    local named = O.namedRead(master,slot,mob,def)
+    if named and named.tier then return named.tier, true end
     O.standardOnce(master, slot)
     local v = master ~= nil and (master:getCharVar('GOWN_TIER_' .. slot) or 0) or 0
     if v >= 1 and v <= 3 then return tierName(def, TIERS[v]), true end
@@ -455,8 +457,16 @@ local function tierOf(master, slot, mob, def)
     return tierName(def, lv < 30 and 'Beginner' or lv < 60 and 'Intermediate' or 'Advanced'), false
 end
 
+function O.namedRead(master,slot,mob,def)
+    if not (O.named and master and slot and slot > 0 and mob and def) then return nil end
+    local job = JOB_NAMES[mob:getMainJob()]
+    if job then return O.named.current(master,slot,job,def) end
+end
+
 -- master, slot: whose stored rule edits to lay over the job rows (gown_rules.lua); nil = the shipped rows as they are
 local function rowsFor(mob, def, tier, master, slot)
+    local named = O.namedRead(master,slot,mob,def)
+    if named and named.broken then return {} end
     local out = {}
     -- the speech rows (Squad Speaker): first, so they are read every tick; a `say` row never acts (returns false), so no row after it waits. Mates only.
     if #SPEECH > 0 and not (H ~= nil and H.isPC(mob)) then
@@ -499,7 +509,8 @@ local function rowsFor(mob, def, tier, master, slot)
     local isPC = H ~= nil and H.isPC(mob)
     if def.playerTiers ~= nil and isPC then tiers = def.playerTiers end
     local jobRows = tiers[tier] or {}
-    if GR ~= nil and master ~= nil and slot ~= nil then
+    if named and named.rows then jobRows = named.rows
+    elseif GR ~= nil and master ~= nil and slot ~= nil then
         local okE, list = pcall(GR.rows, master, slot, def, tier, jobRows, (slot == 0 or isPC) and 'player' or nil)
         if okE and type(list) == 'table' then jobRows = list
         elseif not okE then say('error: rule edits of slot ' .. tostring(slot) .. ': ' .. tostring(list) .. ' (the shipped rows run)') end
@@ -544,6 +555,7 @@ O.soonEntry = soonEntry
 -- skill must still wait for the tank; without this the lock let the stock AI engage 5 to 6 s early and weapon skill before the tank held (MP-072)
 local function rowOn(master, slot, row, gateOnly)
     if not gateOnly and soonEntry(master, slot, row) ~= nil then return false end
+    if row.namedOn ~= nil then return row.namedOn end
     local v = master ~= nil and (master:getCharVar(string.format('GOWN_R_%d_%s', slot, row.id)) or 0) or 0
     if v == 1 then return true end
     if v == 2 then return false end
@@ -2105,6 +2117,33 @@ local function emit(player, tag, pairs_, noLog)
             parts[#parts + 1] = kv[1] .. '=' .. token(kv[2])
         end
     end
+    -- XI's 0x017 chat packet only carries the first 150 bytes. A compact,
+    -- checksummed companion precedes its exact status; no writes depend on
+    -- tail keys surviving a truncation, or on an earlier occupant of the slot.
+    if tag == 'status' and O.named and parts[2] and parts[2]:match('^slot=%d+$') then
+        local meta = {}
+        for _, kv in ipairs(pairs_) do meta[kv[1]] = kv[2] end
+        if meta.mid then
+            local flags = (meta.mode == 'gambits' and 'g' or 's') ..
+                (meta.squad_actions == 'on' and 'y' or meta.squad_actions == 'off' and 'n' or 'u') ..
+                tostring(meta.needs_call) .. tostring(meta.idle) .. tostring(meta.out)
+            local body = table.concat({ S(player,meta.slot), meta.slot, meta.job, meta.rev, meta.mid,
+                meta.nseq, meta.nlist, meta.ndel, meta.nsig, flags, meta.level, meta.sub, meta.erev }, ':')
+            local wire = '[gown-link] b=' .. body
+            if #wire <= 119 then
+                local hash = 1
+                for i = 1, #body do hash = (hash * 257 + body:byte(i)) % 999999937 end
+                -- Insert a binding before the variable-length last-action text.
+                for i, part in ipairs(parts) do
+                    if part:match('^rows=') then
+                        table.insert(parts, i + 1, 'nx=' .. hash)
+                        player:printToPlayer(wire)
+                        break
+                    end
+                end
+            end
+        end
+    end
     local line = table.concat(parts, ' ')
     player:printToPlayer(line)
     if not noLog then print(line) end
@@ -2298,6 +2337,18 @@ local function allRows(def)
     return out
 end
 
+do
+    local ok, n = pcall(require, 'modules/custom/lua/gown_named')
+    O.named = nil
+    if ok and type(n) == 'table' and GR then
+        O.named, n.rules, n.keyAllowed = n, GR, isKey
+        n.reserved = function(id)
+            for _,row in ipairs(allRows(nil)) do if row.id == id then return true end end
+            return false
+        end
+    end
+end
+
 local function minLevelOf(row)
     if row.minLevel ~= nil then return row.minLevel end
     if row.song ~= nil and H.LADDER[row.song] ~= nil then
@@ -2391,6 +2442,16 @@ local function statusPairs(player, slot)
     end
     pairs_[#pairs_ + 1] = { 'gear', gn ~= nil and gn or '-' }
     pairs_[#pairs_ + 1] = { 'gear_src', gsrc }
+    local named = O.namedRead(player,slot,mate,def)
+    if named and not named.broken then
+        pairs_[#pairs_+1] = {'mid',player:getID()}
+        pairs_[#pairs_+1] = {'nseq',named.seq}
+        pairs_[#pairs_+1] = {'nlist',named.id}
+        pairs_[#pairs_+1] = {'ndel',named.del}
+        pairs_[#pairs_+1] = {'nsig',named.sig}
+    elseif named then
+        pairs_[#pairs_+1] = {'reason','bad_bank'}
+    end
     return pairs_, mate, own, tier, chosen, lines, def, jobName, k
 end
 
@@ -2587,6 +2648,11 @@ local function loadOne(player, slot, tw, batch)
         player:printToPlayer(string.format('[gown] slot %s: nothing to load. There are no Gambits rows for her job yet (%s); she stays on Squads.', S(player, slot), jn and (jn .. ' ' .. tostring(O.missing[jn] or 'not installed')) or 'job not supported'))
         fail(player, 'load', slot, 'job_unsupported')
         ack(player, 'load', slot, false, owner(player, slot))
+        return false, false
+    end
+    local named = O.namedRead(player,slot,mate,def)
+    if named and (named.broken or (named.id ~= 0 and tw ~= nil)) then
+        fail(player, 'load', slot, 'named_in_use')
         return false, false
     end
     -- no level word (load all, a hand back): the stored level stays
@@ -3243,6 +3309,12 @@ local function ruleCommand(player, group, words)
         return
     end
 
+    local named = O.namedRead(player,slot,ctx.mob,ctx.def)
+    if named and named.id ~= 0 and not (group == 'rules' and op == 'show') then
+        fail(player,'rule',slot,'named_in_use')
+        ruleAck(player,op,slot,nil,false,{reason='named_in_use'})
+        return
+    end
     local row = words[3]
     local rest = {}
     for i = 4, #words do rest[#rest + 1] = words[i] end
@@ -3397,6 +3469,33 @@ function O.gearCmd(player, RW)
     end
 end
 
+-- A named list can only be loaded for an already-owned mate. Never claim
+-- another actor, silently unhold a mate, or apply a stale slot/roster command.
+function O.namedCmd(p,w)
+    local key = host.idForSlot(p, tonumber(w[2]) or -1)
+    if not (key and O.named) then fail(p,'named',key,'unavailable') return end
+    local function valid(slot,k,job,r)
+        if host.idForSlot(p,slot) ~= k or rev(p,k) ~= r then return false end
+        local m = mateOf(p,k)
+        if not m or host.keyOf(m) ~= k or JOB_NAMES[m:getMainJob()] ~= job then return false end
+        return w[1] == 'delete' or (owner(p,k)==1 and host.hookSeen(m) and modeOf(p) ~= 'squads')
+    end
+    local ok,next_,why = pcall(O.named.apply,p,w,{
+        valid=valid, def=function(k) return O.jobs[mateOf(p,k):getMainJob()] end})
+    if not ok or not next_ then
+        fail(p,'named',key,ok and why or 'bad_data')
+        status(p,key,'head')
+        return
+    end
+    if w[1] == 'off' then stopOne(p,key,'stop',true)
+    elseif w[1] == 'on' then
+        markSavedList(p,key)
+        idleClear(p,key)
+        bump(p,key)
+    end
+    status(p,key,nil,true)
+end
+
 if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
     pcall(function()
         -- one word per parameter: the rule commands carry up to 24 (the old ones read the first five)
@@ -3406,7 +3505,7 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
             -- machine word is taken off b..e below (the inner function is at the upvalue limit: one table only)
             local RW
             local aw = tostring(a or ''):lower()
-            if aw == 'rule' or aw == 'rules' or aw == 'songs' or aw == 'gear' then
+            if aw == 'rule' or aw == 'rules' or aw == 'songs' or aw == 'gear' or aw == 'named' then
                 RW = { machine = false }
                 local words, nw = { b, c, d, e, ... }, 4 + select('#', ...)
                 for i = 1, nw do
@@ -3456,7 +3555,8 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
             if RW ~= nil then
                 if RW.machine then MACHINE_CALL = true end
                 -- (owner 12/10) !gown songs <slot> <songs...> [on <member>] [once] | off: the Bard keeps the songs the player ordered
-                if a == 'songs' then O.songsCmd(player, RW)
+                if a == 'named' then O.namedCmd(player,RW)
+                elseif a == 'songs' then O.songsCmd(player, RW)
                 elseif a == 'gear' then O.gearCmd(player, RW)       -- (12/10) mate gear orders: read again, put on, say what is in force
                 else ruleCommand(player, a, RW) end
                 return
@@ -3478,6 +3578,11 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
                 if slotArgIsA then a = tostring(key) else b = tostring(key) end
             end
 
+            if (a == 'row' or a == 'set') and O.named and tonumber(b) then
+                local m = mateOf(player,tonumber(b))
+                local n = m and O.namedRead(player,tonumber(b),m,O.jobs[m:getMainJob()])
+                if n and n.id ~= 0 then fail(player,a,tonumber(b),'named_in_use') return end
+            end
             -- the all form: `load all [tier]`, `stop all`, `hold all`, `off all` (= stop), `all off`
             local bLow = tostring(b or ''):lower()
             if a == 'off' and bLow == 'all' then a = 'stop'

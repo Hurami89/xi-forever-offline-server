@@ -245,6 +245,9 @@ local function cfg(mob, rowId, key, default)
     local master = mob:getMaster()
     local slot = host.keyOf(mob)
     if master == nil or slot == 0 or rowId == nil then return default end
+    local cur = H.current and H.current[mob:getID()]
+    local r = cur and cur.byId and cur.byId[rowId]
+    if r and r.namedOn ~= nil then return (r.keys and r.keys[key]) or default end
     local v = master:getCharVar(string.format('GOWN_C_%d_%s_%s', slot, rowId, key)) or 0
     if v == 0 then return default end
     return (v - 1) / 10
@@ -744,11 +747,11 @@ local function songAllowed(mob, e, kind)
 end
 
 -- does a caster in the party lack this song (alive, same zone)? Plain look, it changes nothing.
-local function casterLacks(mob, list, kind)
+local function casterLacks(mob, list, kind, line)
     if spellFor(kind, mob:getMainLvl()) == nil then return false end
     for _, e in ipairs(list) do
         if e ~= mob and H.songCaster(e) and e:isAlive() and e:getZoneID() == mob:getZoneID() and not H.hasSong(mob, e, kind)
-            and songAllowed(mob, e, kind) and mpGateOk(mob, e, kind, nil) then
+            and songAllowed(mob, e, kind) and mpGateOk(mob, e, kind, line) then
             return true
         end
     end

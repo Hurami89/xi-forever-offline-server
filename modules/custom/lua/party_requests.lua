@@ -1102,10 +1102,6 @@ local function accepted(req, unit, cand)
     end
 
     logReq(req, string.format('%s casts %s on %s (%s)', tostring(cand.name), cand.spell, tostring(unit.tname), cand.kind))
-    if cand.kind == 'gambits' then
-        -- the short line of the engine itself, in the system tab: it does not depend on the mate's chat voice
-        pcall(function() req.owner:printToPlayer(string.format('[gown] %s casts %s on %s', tostring(cand.name), tostring(cand.spell), unit.tname == 'you' and 'you' or tostring(unit.tname))) end)
-    end
     local token = unit.token
     later(req, ms + 2000, function()
         if unit.token ~= token or unit.state ~= 'casting' or req.finished then
