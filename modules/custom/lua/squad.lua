@@ -11852,7 +11852,7 @@ local function awardSquadExp(calc, master, mate, mob, data, squadId)
     end
 
     mateData.memberLevel = level
-    mateData.memberTNL = rawget(_G, 'GetSquadExpNeeded')(level)
+    mateData.memberTNL = GetSquadExpNeeded(level)
 
     local result = calcForMate(calc, master, mob, mateData)
     if result == nil or result.exp <= 0 then
@@ -12222,7 +12222,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
             solo.partySize = math.max(1, math.min(tonumber(data.partySize) or 1, real))
             if highest < (tonumber(data.highestMemberLevel) or highest) then
                 solo.highestMemberLevel = highest
-                solo.highestMemberTNL   = rawget(_G, 'GetSquadExpNeeded')(highest)
+                solo.highestMemberTNL   = GetSquadExpNeeded(highest)
             end
 
             data = solo
@@ -12285,7 +12285,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         local level = entry.mate:getMainLvl()
         if splitting and level > (shared.highestMemberLevel or 0) then
             shared.highestMemberLevel = level
-            shared.highestMemberTNL   = rawget(_G, 'GetSquadExpNeeded')(level)
+            shared.highestMemberTNL   = GetSquadExpNeeded(level)
         end
     end
 
