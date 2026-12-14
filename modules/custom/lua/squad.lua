@@ -8002,6 +8002,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- behindtank = !squad position <slot> tank; foodforget = !squad food forget and the Forget button (Food tab);
         -- perjob = Range / Attack / Position / Rest kept per job
         say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob'
+            -- (2026-12-14) skills1 = !squad sheet <slot> skills and the squadskills: lines (servermenu 1.80: the Profile's Skills view)
+            .. ',skills1'
             -- (2026-12-10, recruits stage 1) recruits = !recruit and the rec| / recend| lines (squad_recruits.lua; servermenu 1.69)
             .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil) and ',recruits' or '')
             -- (2026-12-10, recruits: merits) recmerits = !recruit merits | merit and the recm| / recmi| / recmend| lines
@@ -8099,6 +8101,64 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
             say(player, string.format('squadexp:%d|%s|%d|%s|%d|%d|%d|%d', tonumber(mate.slot) or 0, jobNames[mate.mjob] or '???', main,
                 sub ~= 0 and jobNames[sub] or '-', subLevel, own, tonumber(info.exp) or 0, need))
+            return
+        end
+
+        -- (2026-12-14) `!squad sheet <slot> skills`: the mate's combat and magic skills, for the Profile's Skills view
+        -- (servermenu 1.80, cap3 skills1), in three lines instead of the whole sheet:
+        --   squadskills:<slot>|<called 1/0>|<main level>|<sub level>|<group c, d or m>|<skill id>.<value>.<cap>,...
+        --   squadskills:<slot>|end
+        -- cap = the job's skill cap at its level (the main job's, else the support job's: trustutils.cpp does the same);
+        -- value = the mate's own skill, gear included (getSkillLevel), while it is called. A mate that is not called
+        -- reports its cap (times ALTER_EGO_SKILL_MULTIPLIER, what a Classic mate gets when called); the menu shows only
+        -- the cap then, since a New mate (a character) has skills of its own that rise as it fights.
+        -- c = weapons and ranged, d = Guard, Evasion, Shield, Parrying, m = magic and instruments. Skills with no cap and
+        -- no value are left out.
+        if arg2 ~= nil and tostring(arg2):lower() == 'skills' then
+            local slot   = tonumber(mate.slot) or 0
+            local mult   = tonumber(xi.settings and xi.settings.map and xi.settings.map.ALTER_EGO_SKILL_MULTIPLIER) or 1
+            local sk     = xi.skill
+            local groups = {
+                { 'c', { sk.HAND_TO_HAND, sk.DAGGER, sk.SWORD, sk.GREAT_SWORD, sk.AXE, sk.GREAT_AXE, sk.SCYTHE, sk.POLEARM,
+                    sk.KATANA, sk.GREAT_KATANA, sk.CLUB, sk.STAFF, sk.ARCHERY, sk.MARKSMANSHIP, sk.THROWING } },
+                { 'd', { sk.GUARD, sk.EVASION, sk.SHIELD, sk.PARRY } },
+                { 'm', { sk.DIVINE_MAGIC, sk.HEALING_MAGIC, sk.ENHANCING_MAGIC, sk.ENFEEBLING_MAGIC, sk.ELEMENTAL_MAGIC,
+                    sk.DARK_MAGIC, sk.SUMMONING_MAGIC, sk.NINJUTSU, sk.SINGING, sk.STRING_INSTRUMENT, sk.WIND_INSTRUMENT,
+                    sk.BLUE_MAGIC, sk.GEOMANCY, sk.HANDBELL } },
+            }
+            local function maxSkill(level, job, skill)
+                if job == nil or job == 0 or level == nil or level < 1 then
+                    return 0
+                end
+
+                local okM, value = pcall(player.getMaxSkillLevel, player, level, job, skill)
+                return okM and (tonumber(value) or 0) or 0
+            end
+
+            local subJob = (sub ~= 0 and subLevel > 0) and sub or 0
+            for _, group in ipairs(groups) do
+                local parts = {}
+                for _, skill in ipairs(group[2]) do
+                    local mainCap = maxSkill(main, mate.mjob, skill)
+                    local cap     = mainCap ~= 0 and mainCap or maxSkill(subLevel, subJob, skill)
+                    local value
+                    if live ~= nil then
+                        local okS, v = pcall(live.getSkillLevel, live, skill)
+                        value = okS and (tonumber(v) or 0) or 0
+                    else
+                        value = math.floor(cap * mult)
+                    end
+
+                    if cap > 0 or value > 0 then
+                        parts[#parts + 1] = string.format('%d.%d.%d', skill, value, cap)
+                    end
+                end
+
+                say(player, string.format('squadskills:%d|%d|%d|%d|%s|%s', slot, live ~= nil and 1 or 0, main, subLevel, group[1],
+                    table.concat(parts, ',')))
+            end
+
+            say(player, string.format('squadskills:%d|end', slot))
             return
         end
 
