@@ -19,9 +19,10 @@ local function readAll(path)
     return (text:gsub('\r\n', '\n'))
 end
 
-local hunt = readAll(root .. '/modules/custom/lua/bots_hunt.lua')
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 local bots = readAll(root .. '/modules/custom/lua/bots.lua')
-check((loadstring or load)(hunt, '=bots_hunt.lua') ~= nil, 'bots_hunt.lua compiles')
+check(HT.compiles(root), 'bots_hunt.lua compiles')
 check((loadstring or load)(bots, '=bots.lua') ~= nil, 'bots.lua compiles')
 
 check(hunt:find('local PARTY_WANT    = { { 15, 1.0 }, { PARTY_MIN_LVL, 0.75 } }', 1, true) ~= nil,

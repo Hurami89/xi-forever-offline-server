@@ -6,9 +6,8 @@ local function check(ok, label)
     if ok then passed = passed + 1 else failed = failed + 1; print('FAIL: ' .. label) end
 end
 
-local f = assert(io.open(root .. '/modules/custom/lua/bots_hunt.lua', 'r'))
-local hunt = f:read('*a')
-f:close()
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 local function slice(from, to)
     local a = hunt:find(from, 1, true)
     local b = hunt:find(to, a, true)

@@ -11,10 +11,9 @@ local function check(ok, label, detail)
     end
 end
 
-local f = assert(io.open(root .. '/modules/custom/lua/bots_hunt.lua', 'rb'))
-local hunt = f:read('*a'):gsub('\r\n', '\n')
-f:close()
-check((loadstring or load)(hunt, '=bots_hunt.lua') ~= nil, 'bots_hunt.lua compiles')
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
+check(HT.compiles(root), 'bots_hunt.lua compiles')
 check(hunt:find('#links == 1 and sizeProbe and H.takesChance(bot, h, party, links[1], t, function(m)', 1, true) ~= nil,
     'the pull loop asks H.takesChance for a pull with exactly one link')
 check(hunt:find("party takes a chance: %s Lv%d may bring %s Lv%d along", 1, true) ~= nil, 'and says so in the log')

@@ -12,11 +12,10 @@ local function check(ok, label, detail)
     end
 end
 
-local f = assert(io.open(root .. '/modules/custom/lua/bots_hunt.lua', 'rb'))
-local hunt = f:read('*a'):gsub('\r\n', '\n')
-f:close()
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 
-local okC, errC = (loadstring or load)(hunt, '=bots_hunt.lua')
+local okC, errC = HT.compiles(root)
 check(okC ~= nil, 'bots_hunt.lua compiles', errC)
 
 local a1 = assert(hunt:find('\nlocal PARTY_AREAS = {', 1, true))

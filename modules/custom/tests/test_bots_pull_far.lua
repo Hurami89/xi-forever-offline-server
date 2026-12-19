@@ -13,10 +13,9 @@ local function check(ok, label, detail)
     end
 end
 
-local f = assert(io.open(root .. '/modules/custom/lua/bots_hunt.lua', 'rb'))
-local hunt = f:read('*a'):gsub('\r\n', '\n')
-f:close()
-check((loadstring or load)(hunt, '=bots_hunt.lua') ~= nil, 'bots_hunt.lua compiles (60 upvalues, 200 locals)')
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
+check(HT.compiles(root), 'bots_hunt.lua compiles (60 upvalues, 200 locals)')
 
 -- the scan and the move use it
 check(hunt:find('local others = H.farCamps(bot, h, party)\n    if others then\n        reach = H.PULL_FAR', 1, true) ~= nil,

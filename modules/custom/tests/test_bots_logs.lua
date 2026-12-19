@@ -20,10 +20,13 @@ local function readAll(name)
     return (text:gsub('\r\n', '\n'))
 end
 
-local bots, hunt, craft = readAll('bots.lua'), readAll('bots_hunt.lua'), readAll('bots_craft.lua')
-for name, text in pairs({ ['bots.lua'] = bots, ['bots_hunt.lua'] = hunt, ['bots_craft.lua'] = craft }) do
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local bots, hunt, craft = readAll('bots.lua'), HT.text(root), readAll('bots_craft.lua')
+for name, text in pairs({ ['bots.lua'] = bots, ['bots_craft.lua'] = craft }) do
     check((loadstring or load)(text, '=' .. name) ~= nil, name .. ' compiles')
 end
+
+check(HT.compiles(root), 'bots_hunt.lua compiles')
 
 check(bots:find('chooses what to do next: %s', 1, true) ~= nil, 'bots.lua: every next activity, with its personality')
 check(bots:find('seeks a party and does not hunt alone meanwhile', 1, true) ~= nil, 'bots.lua: no solo hunt from Lv15, said')

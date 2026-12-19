@@ -14,17 +14,11 @@ local function check(ok, label, detail)
     end
 end
 
-local function readAll(path)
-    local f = assert(io.open(path, 'rb'))
-    local text = f:read('*a')
-    f:close()
-    return (text:gsub('\r\n', '\n'))
-end
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 
-local hunt = readAll(root .. '/modules/custom/lua/bots_hunt.lua')
-
--- the whole file compiles (upvalue and local limits included)
-local okC, errC = (loadstring or load)(hunt, '=bots_hunt.lua')
+-- every file compiles (upvalue and local limits included)
+local okC, errC = HT.compiles(root)
 check(okC ~= nil, 'bots_hunt.lua compiles', errC)
 
 -- the fight turn asks it once the pull has landed

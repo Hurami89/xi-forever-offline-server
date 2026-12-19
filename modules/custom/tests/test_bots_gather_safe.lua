@@ -5,9 +5,8 @@ local function check(ok, label)
     if ok then passed = passed + 1 else failed = failed + 1; print('FAIL: ' .. label) end
 end
 
-local f = assert(io.open(root .. '/modules/custom/lua/bots_hunt.lua', 'r'))
-local hunt = f:read('*a')
-f:close()
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 local a = hunt:find('H.NODE_ROAM = 15', 1, true)
 local b = hunt:find('\n-- (2026-12-11) from SOLO_STOP', a, true)
 assert(a and b, 'nodeRisk not found')
@@ -66,7 +65,7 @@ check(H.nodeRisk(zone, node, 21, { cap = 2, bot = checking(2) }) == nil, '... ea
 check(H.nodeRisk(zone, node, 21, { cap = 2, bot = { checkDifficulty = function() error('x') end } }) ~= nil, '... no /check: 3 levels under counts')
 
 -- a gatherer killed at its work closes that zone's points for an hour (bots_craft.lua C.noteDeath / C.deathRisk)
-f = assert(io.open(root .. '/modules/custom/lua/bots_craft.lua', 'r'))
+local f = assert(io.open(root .. '/modules/custom/lua/bots_craft.lua', 'r'))
 local craft = f:read('*a')
 f:close()
 a = craft:find('C.DEATH_BLOCK = 60 * 60', 1, true)

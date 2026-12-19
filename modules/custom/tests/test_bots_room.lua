@@ -19,8 +19,9 @@ local function read(name)
     return s
 end
 
-local hunt, bots = read('bots_hunt.lua'), read('bots.lua')
-check((loadstring or load)(hunt, '=bots_hunt.lua') ~= nil, 'bots_hunt.lua compiles (60 upvalues, 200 locals)')
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt, bots = HT.text(root), read('bots.lua')
+check(HT.compiles(root), 'bots_hunt.lua compiles (60 upvalues, 200 locals)')
 check((loadstring or load)(bots, '=bots.lua') ~= nil, 'bots.lua compiles')
 
 -- where it is used

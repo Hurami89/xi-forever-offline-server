@@ -14,13 +14,6 @@ local function check(ok, label, detail)
     end
 end
 
-local function readAll(path)
-    local f = assert(io.open(path, 'rb'))
-    local text = f:read('*a')
-    f:close()
-    return (text:gsub('\r\n', '\n'))
-end
-
 local function cut(text, from, to, name)
     local a = assert(text:find(from), name .. ': start not found')
     local _, b = text:find(to, a)
@@ -28,7 +21,8 @@ local function cut(text, from, to, name)
     return text:sub(a, b)
 end
 
-local hunt = readAll(root .. '/modules/custom/lua/bots_hunt.lua')
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 local code = cut(hunt, 'local LEVEL_CAP = ', 'function H%.partyLevels%(party, h%).-\nend\n', 'level rules')
 local load = assert((loadstring or load)([[
 local H, CHECK_FLOOR, TANK_JOBS, HEAL_JOBS, jobOf = ...

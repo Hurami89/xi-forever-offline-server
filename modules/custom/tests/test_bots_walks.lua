@@ -21,7 +21,8 @@ local function chunk(text, from, to, name)
     return text:sub(a, b - 1)
 end
 
-local hunt = read('/modules/custom/lua/bots_hunt.lua')
+local HT = dofile(root .. '/modules/custom/tests/bots_hunt_text.lua') -- bots_hunt.lua and its parts
+local hunt = HT.text(root)
 local clock = 1000
 local function now() return clock end
 local function d2(p, q) return (p.x - q.x) ^ 2 + (p.z - q.z) ^ 2 end
