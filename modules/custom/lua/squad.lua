@@ -5629,7 +5629,7 @@ end
 -- (default 2) have passed since it fell. A Raise still brings it back at once. Kept in a char var, so logging out or
 -- zoning does not clear it. Returns the line to say while the mate must wait, or nil.
 -- (2026-12-19, the owner's call/death timer decisions) Classic squadmates only, with their own settings; New squadmates and
--- bot players wait by the call/death timer (call_timer.lua, squad_recruits.lua fallWait).
+-- bot players travel back by the call/death timer (call_timer.lua T.homeTrip).
 xi.squad.fallenWaitSeconds = function()
     local minutes = tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)
     if minutes == nil then
@@ -8764,15 +8764,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         for _, mate in ipairs(details) do
             say(player, string.format('squadpanel:delay|%d|%d', mate.slot, SQUAD_DELAY.secs(player, mate.id, mate.mjob)))
         end
-        -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
-        -- mate who is out (1.13) it is how long before a dismiss and call works straight away
-        -- (2026-12-19, the owner's call/death timer decisions) a New squadmate: the call/death timer, its fall included
-        for _, mate in ipairs(squad) do
-            local left = xi.callTimer.left(player, { mate = mate.id })
-            if left > 0 then
-                say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
-            end
-        end
+        -- (2026-12-19, the owner's travel-time decisions) a squadmate can always be called: its call/death timer is the time it
+        -- travels (call_timer.lua), never a wait before a call, so the menu gets no cd|<slot>|<seconds> line (servermenu 1.12)
         for _, mate in ipairs(details) do
             local wsList = '-'
             for _, trust in ipairs(squadTrusts(player)) do
@@ -13941,8 +13934,8 @@ xi.squad = xi.squad or {}
 xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
--- (player, { id = mate id }) -> seconds until this New squadmate can be called again: the call/death timer, its fall
--- included (2026-12-19, the owner's call/death timer decisions; alliance_form.lua).
+-- (player, { id = mate id }) -> seconds before this squadmate arrives: its trip (2026-12-19, the owner's travel-time
+-- decisions, call_timer.lua)
 xi.squad.callTimerLeft = function(player, mate)
     return (xi.callTimer.left(player, { mate = mate.id }))
 end
