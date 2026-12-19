@@ -795,8 +795,8 @@ end
 
 -- (round 7, the owner: a full wipe is likely on alliance content) every fallen member of the player's own line-up goes to its
 -- Home Point now and comes back to the player from there, as a plain party's member does (bots.lua dead branch, then its area
--- follow). (2026-12-19, the owner's call/death timer decisions, Q2) no longer without the wait: it comes after the call/death
--- timer from its fall (a town ends it), as a squadmate after its fall wait. Another player's members are not in the line-up
+-- follow). (2026-12-19, the owner's call/death timer decisions, Q2) no longer without the wait: its trip back from its Home
+-- Point starts as it heads there and takes the call/death timer (a town ends it). Another player's members are not in the line-up
 -- (r.want) and are left alone. -> how many, and how many of them could not come back (in a battlefield or an instance)
 F.releaseFallen = function(controller)
     local r = F.runs[controller:getID()]
@@ -1067,15 +1067,8 @@ local function summon(controller, who)
             return true
         end
 
-        -- (it said why in chat: the call/death timer, a fall it waits out, a Mog House)
-        -- (2026-12-19, the owner's call/death timer decisions) the call/death timer, its fall included
-        local left, whyWait = xi.callTimer.left(controller, { mate = who.mate.id })
-        if whyWait == 'fight' then
-            return false, string.format('%s fell in this fight: it comes once the fight is over.', who.show)
-        elseif left > 0 then
-            return false, string.format('%s waits for its call/death timer: %d min %02d s left.', who.show, math.floor(left / 60), left % 60)
-        end
-
+        -- (it said why in chat: a Mog House, a fall a Raise must end. 2026-12-19, the owner's travel-time decisions: the
+        -- call/death timer never refuses a call, it is the time the squadmate travels)
         return false, string.format('%s cannot come now.', who.show)
     end
 

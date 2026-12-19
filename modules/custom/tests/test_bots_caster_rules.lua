@@ -258,15 +258,15 @@ clock = clock + 1
 check(xi.bots.backReady(dead) and vars['[Bot]BackAt'] == 0, '... follows at 300 s and clears the mark')
 vars['[Bot]BackAt'] = clock + 5000
 check(xi.bots.backReady(dead), 'a mark too far ahead (clock went back): never stuck')
--- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen one never comes while its player, party or alliance fight
+-- (2026-12-19, the owner's travel-time decisions, Q3) a member on its way never arrives while its player, party or alliance fight
 local fighting = true
 local player = { getID = function() return 21 end, getZoneID = function() return 100 end, isEngaged = function() return fighting end,
     getCharVar = function() return 0 end, hasEnmity = function() return false end }
 xi.callTimer.playerOf = function() return player end
-vars['[Bot]BackAt'], vars['[Bot]FellAt'] = 0, clock - 1000
-check(not xi.bots.backReady(dead), 'fell, its wait over, but its player fights: it does not come')
+vars['[Bot]BackAt'] = clock - 10
+check(not xi.bots.backReady(dead), 'its trip is over, but its player fights: it does not arrive')
 fighting = false
-check(xi.bots.backReady(dead) and vars['[Bot]FellAt'] == 0, 'the fight is over: it comes, and its fall is forgotten')
+check(xi.bots.backReady(dead) and vars['[Bot]BackAt'] == 0, 'the fight is over: it arrives, and its trip is done')
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

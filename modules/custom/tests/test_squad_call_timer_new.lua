@@ -1,5 +1,6 @@
--- The squad call timer for New squadmates (squad.lua callWithCooldown, squad_recruits.lua R.call): a call by the player waits
--- for it and starts it, whatever way it is made; the game bringing a squadmate back does neither.
+-- The call/death timer for New squadmates (squad.lua callWithCooldown, squad_recruits.lua R.call). (2026-12-19, the owner's
+-- travel-time decisions) it is the time the squadmate travels: a call by the player is accepted at once, whatever way it is
+-- made, and in the field starts a trip (its body's [Bot]BackAt) unless one runs; the game bringing a squadmate back starts none.
 --   luajit test_squad_call_timer_new.lua <server folder>
 local SERVER = assert(arg[1], 'usage: test_squad_call_timer_new.lua <server folder>')
 package.path = string.format('%s/?.lua;%s', SERVER, package.path)
@@ -69,6 +70,12 @@ function you:getPartyWithTrusts() return { you } end
 function you:printToPlayer(text) said[#said + 1] = text end
 people[21] = you
 function GetPlayerByID(id) return people[id] end
+local offline = {} -- (the bodies are offline: their vars by id)
+function GetCharVar(id, k) return (offline[id] or {})[k] or 0 end
+function SetCharVar(id, k, v)
+    offline[id] = offline[id] or {}
+    offline[id][k] = v
+end
 
 xi = {
     msg = { channel = { SYSTEM_3 = 29 } },
@@ -114,8 +121,10 @@ local function lastSaid(text)
     return tostring(said[#said] or ''):find(text, 1, true) ~= nil
 end
 
-local function left(mateId)
-    return xi.squad.callTimerLeft(you, { id = mateId })
+-- seconds before its body arrives (0: no trip)
+local function trip(id)
+    local at = GetCharVar(id, '[Bot]BackAt')
+    return at > 0 and at - clock or 0
 end
 
 local function home(id)
@@ -123,41 +132,54 @@ local function home(id)
     online[id] = nil
 end
 
--- ---------------------------------------------------------------- the squad's Call
-check(left(MATE) == 0, 'never called: no timer')
+local function saidAny(text)
+    for _, line in ipairs(said) do
+        if tostring(line):find(text, 1, true) ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- ---------------------------------------------------------------- the squad's Call: accepted, and it travels
+check(trip(BODY) == 0, 'never called: no trip')
 call(you, rows[1])
-check(state[BODY].out == 1 and left(MATE) == 300, 'called: it comes, and the timer starts (5 minutes)')
-check(left(MATE2) == 0, 'each squadmate has its own')
-home(BODY)
+check(state[BODY].out == 1 and trip(BODY) == 300 and lastSaid('Zelda is on the way: about 5 min.'), 'called: it comes, on its way for 5 minutes')
+check(trip(BODY2) == 0, 'each squadmate travels on its own')
 clock = clock + 100
 call(you, rows[1])
-check(state[BODY].out == 0 and lastSaid('Zelda is not ready to come out yet: 3 min 20 s left.'), 'dismissed and called again: it has to wait, and you are told how long')
-check(left(MATE) == 200, 'a refused call does not start the timer again')
+check(state[BODY].out == 1 and trip(BODY) == 200, 'called again on its way: its trip is not restarted')
+R.dismiss(you, tostring(BODY), nil, 'player')
+check(state[BODY].out == 0 and trip(BODY) == 0, 'dismissed: at once, its trip ends')
+call(you, rows[1])
+check(state[BODY].out == 1 and trip(BODY) == 300, 'dismissed and called again: accepted at once, a full trip')
 
 -- ---------------------------------------------------------------- the game brings it back (a town's edge, off a mount)
-bringBack(you, rows[1])
-check(state[BODY].out == 1 and left(MATE) == 200, 'the game brings it back: at once, and the timer runs on as it was')
 home(BODY)
-clock = clock + 201
-call(you, rows[1])
-check(state[BODY].out == 1 and left(MATE) == 300, 'the timer is over: called, and it starts anew')
-clock = clock + 10
-call(you, rows[1])
-check(not lastSaid('not ready'), 'calling one that is out already says nothing about the timer')
+clock = clock + 100
+bringBack(you, rows[1])
+check(state[BODY].out == 1 and trip(BODY) == 200, 'the game brings it back: no new trip, the running one goes on')
+R.dismiss(you, tostring(BODY), nil, 'player')
+bringBack(you, rows[1])
+check(state[BODY].out == 1 and trip(BODY) == 0, '... and with no trip running it comes as before')
 
 -- ---------------------------------------------------------------- !recruit call and the alliance form
-home(BODY)
+R.dismiss(you, tostring(BODY), nil, 'player')
 R.command(you, 'call', 'Zelda')
-check(state[BODY].out == 0 and lastSaid('not ready to come out yet'), '!recruit call waits too')
+check(state[BODY].out == 1 and trip(BODY) == 300, '!recruit call: accepted, the same trip')
 R.command(you, 'call', 'Ayame')
-check(state[BODY2].out == 1 and left(MATE2) == 300, '... and starts it')
+check(state[BODY2].out == 1 and trip(BODY2) == 300, '... for each squadmate')
+R.dismiss(you, tostring(BODY), nil, 'player')
 local ok, why = R.call(you, tostring(BODY), true)
-check(ok == false and tostring(why):find('its call timer: ', 1, true) ~= nil, 'the plan\'s row gets the reason')
+check(ok == true and why == nil, 'the plan\'s row: it comes, no reason to show')
+check(not saidAny('not ready'), 'never "not ready to come out yet"')
 
 -- ---------------------------------------------------------------- (2026-12-19) the call/death timer: none in a town
+R.dismiss(you, tostring(BODY), nil, 'player')
 you.getZone = function() return { getTypeMask = function() return 1 end } end
 call(you, rows[1])
-check(state[BODY].out == 1, 'in a town: it comes at once (test_call_death_timer.lua has the rest)')
+check(state[BODY].out == 1 and trip(BODY) == 0, 'in a town: it comes at once (test_call_death_timer.lua has the rest)')
 you.getZone = nil
 
 clean()
