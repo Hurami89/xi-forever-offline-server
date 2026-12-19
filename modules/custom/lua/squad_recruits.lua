@@ -2620,8 +2620,26 @@ local function step(id, e, list, t, cache)
 
             -- (2026-12-19, the owner's travel-time decisions) a log in never starts a trip, nor ends one: one on its way logs
             -- in where it is and comes once its trip is over (onItsWay, the zone follow)
+            -- (review) one whose saved place is in your area logs in there and walks over (not into a fight: T.walkInWait).
+            -- (review 2) In the open field only: in Dynamis, an instance or a battlefield it comes in as before (place: the
+            -- entrance rule)
             local okW, way = pcall(onItsWay, id, owner)
-            if not (okW and way) then
+            local here = tonumber(row.zone) == owner:getZoneID()
+            if here then
+                local okM, mask = pcall(function()
+                    return owner:getZone():getTypeMask()
+                end)
+
+                local zoneType = type(xi.zoneType) == 'table' and xi.zoneType or {}
+                local shut = bit.bor(tonumber(zoneType.DYNAMIS) or 0x80, tonumber(zoneType.INSTANCED) or 0x100)
+                local okB, inside = pcall(function()
+                    return owner:getBattlefield() ~= nil or owner:getInstance() ~= nil
+                end)
+
+                here = not (okM and type(mask) == 'number' and bit.band(mask, shut) ~= 0) and not (okB and inside == true)
+            end
+
+            if not (okW and way) and not here then
                 place(id, owner)
             end
 
@@ -3287,9 +3305,31 @@ R.call = function(player, word, timed, quiet)
         local bot = row.online and GetPlayerByID(id) or nil
         -- (2026-12-11, Discord bug report) a fallen mate that is called rises first (R.riseOnCall: its trip back starts)
         local rose = bot ~= nil and R.riseOnCall(bot, player, e)
-        -- (2026-12-19, review) one that lies fallen in your party without "Back after a fall": a Raise, or its own way home
+        -- (2026-12-19, review) one that lies fallen in your party without "Back after a fall": what brings it back from there
+        -- (it holds a Raise for "get up"; it stays down where it cannot come back from its Home Point: an alliance that
+        -- stands, a battlefield, an instance; else a Raise, or its own way home)
         if bot and inParty(bot, player) and not rose and bot:isDead() then
-            tell(player, string.format('%s is down: a Raise brings it back now, or it heads home and comes back from there.', e.name))
+            local bots = rawget(xi, 'bots')
+            local okS, brain = false, nil
+            if type(bots) == 'table' and type(bots.state) == 'function' then
+                okS, brain = pcall(bots.state, id)
+            end
+
+            local alliance = rawget(xi, 'alliance')
+            local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
+            local okD, stays = false, false
+            if type(form) == 'table' and type(form.staysDown) == 'function' then
+                okD, stays = pcall(form.staysDown, bot, player)
+            end
+
+            if okS and type(brain) == 'table' and brain.getUpWait ~= nil then
+                tell(player, string.format('%s is down and holds its Raise: "/p %s get up" brings it up.', e.name, e.name))
+            elseif okD and stays == true then
+                tell(player, string.format('%s is down and stays here until a Raise.', e.name))
+            else
+                tell(player, string.format('%s is down: a Raise brings it back now, or it heads home and comes back from there.', e.name))
+            end
+
             why = 'it lies fallen'
             return false
         end
@@ -3339,7 +3379,7 @@ R.call = function(player, word, timed, quiet)
         end
 
         local left, held = 0, nil
-        if rose or how == 'travel' then
+        if rose or how ~= nil then -- (also in a town or your area: a Hardcore floor or a fight it waits out)
             left, held = T.left(player, id)
         end
 

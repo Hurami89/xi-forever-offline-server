@@ -754,6 +754,7 @@ do
     BotHomepoint = function(id) homes[#homes + 1] = id end
     BotList = function() return { [16000020] = { online = online } } end
     owner.vars['SQUAD_FELL_' .. e.mate] = 0 -- (2026-12-19: no fall waiting, call_timer.lua)
+    body.vars['[Bot]BackAt'] = nil -- (no trip running from section 3b)
     serverVars[M.PERK_VAR .. 'callBack'] = 1
     e.out = 0
     R.call(owner, tostring(16000020))

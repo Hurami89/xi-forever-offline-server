@@ -114,8 +114,7 @@ local function say(player, text) player:printToPlayer(text) end
 %s
 %s
 %s
-%s
-return callWithCooldown, callMate]], cut('xi.squad.convertSupplyCounters = function('), cut('local function callMate('), cut('local function callWithCooldown('), cut('xi.squad.callTimerLeft = function('))
+return callWithCooldown, callMate]], cut('xi.squad.convertSupplyCounters = function('), cut('local function callMate('), cut('local function callWithCooldown('))
 local call, bringBack = assert(loadstring(code))()
 
 local function lastSaid(text)

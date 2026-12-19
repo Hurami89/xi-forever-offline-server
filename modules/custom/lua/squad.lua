@@ -13934,11 +13934,6 @@ xi.squad = xi.squad or {}
 xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
--- (player, { id = mate id }) -> seconds before this squadmate arrives: its trip (2026-12-19, the owner's travel-time
--- decisions, call_timer.lua)
-xi.squad.callTimerLeft = function(player, mate)
-    return (xi.callTimer.left(player, { mate = mate.id }))
-end
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
 -- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again

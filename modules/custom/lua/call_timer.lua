@@ -102,16 +102,6 @@ T.hardcore = function(player)
     return mode >= 1 and mode <= 3
 end
 
--- the trip after a fall, for this player: the timer, at least T.HC_FALL_S for Iron, Steel, Silver and permadeath (in towns too)
-T.fallSeconds = function(player)
-    local wait = T.seconds(player)
-    if T.hardcore(player) then
-        wait = math.max(wait, T.HC_FALL_S)
-    end
-
-    return wait
-end
-
 local function engaged(entity)
     local ok, busy = pcall(function()
         return entity:isEngaged()
@@ -340,9 +330,14 @@ T.noteCall = function(player, member, at)
 end
 
 -- (2026-12-19, review) it is back with its player, whatever the way (a call, a Raise, its way back, the player came into
--- its area): its fall is over, and so is its trip (not a bot's job-change trip)
+-- its area): its fall is over, and so is its trip (not a bot's job-change trip). (review) Not while that player's Hardcore
+-- floor after its fall runs: the floor and the trip stay (T.walkInWait holds it)
 T.arrived = function(player, member)
     local key = player ~= nil and T.who(player, member) or nil
+    if key ~= nil and T.floor(player, member) > 0 then
+        return
+    end
+
     if key ~= nil and read(player, key, 'fall') ~= 0 then
         write(player, key, 'fall', 0)
     end
@@ -446,25 +441,72 @@ end
 -- A fallen member heads home to its Home Point now (bots.lua's dead branch, squad_recruits.lua R.riseOnCall): its trip back
 -- starts. It arrives after the timer (for the player it follows: none in a town), at least T.HC_FALL_S when its keeper is
 -- Iron, Steel, Silver or permadeath. Its fall is noted (the Hardcore floor) and the trip flagged for the Dynamis rule.
--- Without any player (its player relogging as it heads home) the launcher's timer. -> the moment it arrives
+-- Without any player (its player relogging as it heads home) the launcher's timer. (review) A trip that already runs (it was
+-- called or invited while it lay dead elsewhere, or logged in dead after a call) goes on as it is, never longer, and a
+-- Hardcore floor that runs is never moved later. (review 2, the owner's rule) Except that the Hardcore floor wins: an Iron,
+-- Steel or Silver keeper's member that falls during a running trip has its fall noted and arrives no sooner than the end of
+-- its floor. -> the moment it arrives
 T.homeTrip = function(bot, leader)
     local now = os.time()
     local keeper, follows = T.keeperOf(bot, leader)
+    local back = tonumber(bot:getCharVar(T.BOT_BACK)) or 0
+    local running = back > now and back - now <= T.MAX_MIN * 60 + T.HC_FALL_S
     local secs = follows ~= nil and T.seconds(follows) or T.baseSeconds()
-    if keeper ~= nil then
-        if T.hardcore(keeper) then
-            secs = math.max(secs, T.HC_FALL_S)
+    local hard = keeper ~= nil and T.hardcore(keeper)
+    if hard then
+        secs = math.max(secs, T.HC_FALL_S)
+    end
+
+    local key = keeper ~= nil and T.who(keeper, bot) or nil
+    local floor = key ~= nil and T.floor(keeper, bot) or 0
+    if key ~= nil and floor == 0 and (hard or not running) then
+        write(keeper, key, 'fall', now)
+        floor = hard and now + T.HC_FALL_S or 0
+    end
+
+    bot:setCharVar(T.HOME_TRIP, 1)
+    if running then
+        if floor > back then
+            bot:setCharVar(T.BOT_BACK, floor)
+            return floor
         end
 
-        local key = T.who(keeper, bot)
-        if key ~= nil then
-            write(keeper, key, 'fall', now)
-        end
+        return back
     end
 
     bot:setCharVar(T.BOT_BACK, now + secs)
-    bot:setCharVar(T.HOME_TRIP, 1)
     return now + secs
+end
+
+-- (review) A member that is in the player's area already walks over, but not yet while its keeper's Hardcore floor after
+-- a fall runs (its trip is cut to that floor), nor while the player, the party or the alliance fight and it has a trip
+-- (called or fallen; bounded as backReady). -> true while it waits where it is (bots.lua, the same-area follow)
+T.walkInWait = function(bot, leader)
+    local back = tonumber(bot:getCharVar(T.BOT_BACK)) or 0
+    if back <= 0 or bot:getCharVar(T.BOT_TRIP) == back then
+        return false
+    end
+
+    local now = os.time()
+    local keeper, follows = T.keeperOf(bot, leader)
+    local floor = keeper ~= nil and T.floor(keeper, bot) or 0
+    if floor > now then
+        if back ~= floor then
+            bot:setCharVar(T.BOT_BACK, floor)
+        end
+
+        return true
+    end
+
+    if now - math.min(back, now) < T.FIGHT_HOLD_S then
+        for _, asked in pairs({ keeper = keeper, follows = follows }) do
+            if T.fighting(asked) then
+                return true
+            end
+        end
+    end
+
+    return false
 end
 
 -- is this character in the player's party or alliance (in any area)?
@@ -507,9 +549,24 @@ T.arrive = function(player, id, botZone)
         return 'town'
     end
 
+    -- in the player's area it walks over (review: not before its Hardcore floor, nor into a fight: then it waits where it
+    -- is, T.walkInWait). (review 2) One already in the player's party or alliance there, with no trip, is never held (an
+    -- alliance moving it to another party mid-fight). A call repeated during the fight keeps the first hold and its bound
     if botZone ~= nil and tonumber(botZone) == player:getZoneID() then
-        if back ~= 0 and not job then
-            setBotVar(id, T.BOT_BACK, 0)
+        if job then
+            return 'walk'
+        end
+
+        local hold = 0
+        if floor > 0 then
+            hold = floor
+        elseif T.fighting(player) and not (back <= 0 and T.withPlayer(player, id)) then
+            -- (review 3) a trip that ended long ago (past the fight hold's bound) is not kept: the hold counts from now
+            hold = (back > 0 and now - back < T.FIGHT_HOLD_S) and back or now
+        end
+
+        if back ~= hold then
+            setBotVar(id, T.BOT_BACK, hold)
         end
 
         return 'walk'
