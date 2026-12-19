@@ -355,20 +355,14 @@ check(M.keepsLevel(body) == false, 'off: the game puts the body down a level, as
 body.vars.expLost = 0
 body.jobs[5] = { level = 31, exp = 0 }
 
--- ------------------------------------------------------------ 3. "Back after a fall" off: a Raise, or its Home Point
-body.getZoneID = function() return 230 end -- (at its Home Point, away from its owner)
-owner.getZoneID = function() return 100 end
-body.vars['[Bot]BackAt'] = 1000 + 300
-check(R.heldAfterFall(body, owner, e, 1000) == true, 'off: it waits out the bots\' own wait at its Home Point')
-check(body.vars['[Bot]BackAt'] == 1300, 'off: the bots\' own wait is kept (no squad wait in its place)')
-check(R.heldAfterFall(body, owner, e, 1400) == false, 'off: then it comes back by itself')
--- (2026-12-19) it fell just now: the call/death timer holds it (call_timer.lua; it was xi.squad.fallenWait)
-owner.vars['SQUAD_FELL_' .. e.mate] = os.time()
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-check(R.heldAfterFall(body, owner, e, 1400) == true and body.vars['[Bot]BackAt'] == 1400 + R.HOLD_STEP_S, 'on: the squad\'s wait, as before')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
-owner.vars['SQUAD_FELL_' .. e.mate] = nil
-body.getZoneID = function() return 100 end
+-- ------------------------------------------------------------ 3. after a fall: its trip back (2026-12-19, travel time)
+-- (perk on or off, a body at its Home Point is on its way while its trip runs; bots.lua's zone follow brings it)
+players[16000020] = body
+body.vars['[Bot]BackAt'] = os.time() + 300
+check(R.onItsWay(16000020) == true, 'at its Home Point, its trip running: on its way')
+body.vars['[Bot]BackAt'] = 0
+check(R.onItsWay(16000020) == false, 'no trip: not on its way')
+players[16000020] = nil
 -- (round 7) a change of area is no fall: isDead() reads true while it zones (status Disappear), its HP is not 0
 do
     local fellKey = string.format('SQUAD_FELL_%d', e.mate)
@@ -381,7 +375,7 @@ do
     R.chargeFall = function() end
     body.getHP = function() return 0 end
     R.noteFall(body, owner, e, rr)
-    check(owner.vars[fellKey] ~= nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted')
+    check(owner.vars[fellKey] == nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted (2026-12-19: its trip starts as it heads home)')
     R.chargeFall = charge
     owner.vars[fellKey], body.dead, body.getHP = nil, false, nil
 end
@@ -390,13 +384,12 @@ end
 local homepoints = {}
 BotHomepoint = function(id) homepoints[#homepoints + 1] = id end
 body.dead = true
-body.vars['[Bot]BackAt'] = 5000
+body.vars['[Bot]BackAt'] = nil
 serverVars[M.PERK_VAR .. 'callBack'] = 1
-owner.vars['SQUAD_FELL_' .. e.mate] = os.time() -- (2026-12-19: its fall on the call/death timer)
-check(R.riseOnCall(body, owner, e) == false and #homepoints == 0, 'its wait is on (the default after a fall): it stays down')
-owner.vars['SQUAD_FELL_' .. e.mate] = os.time() - 100000 -- (its wait is over)
-check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over (the call/death timer from its fall): it rises at its Home Point')
-check(body.vars['[Bot]BackAt'] == nil, 'and no bots\' wait keeps it there: the call brings it')
+local before = os.time()
+check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), '(2026-12-19) called while it lies fallen: it rises at its Home Point at once, no wait before a call')
+check(body.vars['[Bot]BackAt'] >= before + 300 and body.vars['[Bot]BackAt'] <= os.time() + 300 and body.vars['[Bot]HomeTrip'] == 1,
+    '... and its trip back starts now: it arrives after the call/death timer (5 minutes)')
 serverVars[M.PERK_VAR .. 'callBack'] = 0
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '"Back after a fall" off: the bots\' own way, as any bot')
 serverVars[M.PERK_VAR .. 'callBack'] = 1
@@ -727,15 +720,12 @@ BotList = realBotList
 players[16000020] = nil
 
 -- ------------------------------------------------------------ 15. (2026-12-15, Discord Jaymz) dismissed while it lay dead
-check(R.waitLine('Zelda fell in this fight. A Raise brings them back now.', nil, owner) == 'Zelda fell in this fight.',
-    'logged out: the wait says nothing of a Raise')
-check(R.waitLine('Zelda fell. A Raise brings them back now.', body, owner) == 'Zelda fell. A Raise brings them back now.',
-    'beside you: a Raise still brings it back')
 do
     local homes, online = {}, false
     BotHomepoint = function(id) homes[#homes + 1] = id end
     BotList = function() return { [16000020] = { online = online } } end
     owner.vars['SQUAD_FELL_' .. e.mate] = 0 -- (2026-12-19: no fall waiting, call_timer.lua)
+    body.vars['[Bot]BackAt'] = nil -- (no trip running from section 3b)
     serverVars[M.PERK_VAR .. 'callBack'] = 1
     e.out = 0
     R.call(owner, tostring(16000020))
@@ -745,12 +735,13 @@ do
     owner.vars['SQUAD_FELL_' .. e.mate] = 0
     clock = clock + 100
     R.tick(clock)
-    check(homes[1] == 16000020, 'called after its wait, it logged in dead: it rises at its Home Point')
-    check((owner.vars['SQUAD_FELL_' .. e.mate] or 0) == 0, '... and that is no new fall: no second wait')
+    check(homes[1] == 16000020, 'called, it logged in dead: it rises at its Home Point')
+    check((owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0 and (body.vars['[Bot]BackAt'] or 0) > os.time(),
+        '... and travels back from there: one trip, starting as it heads home (2026-12-19)')
     homes = {}
     clock = clock + 100
     R.tick(clock)
-    check(#homes == 0 and (owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0, 'still down at the next look: a fall, as before')
+    check(#homes == 0, 'still down at the next look: it is not sent home twice')
     body.dead, e.out, body.getHP = false, 1, hpBefore
     BotList, players[16000020], BotHomepoint = realBotList, nil, nil
     serverVars[M.PERK_VAR .. 'callBack'] = 0

@@ -303,19 +303,17 @@ local since = st.deadAt
 local back = {}
 local bot = { getID = function() return 99 end, setCharVar = function(_, k, v) back[k] = v end, getCharVar = function(_, k) return back[k] or 0 end }
 BotHomepoint = function() end
--- (2026-12-19, the owner's call/death timer decisions) the call/death timer counts from the fall (call_timer.lua)
+-- (2026-12-19, the owner's travel-time decisions) its trip back starts as it heads home, and takes the call/death timer
+-- (call_timer.lua T.homeTrip)
 package.preload['modules/custom/lua/squad_config'] = function() return { call_cooldown_min = 5 } end
 require('modules/custom/lua/call_timer')
 xi.callTimer.forget()
--- (its fall on the timer, [Bot]FellAt: noted when it fell, bots.lua)
-back['[Bot]FellAt'] = F.clock - 100
 local stB = { releaseNow = true, deadAt = F.clock - 100 }
-check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock - 100 + 300,
-    'one party: "release" sends it home, and it comes back to you after the call/death timer from its fall (5 minutes here)')
-back['[Bot]FellAt'] = F.clock
+check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock + 300,
+    'one party: "release" sends it home, and its trip back to you takes the call/death timer from now (5 minutes here)')
 stB = { releaseNow = true, releaseBack = true, deadAt = F.clock }
 check(release(bot, stB, me, 99, math.huge) == 'home' and back['[Bot]BackAt'] == F.clock + 300,
-    'an alliance\'s "release yes": no longer at once (Q2), after the call/death timer from its fall')
+    'an alliance\'s "release yes": no longer at once (Q2), a trip of the call/death timer')
 
 -- "stay" typed is Hold here (bots.lua sends it to M.holdHere with alliances switched on)
 check(src:find("        word == 'stay' and\n        marks ~= nil and\n        type(marks.holdHere) == 'function' and\n        xi.v2.party.alliancesOn()\n", 1, true) ~= nil,

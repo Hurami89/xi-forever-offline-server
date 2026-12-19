@@ -1,25 +1,30 @@
 -----------------------------------
--- The call/death timer (2026-12-19, the owner's call/death timer decisions)
+-- The call/death timer: travel time (2026-12-19, the owner's decisions; the fixed delay of the travel-time design)
 --
--- One wait for calling and for falling, for every member that comes to you as a character: a New squadmate (its body),
--- a recruited bot player and a bot player you invited. Classic squadmates (Trusts) keep their own call timer and fall
--- wait in squad.lua (callWithCooldown, xi.squad.fallenWait), unchanged.
---   * The launcher's "Call/death timer" (squad_config.lua call_cooldown_min, 0-30 minutes, default 5): a member comes to
---     you no sooner than that after the LATER of its last call and its fall. A Raise ends the fall part at once.
---   * A fallen member never comes back while you, your party or your alliance fight (also at 0 minutes: 0 means "no
---     wait once the fight is over").
---   * Iron, Steel and Silver ([HC]Mode 1-3) always wait T.HC_FALL_S after a fall, whatever the timer says, in towns too.
---   * Towns (zones of type city): no timer, and entering one ends every running timer (late/call_timer_town.lua), but
---     not the Hardcore fall wait.
---   * A bot player invited in the field takes the timer to arrive (travel time); one already in your area walks to you,
---     untimed; in a town it comes at once (bots.lua joinAskedParty, alliance_form.lua summon: T.arrive).
+-- The timer is the time a member takes to reach you: after you call or invite it, or after it fell. It is a delay before
+-- it arrives, never a wait before you may call. It holds for every member that comes to you as a character: a New
+-- squadmate (its body), a recruited bot player and a bot player you invited. Classic squadmates (Trusts) keep their own
+-- call timer and fall wait in squad.lua (callWithCooldown, xi.squad.fallenWait), unchanged.
+--   * The launcher's "Call/death timer" (squad_config.lua call_cooldown_min, 0-30 minutes, default 5) is the trip.
+--   * A call or an invite in the field is accepted at once (T.arrive). A member in another area (or offline: it logs in
+--     where it was) joins your party where it is and arrives when its trip is over: bots.lua's zone follow brings it
+--     (xi.bots.backReady). One in your area walks over, no trip. A trip that runs is never restarted or made longer; a
+--     dismiss ends it (T.dismissed), and the next call is a full trip again.
+--   * A fallen member's trip starts when it heads home to its Home Point (T.homeTrip): at once, or once it is released
+--     when it stays down for a Raise. A Raise brings it back where it fell, at once.
+--   * No member arrives while you, your party or your alliance fight, called or fallen, at timer 0 too: it arrives once
+--     the fight is over. A trip due more than T.FIGHT_HOLD_S ago no longer waits for a fight.
+--   * Iron, Steel and Silver ([HC]Mode 1-3, and permadeath Randomized) travel T.HC_FALL_S at the least after a fall, in
+--     towns too (T.floor).
+--   * Towns (zones of type city): no trip, and entering one ends every trip (late/call_timer_town.lua T.clearAll, and
+--     backReady for the bots of your party), apart from the Hardcore floor and a bot's job-change trip.
 --
 -- Where the times are kept (all os.time(), 0 = none):
---   a squad row (a New squadmate): on its owner, SQUAD_CALLED_<mate id> and SQUAD_FELL_<mate id> (the names Classic uses:
---     the Squads menu and clock_guard.lua read them);
---   any other member (a recruited or invited bot player): on the bot's own character, [Bot]CalledAt and [Bot]FellAt
---     (read and written while it is offline too: GetCharVar / SetCharVar by id).
---   The moment an away bot comes back to you stays [Bot]BackAt (bots.lua backReady, the zone follow).
+--   the trip: on the member's own character, [Bot]BackAt (read and written while it is offline too: GetCharVar / SetCharVar
+--   by id). It is the one arrival time of a member.
+--   its call and its fall (the moment its trip home started): for a squad row (a New squadmate) on its owner,
+--   SQUAD_CALLED_<mate id> and SQUAD_FELL_<mate id> (the names Classic uses: the Squads menu and clock_guard.lua read
+--   them); for any other member on itself, [Bot]CalledAt and [Bot]FellAt. The fall gives the Hardcore floor.
 --
 -- A library: loaded with require('modules/custom/lua/call_timer') by the files that use it (one copy), not through
 -- init.txt. Reads squad_config.lua at most every T.CONFIG_EVERY seconds.
@@ -28,7 +33,7 @@ xi = xi or {}
 xi.callTimer = xi.callTimer or {}
 local T = xi.callTimer
 
-T.HC_FALL_S    = 120 -- Iron, Steel, Silver: the wait after a fall, at the least (the old SQUAD_FALLEN_WAIT_MIN default)
+T.HC_FALL_S    = 120 -- Iron, Steel, Silver: the trip after a fall, at the least (the old SQUAD_FALLEN_WAIT_MIN default)
 T.MAX_MIN      = 30
 T.DEFAULT_MIN  = 5
 T.CONFIG       = 'modules/custom/lua/squad_config'
@@ -38,7 +43,6 @@ T.BOT_FELL     = '[Bot]FellAt'
 T.BOT_BACK     = '[Bot]BackAt'
 T.BOT_TRIP     = '[Bot]JobTrip'  -- (bot_job_request.lua) the [Bot]BackAt of a job-change trip: a town does not end it
 T.HOME_TRIP    = '[Bot]HomeTrip' -- 1 while a fallen member is on its way to its Home Point (Dynamis: late/dynamis_squad_mates.lua)
-T.DEAD_IN      = 'CT_DEAD_IN'     -- local var: 1 on a member that logged in dead, until it stands (late/call_timer_town.lua)
 T.FIGHT_HOLD_S = 1800
 
 local cache = { at = nil, sec = nil }
@@ -78,7 +82,7 @@ T.inTown = function(player)
     return bit.band(mask, city) ~= 0
 end
 
--- the timer for this player: 0 in a town
+-- the trip for this player: 0 in a town
 T.seconds = function(player)
     if player ~= nil and T.inTown(player) then
         return 0
@@ -98,16 +102,6 @@ T.hardcore = function(player)
     end
 
     return mode >= 1 and mode <= 3
-end
-
--- the wait after a fall, for this player: the timer, at least T.HC_FALL_S for Iron, Steel, Silver and permadeath (in towns too)
-T.fallSeconds = function(player)
-    local wait = T.seconds(player)
-    if T.hardcore(player) then
-        wait = math.max(wait, T.HC_FALL_S)
-    end
-
-    return wait
 end
 
 local function engaged(entity)
@@ -170,8 +164,8 @@ local function idOf(member)
     return ok and tonumber(id) or nil
 end
 
--- where this member's times are kept, for this player: { mate = squad row id } or { bot = character id, entity = the
--- character when it was given, read and written directly }.
+-- where this member's call and fall are kept, for this player: { mate = squad row id } or { bot = character id, entity =
+-- the character when it was given, read and written directly }.
 -- member: { mate = id } / { bot = id } as they are, a character or a character id (a squadmate's body of this player is
 -- its squad row: xi.v2.member.cardOf)
 T.who = function(player, member)
@@ -256,64 +250,80 @@ local function write(player, key, which, value)
     end
 end
 
--- -> seconds before this member may come to the player, and why: 'fight' (it fell, and the player, the party or the
--- alliance fights: seconds is at least 1), 'wait' (the timer runs), nil (it may come now). A fall whose wait is over is
--- forgotten here (as xi.squad.fallenWait did), so the fight rule holds only for a member that is still down or away.
-T.left = function(player, member)
+-- the character that travels for this member: a character or its id as it is, { bot = id }, or a squad row's body
+-- ({ mate = id }: the recruit of this player linked to that row, squad_recruits.lua R.bodyOf). nil when it has none
+T.bodyOf = function(player, member)
+    if type(member) == 'table' and member.mate ~= nil then
+        local recruits = rawget(xi, 'recruits')
+        if player == nil or type(recruits) ~= 'table' or type(recruits.bodyOf) ~= 'function' then
+            return nil
+        end
+
+        local ok, id = pcall(recruits.bodyOf, player:getID(), member.mate)
+        return ok and tonumber(id) or nil
+    end
+
+    if type(member) == 'table' and member.bot ~= nil then
+        return member.bot
+    end
+
+    return idOf(member)
+end
+
+-- Iron, Steel, Silver and permadeath: the end of the T.HC_FALL_S after this member's last fall (the start of its trip
+-- home), when that lies ahead; else 0
+T.floor = function(player, member)
     local key = player ~= nil and T.who(player, member) or nil
-    if key == nil then
+    if key == nil or not T.hardcore(player) then
+        return 0
+    end
+
+    local fell = read(player, key, 'fall')
+    local floor = fell > 0 and fell + T.HC_FALL_S or 0
+    return floor > os.time() and floor or 0
+end
+
+-- -> seconds before this member arrives (its trip, [Bot]BackAt), and why: 'travel' (on its way), 'fight' (its time has
+-- come, and you, your party or your alliance fight: seconds is at least 1), nil (no trip). Reads only
+T.left = function(player, member)
+    local id = T.bodyOf(player, member)
+    if id == nil then
+        return 0, nil
+    end
+
+    local at = botVar(id, T.BOT_BACK)
+    if at <= 0 then
         return 0, nil
     end
 
     local now = os.time()
-    local called, fell = read(player, key, 'call'), read(player, key, 'fall')
-    local timer = T.seconds(player)
-    local left = called > 0 and (called + timer - now) or 0
-    if fell > 0 then
-        local fellLeft = fell + T.fallSeconds(player) - now
-        -- (the fight rule holds while its wait runs, and for T.FIGHT_HOLD_S after its fall: a member that came back clears its
-        -- fall on arrival, T.arrived, so an old stamp of one that never came back does not hold it for ever)
-        if (fellLeft > 0 or now - fell < T.FIGHT_HOLD_S) and T.fighting(player) then
-            return math.max(1, left, fellLeft), 'fight'
-        end
-
-        if fellLeft <= 0 then
-            write(player, key, 'fall', 0)
-        end
-
-        left = math.max(left, fellLeft)
+    if at > now then
+        return at - now, 'travel'
     end
 
-    left = math.max(0, left)
-    return left, left > 0 and 'wait' or nil
+    if now - at < T.FIGHT_HOLD_S and T.fighting(player) then
+        return 1, 'fight'
+    end
+
+    return 0, nil
 end
 
--- when this member fell (os.time()), 0 when it is not down or waiting after a fall
+-- a trip's length in plain words, for "<name> is on the way: about 2 min"
+T.about = function(seconds)
+    if seconds < 60 then
+        return 'under a minute'
+    end
+
+    return string.format('about %d min', math.floor((seconds + 30) / 60))
+end
+
+-- when this member fell (the start of its trip home, os.time()), 0 when it is not on its way back after a fall
 T.fell = function(player, member)
     local key = player ~= nil and T.who(player, member) or nil
     return key ~= nil and read(player, key, 'fall') or 0
 end
 
--- the line for a member that cannot come yet, or nil
-T.line = function(player, member, name)
-    local left, why = T.left(player, member)
-    if why == 'fight' then
-        return string.format('%s fell in this fight and can\'t be called back until it is over. A Raise brings them back now.', tostring(name))
-    elseif why == 'wait' then
-        local key = T.who(player, member)
-        local fell = key ~= nil and read(player, key, 'fall') or 0
-        if fell > 0 then
-            return string.format('%s is still recovering from the last fight: %d min %02d s left. A Raise brings them back now.',
-                tostring(name), math.floor(left / 60), left % 60)
-        end
-
-        return string.format('%s is not ready to come out yet: %d min %02d s left.', tostring(name), math.floor(left / 60), left % 60)
-    end
-
-    return nil
-end
-
--- the player called this member (it is on its way)
+-- the player called this member
 T.noteCall = function(player, member, at)
     local key = player ~= nil and T.who(player, member) or nil
     if key ~= nil then
@@ -321,49 +331,43 @@ T.noteCall = function(player, member, at)
     end
 end
 
--- this member fell. An older fall that is still waiting is kept: a body that logged out dead and logs in dead is the same
--- fall, not a new one
-T.noteFall = function(player, member, at, bot)
-    local key = player ~= nil and T.who(player, member) or nil
-    if key == nil then
-        return
-    end
-
-    -- (review) it logged in dead (late/call_timer_town.lua marks that, T.DEAD_IN): the fall it logged out with, never a new one
-    local body = bot
-    if body == nil and type(member) ~= 'number' and not (type(member) == 'table' and (member.mate ~= nil or member.bot ~= nil)) then
-        body = member
-    end
-
-    if body ~= nil then
-        local okD, deadIn = pcall(body.getLocalVar, body, T.DEAD_IN)
-        if okD and deadIn == 1 then
-            return
-        end
-    end
-
-    at = at or os.time()
-    local old = read(player, key, 'fall')
-    if old > 0 and old <= at and old + T.fallSeconds(player) > os.time() then
-        return
-    end
-
-    write(player, key, 'fall', at)
-end
-
--- (review) it is back with its player, whatever the way (a call, a Raise, its way back, a log in): its fall is over
+-- (2026-12-19, review) it is back with its player, whatever the way (a call, a Raise, its way back, the player came into
+-- its area): its fall is over, and so is its trip (not a bot's job-change trip). (review) Not while that player's Hardcore
+-- floor after its fall runs: the floor and the trip stay (T.walkInWait holds it)
 T.arrived = function(player, member)
     local key = player ~= nil and T.who(player, member) or nil
+    if key ~= nil and T.floor(player, member) > 0 then
+        return
+    end
+
     if key ~= nil and read(player, key, 'fall') ~= 0 then
         write(player, key, 'fall', 0)
     end
+
+    local id = T.bodyOf(player, member)
+    if id == nil then
+        return
+    end
+
+    local back = botVar(id, T.BOT_BACK)
+    if back ~= 0 and botVar(id, T.BOT_TRIP) ~= back then
+        setBotVar(id, T.BOT_BACK, 0)
+    end
 end
 
--- a Raise (or its own Reraise) brought it up where it fell: the fall part ends
+-- a Raise (or its own Reraise) brought it up where it fell: no trip home
 T.raised = function(player, member)
     local key = player ~= nil and T.who(player, member) or nil
     if key ~= nil then
         write(player, key, 'fall', 0)
+    end
+end
+
+-- the player sent it home (dismissed it): its trip ends, the next call is a full trip (not a bot's job-change trip)
+T.dismissed = function(id)
+    local back = botVar(id, T.BOT_BACK)
+    if back ~= 0 and botVar(id, T.BOT_TRIP) ~= back then
+        setBotVar(id, T.BOT_BACK, 0)
     end
 end
 
@@ -413,41 +417,170 @@ T.playerOf = function(bot)
     return nil
 end
 
--- A bot player the player invited (or lined up) comes: -> 'town' (it comes at once), 'walk' (it is in the player's area:
--- it walks over, no timer) or 'travel' (its [Bot]BackAt is set: it arrives once the timer has run, bots.lua zone follow).
--- botZone: its area (an offline bot: where it logged out, BotList's zone). Its call is noted.
+-- -> keeper, follows. follows: the player its zone follow goes after (`leader`; without one, T.playerOf). keeper: whose
+-- rules its fall follows (its Hardcore floor, where its fall is kept): a squadmate's or a recruit's owner when online,
+-- else the player it follows. In co-op an Iron player's member that follows another player keeps Iron's floor
+T.keeperOf = function(bot, leader)
+    local follows = leader
+    if follows == nil then
+        local ok, first = pcall(T.playerOf, bot)
+        follows = ok and first or nil
+    end
+
+    local keeper = follows
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.heldBy) == 'function' then
+        local ok, ownerId = pcall(v2.member.heldBy, bot)
+        local owner = ok and ownerId and type(GetPlayerByID) == 'function' and GetPlayerByID(ownerId) or nil
+        if owner ~= nil then
+            keeper = owner
+        end
+    end
+
+    return keeper, follows
+end
+
+-- A fallen member heads home to its Home Point now (bots.lua's dead branch, squad_recruits.lua R.riseOnCall): its trip back
+-- starts. It arrives after the timer (for the player it follows: none in a town), at least T.HC_FALL_S when its keeper is
+-- Iron, Steel, Silver or permadeath. Its fall is noted (the Hardcore floor) and the trip flagged for the Dynamis rule.
+-- Without any player (its player relogging as it heads home) the launcher's timer. (review) A trip that already runs (it was
+-- called or invited while it lay dead elsewhere, or logged in dead after a call) goes on as it is, never longer, and a
+-- Hardcore floor that runs is never moved later. (review 2, the owner's rule) Except that the Hardcore floor wins: an Iron,
+-- Steel or Silver keeper's member that falls during a running trip has its fall noted and arrives no sooner than the end of
+-- its floor. -> the moment it arrives
+T.homeTrip = function(bot, leader)
+    local now = os.time()
+    local keeper, follows = T.keeperOf(bot, leader)
+    local back = tonumber(bot:getCharVar(T.BOT_BACK)) or 0
+    local running = back > now and back - now <= T.MAX_MIN * 60 + T.HC_FALL_S
+    local secs = follows ~= nil and T.seconds(follows) or T.baseSeconds()
+    local hard = keeper ~= nil and T.hardcore(keeper)
+    if hard then
+        secs = math.max(secs, T.HC_FALL_S)
+    end
+
+    local key = keeper ~= nil and T.who(keeper, bot) or nil
+    local floor = key ~= nil and T.floor(keeper, bot) or 0
+    if key ~= nil and floor == 0 and (hard or not running) then
+        write(keeper, key, 'fall', now)
+        floor = hard and now + T.HC_FALL_S or 0
+    end
+
+    bot:setCharVar(T.HOME_TRIP, 1)
+    if running then
+        if floor > back then
+            bot:setCharVar(T.BOT_BACK, floor)
+            return floor
+        end
+
+        return back
+    end
+
+    bot:setCharVar(T.BOT_BACK, now + secs)
+    return now + secs
+end
+
+-- (review) A member that is in the player's area already walks over, but not yet while its keeper's Hardcore floor after
+-- a fall runs (its trip is cut to that floor), nor while the player, the party or the alliance fight and it has a trip
+-- (called or fallen; bounded as backReady). -> true while it waits where it is (bots.lua, the same-area follow)
+T.walkInWait = function(bot, leader)
+    local back = tonumber(bot:getCharVar(T.BOT_BACK)) or 0
+    if back <= 0 or bot:getCharVar(T.BOT_TRIP) == back then
+        return false
+    end
+
+    local now = os.time()
+    local keeper, follows = T.keeperOf(bot, leader)
+    local floor = keeper ~= nil and T.floor(keeper, bot) or 0
+    if floor > now then
+        if back ~= floor then
+            bot:setCharVar(T.BOT_BACK, floor)
+        end
+
+        return true
+    end
+
+    if now - math.min(back, now) < T.FIGHT_HOLD_S then
+        for _, asked in pairs({ keeper = keeper, follows = follows }) do
+            if T.fighting(asked) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- is this character in the player's party or alliance (in any area)?
+T.withPlayer = function(player, id)
+    for _, list in ipairs({ 'getAlliance', 'getParty' }) do
+        local ok, people = pcall(function()
+            return player[list](player)
+        end)
+
+        for _, member in pairs(ok and type(people) == 'table' and people or {}) do
+            local okI, same = pcall(function()
+                return member:getID() == id
+            end)
+
+            if okI and same then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- A member the player called or invited comes: -> 'town' (it comes at once), 'walk' (it is in the player's area: it
+-- walks over, no trip) or 'travel' (its trip, [Bot]BackAt: bots.lua's zone follow brings it when it is over).
+-- A trip that runs, or that is due and waits out a fight, goes on as it is: never restarted, never longer. botZone: its
+-- area (an offline bot: where it logged out, BotList's zone). Its call is noted.
 T.arrive = function(player, id, botZone)
     local now = os.time()
-    local before = botVar(id, T.BOT_CALLED)
     T.noteCall(player, { bot = id }, now)
+    local back = botVar(id, T.BOT_BACK)
+    local job = back ~= 0 and botVar(id, T.BOT_TRIP) == back
+    local floor = T.floor(player, id)
     if T.inTown(player) then
-        -- (review) at once, but Iron, Steel, Silver and permadeath keep their fall wait in towns too (as T.clearAll does)
-        local fell = botVar(id, T.BOT_FELL)
-        local back = botVar(id, T.BOT_BACK)
-        local floor = (T.hardcore(player) and fell > 0 and fell + T.HC_FALL_S > now) and fell + T.HC_FALL_S or 0
-        if back ~= floor then
+        -- (review) at once, but Iron, Steel, Silver and permadeath keep their floor after a fall in towns too
+        if back ~= floor and not job then
             setBotVar(id, T.BOT_BACK, floor)
         end
 
         return 'town'
     end
 
+    -- in the player's area it walks over (review: not before its Hardcore floor, nor into a fight: then it waits where it
+    -- is, T.walkInWait). (review 2) One already in the player's party or alliance there, with no trip, is never held (an
+    -- alliance moving it to another party mid-fight). A call repeated during the fight keeps the first hold and its bound
     if botZone ~= nil and tonumber(botZone) == player:getZoneID() then
+        if job then
+            return 'walk'
+        end
+
+        local hold = 0
+        if floor > 0 then
+            hold = floor
+        elseif T.fighting(player) and not (back <= 0 and T.withPlayer(player, id)) then
+            -- (review 3) a trip that ended long ago (past the fight hold's bound) is not kept: the hold counts from now
+            hold = (back > 0 and now - back < T.FIGHT_HOLD_S) and back or now
+        end
+
+        if back ~= hold then
+            setBotVar(id, T.BOT_BACK, hold)
+        end
+
         return 'walk'
     end
 
-    -- (the same call tried again within a minute, as a line-up's log in is: its way is not made longer)
-    local back = botVar(id, T.BOT_BACK)
-    if before > 0 and now - before < 60 and back > now then
-        T.noteCall(player, { bot = id }, before)
+    -- (review) a trip due already goes on only while the member is still with the player (in the party or the alliance,
+    -- waiting out a fight or the next zone follow): one kicked or left long ago makes a full trip
+    if back > now or (back > 0 and now - back < T.FIGHT_HOLD_S and T.withPlayer(player, id)) then
         return 'travel'
     end
 
-    local at = now + T.seconds(player)
-    if back < at then
-        setBotVar(id, T.BOT_BACK, at)
-    end
-
+    setBotVar(id, T.BOT_BACK, math.max(now + T.seconds(player), floor))
     return 'travel'
 end
 
@@ -483,8 +616,8 @@ local function botsOf(player)
     return ids
 end
 
--- (entering a town) every running timer of this player ends: the squad rows' call and fall times, and the call, fall and
--- way-back times of the bots with it and of its recruits. Iron, Steel and Silver keep their fall wait. -> how many ended
+-- (entering a town) every trip of this player ends: the squad rows' call and fall times, and the call, fall and trip of
+-- the bots with it and of its recruits. Iron, Steel and Silver keep their floor after a fall. -> how many ended
 T.clearAll = function(player)
     local n = 0
     local hc = T.hardcore(player)
@@ -518,20 +651,21 @@ T.clearAll = function(player)
     end
 
     for id in pairs(botsOf(player)) do
-        local fell = botVar(id, T.BOT_FELL)
+        -- (a squadmate's body keeps its fall on its owner's squad row: its floor is read there)
+        local fell = math.max(botVar(id, T.BOT_FELL), T.fell(player, id))
         local keepFall = hc and fell > 0 and fell + T.HC_FALL_S > now
         if botVar(id, T.BOT_CALLED) ~= 0 then
             setBotVar(id, T.BOT_CALLED, 0)
             n = n + 1
         end
 
-        if fell ~= 0 and not keepFall then
+        if botVar(id, T.BOT_FELL) ~= 0 and not keepFall then
             setBotVar(id, T.BOT_FELL, 0)
             n = n + 1
         end
 
-        -- (its way back: at once, or for Iron, Steel and Silver at the end of the fall wait. The owner, 2026-12-19: not the
-        -- way back of a job-change trip, bot_job_request.lua T.BOT_TRIP)
+        -- (its trip: at once, or for Iron, Steel and Silver at the end of the floor. The owner, 2026-12-19: not the trip
+        -- of a job change, bot_job_request.lua T.BOT_TRIP)
         local back = botVar(id, T.BOT_BACK)
         local target = keepFall and math.min(back, fell + T.HC_FALL_S) or 0
         if back > now and target ~= back and botVar(id, T.BOT_TRIP) ~= back then

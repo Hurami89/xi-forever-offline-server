@@ -195,12 +195,12 @@ local function bringPlain(player, id, row)
     return true
 end
 
--- (2026-12-19, the owner's rule: a relog never charges a call/death timer, and never cancels one that runs) is this bot's
--- wait still running: its [Bot]BackAt (an invite in the field from another area: its travel time; its Home Point after a
--- fall, the Hardcore floor included) lies ahead, or the call/death timer (call_timer.lua T.left, when that file is there)
--- says it may not come yet. Such a bot is not put beside the player at a log in: it logs in where it was, or stays where it
--- is, joins his party, and the zone follow brings it when its wait is over (bots.lua backReady). Without a timer: false.
--- Also asked by alliance_form.lua summon for a member brought back (who.untimed)
+-- (2026-12-19, the owner's rule: a relog never charges a call/death timer, and never cancels one that runs) is this bot on
+-- its way: its trip ([Bot]BackAt: an invite in the field from another area, its Home Point after a fall, the Hardcore floor
+-- included) lies ahead, or is due and waits out a fight (call_timer.lua T.left, when that file is there: the travel-time
+-- decisions of 2026-12-19). Such a bot is not put beside the player at a log in: it logs in where it was, or stays where it
+-- is, joins his party, and the zone follow brings it when its trip is over (bots.lua backReady). A call stamp alone is no
+-- trip. Also asked by alliance_form.lua summon for a member brought back (who.untimed)
 K.waitRunning = function(player, id)
     local bot = GetPlayerByID(id)
     local at = 0
@@ -216,25 +216,12 @@ K.waitRunning = function(player, id)
     end
 
     local T = rawget(xi, 'callTimer')
-    if type(T) ~= 'table' or type(T.left) ~= 'function' then
+    if at <= 0 or type(T) ~= 'table' or type(T.left) ~= 'function' then
         return false
     end
 
-    -- (the fall part only: a call stamp alone is no wait to keep. A bot called in his area walked over and has long arrived;
-    -- one called from another area has its [Bot]BackAt, read above)
-    local ok, left, why = pcall(T.left, player, id)
-    if not ok or type(left) ~= 'number' or left <= 0 then
-        return false
-    elseif why == 'fight' then
-        return true
-    end
-
-    local okF, fell = false, 0
-    if type(T.fell) == 'function' then
-        okF, fell = pcall(T.fell, player, id)
-    end
-
-    return okF and type(fell) == 'number' and fell > 0
+    local ok, _, why = pcall(T.left, player, id)
+    return ok and why == 'fight'
 end
 
 -- the saved bots back beside the player, untimed. -> how many come
@@ -322,6 +309,21 @@ local function joins(player, p, t)
                 end
             elseif t >= (j.leftAt or 0) + K.LEAVE_WAIT and xi.bots.joinBack(id, player) then
                 p.joins[id] = nil
+            elseif lead == nil and t >= (j.leftAt or 0) + K.LEAVE_WAIT + 1 then
+                -- (final soak) the join failed and nobody leads its party: his own old party, which a short relog leaves
+                -- behind with its bots in it. Out of it first (no party at all: nothing happens). (review) Only when no
+                -- real player is in that party: while he zones, his own party has no leader for a moment too
+                local withPlayer = false
+                for _, member in pairs(bot:getParty() or {}) do
+                    if member:getObjType() == xi.objType.PC and not BotIsBot(member:getID()) then
+                        withPlayer = true
+                    end
+                end
+
+                if not withPlayer then
+                    j.leftAt = t
+                    BotLeaveParty(id)
+                end
             end
         end
     end
