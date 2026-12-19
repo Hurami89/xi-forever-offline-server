@@ -113,7 +113,6 @@ end
 %s
 %s
 %s
-xi.squad.callTimerLeft = cooldownLeft
 return callWithCooldown, callMate]], (squad:match('local function callMate%(player, mate, opts%)\n(.-\n    end\n)')), cut('local function callCooldownSec()'), cut('local function cooldownLeft('), cut('local function callWithCooldown('))
 local call, bringBack = assert(loadstring(code))()
 

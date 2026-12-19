@@ -1152,8 +1152,9 @@ local function summon(controller, who)
     -- (2026-12-19, the owner's call/death timer decisions, decision 5 and Q4) in the field a bot player is not put beside
     -- you: one in your area walks over, one elsewhere (or offline: it logs in where it was) travels and arrives after the
     -- call/death timer ([Bot]BackAt, bots.lua zone follow). In a town it comes at once, as before. who.untimed: a member put
-    -- back at a log in (the party kept over a log out): neither delayed nor charged, it comes as before
-    if not who.untimed and not xi.callTimer.inTown(controller) then
+    -- back at a log in (the party kept over a log out): neither delayed nor charged, it comes as before. (review) In a town
+    -- while your Hardcore floor after its fall runs it travels too, and arrives at the end of the floor
+    if not who.untimed and (not xi.callTimer.inTown(controller) or xi.callTimer.floor(controller, id) > 0) then
         xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)
         if not row.online then
             local ok, why = BotLogin(id)

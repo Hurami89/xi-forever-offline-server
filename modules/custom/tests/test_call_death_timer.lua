@@ -224,6 +224,7 @@ check(bot.vars['[Bot]FellAt'] == 0, 'a Raise where it fell: no trip home')
 local lone = character(16000090, 'Lone', FIELD + 3)
 T.homeTrip(lone, nil)
 check(lone.vars[BACK] == clock + 300, 'no player found (its player relogging as it heads home): the launcher\'s timer')
+bot.vars = {}
 you.zone = CITY
 T.homeTrip(bot, you)
 check(bot.vars[BACK] == clock, 'its player is in a town: no trip')
@@ -428,6 +429,7 @@ for k in pairs(you.vars) do you.vars[k] = 0 end
 check(botsSrc:find('pcall(xi.callTimer.arrived, owner, bot)', 1, true) ~= nil, 'the arrival also ends the fall on its owner\'s squad row')
 
 -- (soak J4) the game's own party invite (bots.cpp asks xi.bots.onInvite): the same travel rule
+assert(loadstring(cut(botsSrc, 'xi.bots.wayWords = function(player, id, how)', '\nend\n', 'wayWords')))()
 local told = {}
 local onInvite = assert(loadstring(string.format([[
 local tell, tele, state = ...
@@ -500,12 +502,110 @@ you.zone = CITY
 wakeBeside(you, RECRUIT)
 check(placed[1] == CITY and #logins == 2, 'in a town: beside you, as before')
 you.zone = FIELD
+
+-- ---------------------------------------------------------------- 8b. (review) in your area already, Hardcore floors, never longer
+body.zone, body.vars = FIELD, {}
+you.vars['[HC]Mode'] = 1
+T.homeTrip(body, you)
+check(T.walkInWait(body, you) == true and body.vars[BACK] == clock + 120, 'Iron, its Home Point in your area: it waits there, its trip cut to the 2 minutes')
+T.arrived(you, body)
+check(you.vars.SQUAD_FELL_7 == clock and body.vars[BACK] == clock + 120, '... and being in your area does not end the floor')
+clock = clock + 121
+check(T.walkInWait(body, you) == false, '... the 2 minutes are over: it walks over')
+T.arrived(you, body)
+check(you.vars.SQUAD_FELL_7 == 0 and body.vars[BACK] == 0, '... and its fall and trip end as it does')
+you.vars['[HC]Mode'] = 0
+T.homeTrip(body, you)
+check(T.walkInWait(body, you) == false, 'not Iron, its Home Point in your area, no fight: it walks over at once')
+you.engaged = true
+check(T.walkInWait(body, you) == true, '... while you fight it waits where it is')
+you.engaged = false
+body.vars, you.vars.SQUAD_FELL_7 = {}, 0
+you.engaged = true
+check(T.walkInWait(body, you) == false, 'no trip (it was with you): never held, a fight or not')
+you.engaged = false
+body.vars[BACK], body.vars[T.BOT_TRIP] = clock - 5, clock - 5
+you.engaged = true
+check(T.walkInWait(body, you) == false, 'a job-change trip: not held here')
+you.engaged = false
+body.vars, body.zone = {}, FIELD + 9
+bot.vars, bot.zone = {}, FIELD
+local partyBefore, allianceBefore = you.party, you.alliance
+you.party, you.alliance = { you, body, pt1 }, {} -- (the bot is not with you yet)
+you.engaged = true
+check(T.arrive(you, bot.id, FIELD) == 'walk' and bot.vars[BACK] == clock and select(2, T.left(you, bot)) == 'fight',
+    'called in your area during a fight: it waits the fight out')
+check(xi.bots.wayWords(you, bot.id, 'walk') == 'once the fight is over', '... and you are told so')
+clock = clock + 20
+check(T.arrive(you, bot.id, FIELD) == 'walk' and bot.vars[BACK] == clock - 20, '(review 2) called again during the fight: the first hold and its bound are kept')
+you.party, you.alliance = partyBefore, allianceBefore
+bot.vars = {}
+check(T.arrive(you, bot.id, FIELD) == 'walk' and (bot.vars[BACK] or 0) == 0 and T.walkInWait(bot, you) == false,
+    '(review 2) already in your party in your area (an alliance moves it mid-fight): never held')
+you.engaged = false
+check(T.arrive(you, bot.id, FIELD) == 'walk' and (bot.vars[BACK] or 0) == 0 and xi.bots.wayWords(you, bot.id, 'walk') == nil, '... no fight: it walks over at once')
+you.vars['[HC]Mode'] = 1
+bot.vars['[Bot]FellAt'] = clock - 30
+check(T.arrive(you, bot.id, FIELD) == 'walk' and bot.vars[BACK] == clock + 90, 'Iron, called in your area 30 s after a fall: it walks over once its 2 minutes are over')
+bot.vars = { [BACK] = clock + 50 }
+check(T.homeTrip(bot, you) == clock + 120 and bot.vars[BACK] == clock + 120 and bot.vars['[Bot]FellAt'] == clock,
+    '(review 2) Iron, invited while it lay dead elsewhere, then it heads home: the floor wins, its fall is noted')
+bot.vars = { [BACK] = clock + 200 }
+check(T.homeTrip(bot, you) == clock + 200 and bot.vars[BACK] == clock + 200, '... a running trip longer than the floor is kept')
+you.vars['[HC]Mode'] = 0
+bot.vars = { [BACK] = clock + 50 }
+check(T.homeTrip(bot, you) == clock + 50 and bot.vars[BACK] == clock + 50 and (bot.vars['[Bot]FellAt'] or 0) == 0,
+    'not Hardcore: invited while it lay dead elsewhere, then it heads home: its trip is not made longer')
+you.vars['[HC]Mode'] = 1
+bot.vars = { ['[Bot]FellAt'] = clock - 30 }
+T.homeTrip(bot, you)
+check(bot.vars['[Bot]FellAt'] == clock - 30 and bot.vars[BACK] == clock + 300, 'Iron: a floor that runs is never moved later')
+bot.vars, bot.zone = {}, FIELD
+told = {}
+you.vars['[HC]Mode'] = 0
+partyBefore, allianceBefore = you.party, you.alliance
+you.party, you.alliance = { you, body, pt1 }, {}
+you.engaged = true
+onInvite(bot, 'You')
+check(told[1] == 'Hollow accepts and is on the way: once the fight is over.', 'a party invite in your area during a fight: it waits it out, you are told')
+you.engaged = false
+you.party, you.alliance = partyBefore, allianceBefore
+bot.vars, bot.zone, told = {}, FIELD + 5, {}
+you.zone, you.vars['[HC]Mode'] = CITY, 1
+T.setBotVar(RECRUIT, '[Bot]FellAt', clock - 30)
+placed = {}
+wakeBeside(you, RECRUIT)
+check(#placed == 0, 'Iron, in a town, its floor runs: an offline friend logs in where it was and travels (not beside you)')
+T.setBotVar(RECRUIT, '[Bot]FellAt', 0)
+you.zone, you.vars['[HC]Mode'] = FIELD, 0
+check(botsSrc:find('pcall(xi.callTimer.walkInWait, bot, leader)', 1, true) ~= nil, 'bots.lua: the same-area follow asks T.walkInWait')
+check(botsSrc:find('local okF, foe = pcall(xi.bots.attackerOf, bot)\n                if okF and foe ~= nil then\n                    BotAttack(id, foe)', 1, true) ~= nil,
+    '(review 2) bots.lua: held and attacked, it fights back where it stands')
+assert(loadstring(cut(botsSrc, 'xi.bots.attackerOf = function(bot)', '\nend\n', 'attackerOf')))()
+xi.bots.ATTACKER_RANGE = 15
+local function mobAt(id, d, target, alive)
+    return { getID = function() return id end, isAlive = function() return alive ~= false end, isEngaged = function() return target ~= nil end,
+        getTarget = function() return target end, dist = d }
+end
+local mobs = {}
+local bodyZone = body.getZone
+body.getZone = function() return { getMobs = function() return mobs end } end
+body.checkDistance = function(_, m) return m.dist end
+mobs = { mobAt(1, 5, you), mobAt(2, 30, body), mobAt(3, 5, body, false) }
+check(xi.bots.attackerOf(body) == nil, 'attackerOf: none on it within reach (another target, too far, dead)')
+mobs[4] = mobAt(4, 8, body)
+local bodyHated = body.hasEnmity
+body.hasEnmity = function() return true end
+check(xi.bots.attackerOf(body) == mobs[4], 'attackerOf: the monster on it within 15 yalms')
+body.hasEnmity = function() return false end
+check(xi.bots.attackerOf(body) == nil, '(review 3) attackerOf: nothing hates it, so no area scan')
+body.getZone, body.checkDistance, body.hasEnmity = bodyZone, nil, bodyHated
 check(botsSrc:find('pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())', 1, true) ~= nil, 'bots.lua joinAskedParty: the joined bot travels by the timer')
 local formSrc = readAll(string.format('%s/modules/custom/lua/alliance_form.lua', SERVER))
 check(formSrc:find('xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)', 1, true) ~= nil,
     'alliance_form.lua summon: a line-up\'s bot player in the field travels the same way')
-check(formSrc:find('if not who.untimed and not xi.callTimer.inTown(controller) then', 1, true) ~= nil,
-    'alliance_form.lua summon: a member put back at a log in (who.untimed) is neither delayed nor charged')
+check(formSrc:find('if not who.untimed and (not xi.callTimer.inTown(controller) or xi.callTimer.floor(controller, id) > 0) then', 1, true) ~= nil,
+    'alliance_form.lua summon: a member put back at a log in (who.untimed) is neither delayed nor charged; in a town under a Hardcore floor it travels')
 check(formSrc:find('waits for its call/death timer', 1, true) == nil, 'alliance_form.lua summon: no squadmate is refused for a timer')
 
 -- ---------------------------------------------------------------- 9. squad_recruits.lua: calls travel, never refused
@@ -635,8 +735,35 @@ perks.callBack = false
 zelda.vars, homes = {}, {}
 R.call(you, tostring(body.id), true)
 check(#homes == 0 and lastSaid('Zelda is down: a Raise brings it back now'), '"Back after a fall" off: a Raise, or its own way home')
+-- (review) what brings back one that stays down
+local savedAlliance, savedBots = xi.alliance, xi.bots
+xi.alliance = { form = { staysDown = function() return true end } }
+R.call(you, tostring(body.id), true)
+check(lastSaid('Zelda is down and stays here until a Raise.'), 'it stays down where it cannot come back from its Home Point: you are told so')
+xi.alliance = savedAlliance
+xi.bots = { state = function(id) return id == body.id and { getUpWait = 'call' } or nil end }
+R.call(you, tostring(body.id), true)
+check(lastSaid('Zelda is down and holds its Raise: "/p Zelda get up" brings it up.'), 'it holds a Raise for "get up": you are told so')
+xi.bots = savedBots
 perks.callBack = nil
 people[body.id], online[body.id], you.party = nil, nil, { you }
+state[body.id].out = 0
+-- (review) a town under a Hardcore floor tells the time left; one called in your area during a fight waits it out
+you.vars['[HC]Mode'], you.vars.SQUAD_FELL_7, you.zone = 1, clock - 30, CITY
+offline[body.id][BACK] = 0
+R.call(you, tostring(body.id), true)
+check(offline[body.id][BACK] == clock + 90 and lastSaid('Zelda is on the way: about 2 min.') and R.onItsWay(body.id, you) == true,
+    'Iron, called in a town 30 s after its fall: on its way for the rest of its 2 minutes, you are told how long')
+R.dismiss(you, tostring(body.id), nil, 'player')
+you.vars['[HC]Mode'], you.vars.SQUAD_FELL_7, you.zone = 0, 0, FIELD + 3
+you.engaged = true
+R.call(you, 'Rest', true)
+check(offline[RECRUIT][BACK] == clock and lastSaid('Rest is on the way: once the fight is over.') and R.onItsWay(RECRUIT, you) == true,
+    'called in your area during a fight (offline, saved there): it waits the fight out where it is')
+you.engaged = false
+check(R.onItsWay(RECRUIT, you) == false, '... the fight is over: it walks over')
+R.dismiss(you, 'Rest', nil, 'player')
+you.zone = FIELD
 you.vars.SQUAD_FELL_7 = 0
 state[body.id].out = 0
 
@@ -653,8 +780,9 @@ R.noteFall(zelda, you, state[body.id], r)
 check(you.vars.SQUAD_FELL_7 == 0, 'up where it fell (a Raise): no trip home')
 
 local recruitsSrc = readAll(string.format('%s/modules/custom/lua/squad_recruits.lua', SERVER))
-check(recruitsSrc:find('local okW, way = pcall(onItsWay, id, owner)\n            if not (okW and way) then\n                place(id, owner)', 1, true) ~= nil,
-    'squad_recruits.lua: one on its way logs in where it is, not beside you')
+check(recruitsSrc:find('if not (okW and way) and not here then\n                place(id, owner)', 1, true) ~= nil and
+    recruitsSrc:find('local shut = bit.bor(tonumber(zoneType.DYNAMIS) or 0x80, tonumber(zoneType.INSTANCED) or 0x100)', 1, true) ~= nil,
+    'squad_recruits.lua: one on its way, or whose saved place is in your area (open field only: not Dynamis, an instance or a battlefield), logs in where it is')
 check(recruitsSrc:find("if bot:getZoneID() ~= owner:getZoneID() and not way then", 1, true) ~= nil,
     'squad_recruits.lua: one on its way is not brought over: it joins your party where it is (the zone follow brings it)')
 
