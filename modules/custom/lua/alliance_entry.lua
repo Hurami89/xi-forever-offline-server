@@ -1029,8 +1029,8 @@ if
     type(entry.base.backReady or bots.backReady) == 'function'
 then
     entry.base.backReady = entry.base.backReady or bots.backReady
-    bots.backReady = function(bot)
-        if not entry.base.backReady(bot) then
+    bots.backReady = function(bot, ...)
+        if not entry.base.backReady(bot, ...) then
             return false
         end
 

@@ -5,7 +5,8 @@
 -- A player who enters a town (a zone of type city), by zoning or by logging in there, has every running call/death timer
 -- ended: the squad rows' call and fall times, and those of the bots with the player and of the player's recruits
 -- (modules/custom/lua/call_timer.lua T.clearAll). Iron, Steel and Silver keep their wait after a fall. Classic squadmates
--- (Trusts) keep their own timers, unchanged.
+-- (Trusts) keep their own timers, unchanged. At the zone-in the game has not put the party back yet, so the bots of the
+-- party are not seen here: bots.lua backReady ends their wait when their player is in a town (final soak, 2026-12-19).
 -- A member (a bot) that logs in dead is marked (T.DEAD_IN): its fall is the one it logged out with, not a new one.
 -----------------------------------
 require('modules/module_utils')

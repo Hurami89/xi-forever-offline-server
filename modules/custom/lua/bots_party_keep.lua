@@ -322,6 +322,21 @@ local function joins(player, p, t)
                 end
             elseif t >= (j.leftAt or 0) + K.LEAVE_WAIT and xi.bots.joinBack(id, player) then
                 p.joins[id] = nil
+            elseif lead == nil and t >= (j.leftAt or 0) + K.LEAVE_WAIT + 1 then
+                -- (final soak) the join failed and nobody leads its party: his own old party, which a short relog leaves
+                -- behind with its bots in it. Out of it first (no party at all: nothing happens). (review) Only when no
+                -- real player is in that party: while he zones, his own party has no leader for a moment too
+                local withPlayer = false
+                for _, member in pairs(bot:getParty() or {}) do
+                    if member:getObjType() == xi.objType.PC and not BotIsBot(member:getID()) then
+                        withPlayer = true
+                    end
+                end
+
+                if not withPlayer then
+                    j.leftAt = t
+                    BotLeaveParty(id)
+                end
             end
         end
     end

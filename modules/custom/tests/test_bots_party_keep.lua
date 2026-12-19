@@ -573,6 +573,53 @@ check(s[1] == e1.id and s[2] == e2.id, 'both stay on the list')
 xi.alliance = nil
 
 -----------------------------------
+-- (final soak, 2026-12-19) a short relog: his bots stay online in his old party, which the game leaves led by nobody. They
+-- leave it, then join him
+-----------------------------------
+local shorty = character(9, 'Shorty', false)
+shorty.zone = 100
+onGameIn(shorty, false)
+local stay1, stay2 = bot('Stayone'), bot('Staytwo')
+BotJoinParty(stay1.id, shorty.id)
+BotJoinParty(stay2.id, shorty.id)
+ticks(K.SETTLE_S + 1, shorty)
+stay1.zone, stay2.zone = 100, 100
+local oldParty = shorty.party
+world[shorty.id] = nil
+leaveParty(shorty)
+oldParty.leader = nil -- (the game leaves it led by nobody)
+check(stay1.party == oldParty and stay1:getPartyLeader() == nil and #stay1:getParty() == 2, 'the model: his old party, led by nobody')
+local shorty2 = logIn(shorty)
+onGameIn(shorty2, false)
+ticks(K.LOGIN_WAIT + K.LEAVE_WAIT + 4, shorty2)
+check(stay1.party == shorty2.party and stay2.party == shorty2.party and stay1.party ~= nil,
+    'a short relog: they leave the party led by nobody and join him: ' .. partyOf(shorty2))
+check(told(shorty2) == '[Party] Back with you from your last session: Stayone, Staytwo.', 'one line names them')
+
+-- (review) a party led by nobody that still has a real player in it (a co-op friend; his own party while he zones) is
+-- not left: the bot stays with that player
+local host = character(12, 'Host', false)
+host.zone = 100
+onGameIn(host, false)
+local stay3 = bot('Staythree')
+BotJoinParty(stay3.id, host.id)
+ticks(K.SETTLE_S + 1, host)
+stay3.zone = 100
+local friend = character(13, 'Friend', false)
+friend.zone = 100
+local shared = host.party
+shared.members[#shared.members + 1] = friend
+friend.party = shared
+world[host.id] = nil
+leaveParty(host)
+shared.leader = nil
+local before = leaves
+local host2 = logIn(host)
+onGameIn(host2, false)
+ticks(K.LOGIN_WAIT + K.LEAVE_WAIT + 4, host2)
+check(stay3.party == shared and leaves == before, 'a party led by nobody with a real player still in it: the bot stays there')
+
+-----------------------------------
 -- the wiring, in the sources
 -----------------------------------
 local function read(path)

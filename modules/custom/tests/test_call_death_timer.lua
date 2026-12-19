@@ -314,7 +314,7 @@ bot.vars, body.vars = {}, {}
 -- ---------------------------------------------------------------- 8. a bot player you invite: travel time (bots.lua backReady)
 local botsSrc = readAll(string.format('%s/modules/custom/lua/bots.lua', SERVER))
 xi.bots = {}
-assert(loadstring(cut(botsSrc, 'xi.bots.backReady = function(bot)', '\nend\n', 'backReady')))()
+assert(loadstring(cut(botsSrc, 'xi.bots.backReady = function(bot, leader)', '\nend\n', 'backReady')))()
 check(T.arrive(you, bot.id, FIELD + 5) == 'travel' and bot.vars['[Bot]BackAt'] == clock + 300 and bot.vars['[Bot]CalledAt'] == clock,
     'invited in the field from another area: it arrives after the timer ([Bot]BackAt), its call noted')
 check(xi.bots.backReady(bot) == false, '... the zone follow waits')
@@ -377,6 +377,105 @@ you.engaged = true
 check(xi.bots.backReady(bot) == true and asked == 0, 'no fall on its timer: the fight is not even asked about')
 you.engaged = false
 T.left = realLeft
+-- (final soak J2) it took its Home Point while its player relogged (no leader: no [Bot]BackAt written): its fall still holds it
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 60, 0
+check(xi.bots.backReady(bot) == false, 'fallen 1 min ago, no [Bot]BackAt (Home Point during a relog): it still waits')
+clock = clock + 241
+check(xi.bots.backReady(bot) == true, '... and comes once its 5 minutes from the fall are over')
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock + 500, 0
+check(xi.bots.backReady(bot) == true, 'a fall stamped in the future (a clock that went back): never stuck')
+you.zone = CITY
+bot.vars['[Bot]FellAt'] = clock - 10
+check(xi.bots.backReady(bot) == true, 'you are in a town: no fall wait')
+-- (final soak J3) a town ends its way back here too: at the zone-in the town clear cannot see the bots of the party yet
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 10, clock + 110
+check(xi.bots.backReady(bot) == true and bot.vars['[Bot]BackAt'] == 0, 'you are in a town, its Home Point wait runs: it comes at once')
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = 0, clock + 200
+check(xi.bots.backReady(bot) == true and bot.vars['[Bot]BackAt'] == 0, 'you are in a town, its travel time runs: it comes at once')
+you.vars['[HC]Mode'] = 1
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 10, clock + 110
+check(xi.bots.backReady(bot) == false and bot.vars['[Bot]BackAt'] == clock + 110, 'Iron, in a town: its 2 minutes from the fall still hold')
+you.vars['[HC]Mode'] = 0
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'], bot.vars[T.BOT_TRIP] = 0, clock + 200, clock + 200
+check(xi.bots.backReady(bot) == false, 'in a town: a job-change trip goes on')
+you.zone = FIELD
+bot.vars['[Bot]BackAt'], bot.vars[T.BOT_TRIP] = clock + 200, 0
+check(xi.bots.backReady(bot) == false, 'in the field: its travel time holds')
+-- (review) Iron, in a town, its Home Point taken during a relog (no [Bot]BackAt): its 2 minutes from the fall hold, then end
+you.zone, you.vars['[HC]Mode'] = CITY, 1
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'], bot.vars[T.BOT_TRIP] = clock - 60, 0, 0
+check(xi.bots.backReady(bot) == false, 'Iron, in a town, no [Bot]BackAt: its 2 minutes from the fall still hold')
+clock = clock + 61
+check(xi.bots.backReady(bot) == true, '... and it comes once the 2 minutes are over')
+you.vars['[HC]Mode'] = 0
+-- (review) co-op: the town rule asks the player it follows, not the first player of its party
+local other = character(22, 'Other', FIELD)
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = 0, clock + 200
+check(xi.bots.backReady(bot, other) == false and bot.vars['[Bot]BackAt'] == clock + 200,
+    'co-op: you are in a town, the player it follows is in the field: its travel time holds')
+check(xi.bots.backReady(bot, you) == true, '... and when the one it follows is in the town, it comes at once')
+-- (soak, co-op) its fall too is asked of the player it follows: the first player of its party (you, in the field) does not
+-- hold it at its Home Point when the one it follows is in a town
+you.zone, other.zone = FIELD, CITY
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 20, clock + 100
+check(xi.bots.backReady(bot, other) == true and bot.vars['[Bot]BackAt'] == 0,
+    'co-op: fallen 20 s ago, the player it follows is in a town, you are in the field: it comes at once')
+bot.vars['[Bot]FellAt'], bot.vars['[Bot]BackAt'] = clock - 20, clock + 100
+check(xi.bots.backReady(bot, nil) == false, '... without a followed player: its party\'s first player (you, in the field) holds it')
+bot.vars = {}
+-- (review) co-op, alliances off: your own members follow another player (the party leader), but their keeper is you.
+-- Iron: your squadmate fell 20 s ago (its fall on its squad row, on you); the player it follows entered a town, whose
+-- town clear wiped the body's own stamp: Iron's 2 minutes from the fall still hold it
+local prevMin = T.baseSeconds() / 60
+setTimer(0)
+you.zone, other.zone, you.vars['[HC]Mode'] = FIELD, CITY, 1
+you.vars.SQUAD_FELL_7 = clock - 20
+body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = 0, clock + 10
+check(xi.bots.backReady(body, other) == false, 'co-op, Iron: your squadmate follows a player in a town: your 2 minutes from its fall hold it')
+clock = clock + 101
+check(xi.bots.backReady(body, other) == true, '... and it comes once they are over')
+-- your recruited bot (no squad row: its fall is its own) with the timer at 0: Iron's floor is yours, not the other player's
+local recruit = character(16000050, 'Recruit', FIELD)
+cards[recruit.id] = { owner = you.id }
+other.zone = FIELD
+recruit.vars['[Bot]FellAt'], recruit.vars['[Bot]BackAt'] = clock - 20, clock - 20
+check(xi.bots.backReady(recruit, other) == false, 'co-op, Iron, timer 0: your recruit that follows another player waits your 2 minutes')
+you.vars['[HC]Mode'] = 0
+check(xi.bots.backReady(recruit, other) == true, '... not Iron: timer 0, it comes')
+-- the player it follows fights: a fallen member does not come into that fight, whoever its keeper is
+recruit.vars['[Bot]FellAt'], recruit.vars['[Bot]BackAt'] = clock - 20, 0
+other.engaged = true
+check(xi.bots.backReady(recruit, other) == false, 'co-op: the player it follows fights: your fallen recruit waits')
+other.engaged = false
+-- not Iron, your squadmate's fall still runs on you, and the player it follows is in a town: it comes (the town rule)
+you.vars.SQUAD_FELL_7, other.zone = clock - 20, CITY
+setTimer(5)
+check(xi.bots.backReady(body, other) == true, 'co-op: your squadmate follows a player in a town: no fall wait there')
+you.vars.SQUAD_FELL_7, other.zone = 0, FIELD
+-- (review 2) the player it follows fights: only within T.FIGHT_HOLD_S of the fall, as T.left's own fight rule
+body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 7200, 0
+other.engaged = true
+check(xi.bots.backReady(body, other) == true, 'co-op: a fall two hours old is not held by the fight of the player it follows')
+other.engaged = false
+-- (review) one rule everywhere: your town ends your timers, also for a member that follows another player; asked twice,
+-- so a hold that only lasts one think is caught
+you.zone, other.zone = CITY, FIELD
+you.vars.SQUAD_FELL_7, body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 20, 0, 0
+check(xi.bots.backReady(body, other) == true and xi.bots.backReady(body, other) == true,
+    'co-op: you in a town, it follows a player in the field: your town ended its wait (twice the same)')
+-- and the other way round, held until its fall wait is over, think after think
+you.zone, other.zone, you.vars['[HC]Mode'] = FIELD, CITY, 1
+you.vars.SQUAD_FELL_7, body.vars['[Bot]FellAt'], body.vars['[Bot]BackAt'] = clock - 20, 0, 0
+check(xi.bots.backReady(body, other) == false and xi.bots.backReady(body, other) == false,
+    'co-op, Iron: it follows a player in a town, you in the field: your 2 minutes hold it, think after think')
+you.zone, other.zone, you.vars['[HC]Mode'], you.vars.SQUAD_FELL_7 = FIELD, FIELD, 0, 0
+-- (review 1) back with the player it follows: its fall ends on your squad row too (bots.lua's arrival asks its owner)
+check(botsSrc:find('pcall(xi.callTimer.arrived, owner, bot)', 1, true) ~= nil, 'the arrival also ends the fall on its owner\'s squad row')
+T.arrived(you, body)
+check(you.vars.SQUAD_FELL_7 == 0, '... T.arrived on its owner clears SQUAD_FELL_<mate>')
+cards[recruit.id], recruit.vars, body.vars = nil, {}, {}
+setTimer(prevMin)
+you.zone = FIELD
 bot.vars = {}
 
 -- the dead branch: its way back counts from its fall; "release" no longer skips it (Q2)
