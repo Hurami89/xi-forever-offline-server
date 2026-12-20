@@ -1460,9 +1460,28 @@ function F.invite(player, word, tell, wake)
             return refuse(player, tell, show, string.format('%s is playing with %s.', show, with))
         end
 
-        -- (2026-12-16, review) one the player took out that has not left yet: inviting it is wanting it back, it stays
+        -- (2026-12-20, the owner) one that lies fallen with you is released now and comes back from its Home Point
+        -- (bots.lua xi.bots.callFallen; review: one the player had taken out is in the plan again, F.calledBack); one that
+        -- gets up where it lies says so; one that stays down, or holds a Raise for "get up", is a refusal that says why
         local alliance = rawget(xi, 'alliance')
         local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
+        local fallen, words = nil, nil
+        if type(xi.bots) == 'table' and type(xi.bots.callFallen) == 'function' then
+            fallen, words = xi.bots.callFallen(player, bot)
+        end
+
+        if fallen == 'sent' or fallen == 'rising' then
+            if type(form) == 'table' and type(form.calledBack) == 'function' then
+                pcall(form.calledBack, player, id, show)
+            end
+
+            tell(player, words)
+            return true
+        elseif fallen ~= nil then
+            return refuse(player, tell, show, words)
+        end
+
+        -- (2026-12-16, review) one the player took out that has not left yet: inviting it is wanting it back, it stays
         local okB, back = false, false
         if
             withPlayer(bot, player) and

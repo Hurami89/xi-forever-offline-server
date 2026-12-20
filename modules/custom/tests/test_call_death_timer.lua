@@ -487,6 +487,62 @@ check(bot.vars[BACK] == clock + 120, 'Silver, timer 0: 2 minutes from when it he
 you.vars['[HC]Mode'] = 0
 setTimer(5)
 bot.vars = {}
+-- (2026-12-20, the owner: "Call back after a fall" retired) a bot player that lies fallen with you and is called (!bots come,
+-- the Friends tab's Invite) is released now, as a squadmate called (bots.lua xi.bots.callFallen, call_timer.lua T.releaseOnCall)
+do
+    assert(loadstring(cut(botsSrc, 'xi.bots.callFallen = function(player, bot)', '\nend\n', 'callFallen')))()
+    local homes, brains = {}, {}
+    local savedState = xi.bots.state
+    xi.bots.state = function(id) return brains[id] end
+    BotHomepoint = function(id) homes[#homes + 1] = id end
+    local partyWas, allianceBefore = you.party, you.alliance
+    bot.vars, bot.hp, bot.zone, you.party, you.alliance = {}, 0, FIELD + 5, { you, bot }, {}
+    brains[bot.id] = { deadAt = clock - 20, deadWait = 180, fellWithPlayer = true }
+    local how, words = xi.bots.callFallen(you, bot)
+    check(how == 'sent' and homes[1] == bot.id and bot.vars[BACK] == clock + 300 and bot.vars[T.HOME_TRIP] == 1 and
+        words == 'Hollow is on the way: about 5 min.', 'a bot player fallen in your party, called: it heads home now and travels 5 minutes: ' .. tostring(words))
+    check(brains[bot.id].deadAt == nil and brains[bot.id].fellWithPlayer == nil, '... its wait for a Raise is over (its brain does not send it twice)')
+    homes, bot.vars = {}, {}
+    local inside = { id = 1 }
+    bot.getBattlefield, you.getBattlefield = function() return inside end, function() return inside end
+    bot.zone = FIELD
+    you.zone = FIELD
+    how, words = xi.bots.callFallen(you, bot)
+    check(how == 'stays' and #homes == 0 and words == 'Hollow is down and stays here until a Raise.', 'in a battlefield with you: it stays down for a Raise')
+    brains[bot.id] = { getUpWait = 'safe' }
+    how, words = xi.bots.callFallen(you, bot)
+    check(how == 'held' and #homes == 0 and words == 'Hollow is down and holds its Raise: "/p Hollow get up" brings it up.',
+        'it holds a Raise for "get up": not released, as a squadmate (in a battlefield too: "get up" is what brings it up)')
+    bot.getBattlefield, you.getBattlefield = nil, nil
+    brains[bot.id] = { raiseSeen = clock + 5 }
+    bot.hasRaiseTractorMenu = function() return true end
+    how, words = xi.bots.callFallen(you, bot)
+    check(how == 'rising' and #homes == 0 and words == 'Hollow takes the Raise it was given and gets up where it lies.',
+        '(review) a Raise is offered and it takes it in a moment: not thrown away for a trip home')
+    bot.hasRaiseTractorMenu = nil
+    brains[bot.id] = { raiseSeen = clock + 5 }
+    xi.bots.callFallen(you, bot)
+    check(#homes == 1 and brains[bot.id].raiseSeen == nil, '(review) released: a Raise it was about to take is forgotten with its wait')
+    homes, bot.vars = {}, {}
+    local allianceWas = xi.alliance
+    xi.alliance = { playsWith = function(_, b) return b == bot and 'Visitor' or nil end }
+    check(xi.bots.callFallen(you, bot) == nil and #homes == 0, '(review) co-op: one that plays with the other player is not yours to release')
+    xi.alliance = allianceWas
+    brains[bot.id] = {}
+    you.party = { you }
+    check(xi.bots.callFallen(you, bot) == nil and #homes == 0, 'not in your party or alliance: not yours to release')
+    you.party, bot.hp = { you, bot }, 1000
+    check(xi.bots.callFallen(you, bot) == nil and #homes == 0, 'alive: nothing')
+    bot.vars, bot.zone, xi.bots.state, BotHomepoint = {}, FIELD + 5, savedState, function() end
+    you.party, you.alliance = partyWas, allianceBefore
+    check(botsSrc:find("    elseif action == 'come' then\n        local id, bot = botByName(a1)\n        if not id or not bot then\n" ..
+        "            tell(player, 'Usage: !bots come <Name>  (the bot must be online)')\n            return\n        end\n\n" ..
+        "        -- (2026-12-20, the owner) one that lies fallen with you is released now: it comes back from its Home Point\n" ..
+        "        local fallen, words = xi.bots.callFallen(player, bot)", 1, true) ~= nil, 'bots.lua: !bots come releases one that lies fallen with you')
+    local friendsSrc = readAll(string.format('%s/modules/custom/lua/bots_friends.lua', SERVER))
+    check(friendsSrc:find('fallen, words = xi.bots.callFallen(player, bot)', 1, true) ~= nil, 'bots_friends.lua: the Friends tab\'s Invite too')
+end
+
 check(botsSrc:find('        if leader then\n            st.fellWithPlayer = true\n        end', 1, true) ~= nil and
     botsSrc:find('pcall(xi.callTimer.noteFall', 1, true) == nil, 'its fall is no trip yet: a fall with a player is remembered, nothing is stamped')
 
@@ -647,7 +703,7 @@ xi.recruits = { STATE_PATH = STATE }
 xi.squad = { MAX_SLOTS = 18, alliancesOn = function() return false end, plansOn = function() return false end }
 xi.settings = { main = {}, map = {} }
 xi.zoneMisc, xi.zone = {}, {}
-local perks = { callBack = true }
+local perks = {}
 xi.v2.member.perk = function(_, name) return perks[name] ~= false end
 function GetServerVariable(key)
     return key == xi.recruits.IMPORTED_VAR and 1 or 0
@@ -735,22 +791,56 @@ local homes = {}
 BotHomepoint = function(id) homes[#homes + 1] = id end
 R.call(you, tostring(body.id), true)
 check(homes[1] == body.id and zelda.vars[BACK] == clock + 300 and you.vars.SQUAD_FELL_7 == clock and lastSaid('Zelda is on the way: about 5 min.'),
-    '"Back after a fall": called while it lies fallen, it heads home now and travels 5 minutes')
+    '(2026-12-20) called while it lies fallen: it heads home now and travels 5 minutes (no perk needed any more)')
+-- (2026-12-20, the owner: "Call back after a fall" retired) a GM's old setting for it changes nothing
 perks.callBack = false
 zelda.vars, homes = {}, {}
 R.call(you, tostring(body.id), true)
-check(#homes == 0 and lastSaid('Zelda is down: a Raise brings it back now'), '"Back after a fall" off: a Raise, or its own way home')
--- (review) what brings back one that stays down
+check(homes[1] == body.id and zelda.vars[BACK] == clock + 300 and lastSaid('Zelda is on the way: about 5 min.'),
+    '... an old "callBack off" in saved data is ignored: released all the same')
+perks.callBack = nil
+-- (2026-12-20) in a formed alliance it was kept down for "release yes": a call is a release, it goes
 local savedAlliance, savedBots = xi.alliance, xi.bots
 xi.alliance = { form = { staysDown = function() return true end } }
+zelda.vars, homes = {}, {}
 R.call(you, tostring(body.id), true)
-check(lastSaid('Zelda is down and stays here until a Raise.'), 'it stays down where it cannot come back from its Home Point: you are told so')
+check(homes[1] == body.id and zelda.vars[BACK] == clock + 300, 'in an alliance that stands: the call releases it too (as "release yes")')
 xi.alliance = savedAlliance
-xi.bots = { state = function(id) return id == body.id and { getUpWait = 'call' } or nil end }
+-- a battlefield or an instance you are in with it: it could not come back in, it stays down for a Raise
+local inside = { id = 1 }
+zelda.getBattlefield = function() return inside end
+you.getBattlefield = function() return inside end
+zelda.getInstance = function() return nil end
+you.getInstance = function() return nil end
+zelda.vars, homes = {}, {}
 R.call(you, tostring(body.id), true)
-check(lastSaid('Zelda is down and holds its Raise: "/p Zelda get up" brings it up.'), 'it holds a Raise for "get up": you are told so')
+check(#homes == 0 and (zelda.vars[BACK] or 0) == 0 and lastSaid('Zelda is down and stays here until a Raise.'), 'in a battlefield with you: it stays down, you are told so')
+zelda.getBattlefield, you.getBattlefield = function() return nil end, function() return nil end
+zelda.getInstance, you.getInstance = function() return inside end, function() return inside end
+R.call(you, tostring(body.id), true)
+check(#homes == 0 and lastSaid('Zelda is down and stays here until a Raise.'), '... in an instance with you: the same')
+you.getInstance = function() return nil end
+R.call(you, tostring(body.id), true)
+check(homes[1] == body.id, '... you have left the instance: the call releases it')
+zelda.getBattlefield, you.getBattlefield, zelda.getInstance, you.getInstance = nil, nil, nil, nil
+-- it holds a Raise (or its own Reraise) for "get up": the player's Getting up choice, kept
+xi.bots = { state = function(id) return id == body.id and { getUpWait = 'call' } or nil end }
+zelda.vars, homes = {}, {}
+R.call(you, tostring(body.id), true)
+check(#homes == 0 and lastSaid('Zelda is down and holds its Raise: "/p Zelda get up" brings it up.'), 'it holds a Raise for "get up": not released, you are told so')
 xi.bots = savedBots
-perks.callBack = nil
+-- (review) a Raise is offered and it takes it in a moment: it gets up where it lies, no trip home
+zelda.hasRaiseTractorMenu = function() return true end
+zelda.vars, homes = {}, {}
+local came = R.call(you, tostring(body.id), true)
+check(came == true and #homes == 0 and (zelda.vars[BACK] or 0) == 0 and lastSaid('Zelda takes the Raise it was given and gets up where it lies.'),
+    'a Raise offered: it gets up where it lies, you are told so')
+zelda.hasRaiseTractorMenu = nil
+-- (review) the game bringing it back (off a mount, a town's edge: untimed) is no call: it keeps its wait for a Raise
+zelda.vars, homes = {}, {}
+R.call(you, tostring(body.id), false)
+check(#homes == 0 and (zelda.vars[BACK] or 0) == 0 and lastSaid('Zelda is down: a Raise brings it back, or it heads home by itself'),
+    'brought back by the game while it lies fallen: not released, it waits for a Raise as a bot player')
 people[body.id], online[body.id], you.party = nil, nil, { you }
 state[body.id].out = 0
 -- (review) a town under a Hardcore floor tells the time left; one called in your area during a fight waits it out

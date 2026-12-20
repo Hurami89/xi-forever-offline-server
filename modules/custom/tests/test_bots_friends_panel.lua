@@ -304,6 +304,33 @@ check(F.invite(me, 'Hollowmere', tell, function() return false, 'Hollowmere coul
     and told[1] == 'Hollowmere could not log in: no room.', 'Invite: a failed log in says why')
 botRows[17000050].online = true
 
+-- (2026-12-20, the owner: "Call back after a fall" retired) one that lies fallen with you: invited, it is released now
+-- (bots.lua xi.bots.callFallen, tested in test_call_death_timer.lua); one that stays down or holds a Raise: a refusal
+do
+    local down = addBot(17000060, 'Dov', {})
+    me.party = { me, down }
+    local answer = { 'sent', 'Dov is on the way: about 5 min.' }
+    local asked = 0
+    local botsWas = xi.bots
+    xi.bots = { callFallen = function(player, b)
+        asked = asked + 1
+        if player == me and b == down then
+            return answer[1], answer[2]
+        end
+    end }
+    told, joins = {}, {}
+    check(F.invite(me, 'Dov', tell, wake) == true and told[1] == 'Dov is on the way: about 5 min.' and #joins == 0 and asked == 1,
+        'Invite: fallen in your party, it is released now and travels back (no join, no "with you already")')
+    answer = { 'held', 'Dov is down and holds its Raise: "/p Dov get up" brings it up.' }
+    told, me.said = {}, {}
+    check(F.invite(me, 'Dov', tell, wake) == false and told[1] == answer[2] and lines('squadpanel:alno|')[1] == 'squadpanel:alno|fr|Dov|-|' .. answer[2],
+        'Invite: it holds a Raise for "get up": refused, the menu gets why')
+    answer = {}
+    told = {}
+    check(F.invite(me, 'Dov', tell, wake) == false and told[1] == 'Dov is with you already.', 'Invite: alive with you: with you already, as before')
+    xi.bots = botsWas
+end
+
 -- your party is full
 me.party = { me }
 for i = 1, 5 do me.party[#me.party + 1] = newEntity({ id = 300 + i, name = string.format('Fill%d', i) }) end

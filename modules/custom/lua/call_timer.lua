@@ -9,8 +9,8 @@
 --     where it was) joins your party where it is and arrives when its trip is over: bots.lua's zone follow brings it
 --     (xi.bots.backReady). One in your area walks over, no trip. A trip that runs is never restarted or made longer; a
 --     dismiss ends it (T.dismissed), and the next call is a full trip again.
---   * A fallen member's trip starts when it heads home to its Home Point (T.homeTrip): at once, or once it is released
---     when it stays down for a Raise. A Raise brings it back where it fell, at once.
+--   * A fallen member's trip starts when it heads home to its Home Point (T.homeTrip): after its wait for a Raise, or at
+--     once when you call it (T.releaseOnCall) or release it. A Raise brings it back where it fell, at once.
 --   * No member arrives while you, your party or your alliance fight, called or fallen, at timer 0 too: it arrives once
 --     the fight is over. A trip due more than T.FIGHT_HOLD_S ago no longer waits for a fight.
 --   * Iron, Steel and Silver ([HC]Mode 1-3, and permadeath Randomized) travel T.HC_FALL_S at the least after a fall, in
@@ -476,6 +476,92 @@ T.homeTrip = function(bot, leader)
 
     bot:setCharVar(T.BOT_BACK, now + secs)
     return now + secs
+end
+
+-- is this member shut in with its player: both in a battlefield or an instance, in the same area (it could not come back in)
+T.shutIn = function(bot, player)
+    if player == nil then
+        return false
+    end
+
+    local ok, inside = pcall(function()
+        local function shut(e)
+            return e:getBattlefield() ~= nil or e:getInstance() ~= nil
+        end
+
+        return player:getZoneID() == bot:getZoneID() and shut(bot) and shut(player)
+    end)
+
+    return ok and inside == true
+end
+
+-- (2026-12-20, the owner: the perk "Call back after a fall" retired, its effect for every member) Calling a fallen member
+-- releases it now: it heads to its Home Point and its trip back starts (T.homeTrip), a New squadmate the player calls
+-- (squad_recruits.lua R.riseOnCall) and a bot player in the player's party or alliance (bots.lua xi.bots.callFallen: !bots
+-- come, bots_friends.lua F.invite) alike. A member that is not called keeps its wait for a Raise (bots.lua, the dead
+-- branch). Not released:
+--   * 'held': it holds a Raise or its own Reraise for "get up" (the player's Getting up choice, bots.lua
+--     xi.bots.reraiseHold): "/p <name> get up" brings it up where it lies.
+--   * 'rising': a Raise is offered and it takes it in a moment (the dead branch): it gets up where it lies.
+--   * 'stays': it lies inside a battlefield or an instance its player is in (T.shutIn): a Raise brings it.
+-- -> 'sent', 'held', 'rising', 'stays', or nil (it is not lying fallen, or this server cannot send it home)
+T.releaseOnCall = function(bot, player)
+    local okD, down = pcall(function()
+        return bot:isDead() and bot:getHP() == 0 -- (at 0 HP only: isDead() is also true while it changes areas)
+    end)
+
+    if not okD or not down or type(BotHomepoint) ~= 'function' then
+        return nil
+    end
+
+    local bots = rawget(xi, 'bots')
+    local okS, st = false, nil
+    if type(bots) == 'table' and type(bots.state) == 'function' then
+        okS, st = pcall(bots.state, bot:getID())
+    end
+
+    st = okS and type(st) == 'table' and st or nil
+    if st ~= nil and st.getUpWait ~= nil then
+        return 'held'
+    end
+
+    local okR, offered = pcall(function()
+        return bot:hasRaiseTractorMenu()
+    end)
+
+    if okR and offered == true then
+        return 'rising'
+    end
+
+    if T.shutIn(bot, player) then
+        return 'stays'
+    end
+
+    -- (as the dead branch does when it heads home: its wait is over)
+    if st ~= nil then
+        st.deadAt, st.deadWait, st.releaseNow, st.releaseBack, st.fellWithPlayer, st.raiseSeen = nil, nil, nil, nil, nil, nil
+    end
+
+    pcall(T.homeTrip, bot, player)
+    BotHomepoint(bot:getID())
+    return 'sent'
+end
+
+-- what the player is told about a call to a fallen member, by T.releaseOnCall's answer; nil: nothing to say
+T.releaseWords = function(player, id, name, how)
+    if how == 'sent' then
+        local left, why = T.left(player, id)
+        local about = (why == 'fight' and 'once the fight is over') or (left > 0 and T.about(left)) or nil
+        return about ~= nil and string.format('%s is on the way: %s.', name, about) or string.format('%s is on the way.', name)
+    elseif how == 'held' then
+        return string.format('%s is down and holds its Raise: "/p %s get up" brings it up.', name, name)
+    elseif how == 'rising' then
+        return string.format('%s takes the Raise it was given and gets up where it lies.', name)
+    elseif how == 'stays' then
+        return string.format('%s is down and stays here until a Raise.', name)
+    end
+
+    return nil
 end
 
 -- (review) A member that is in the player's area already walks over, but not yet while its keeper's Hardcore floor after

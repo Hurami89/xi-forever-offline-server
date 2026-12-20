@@ -646,21 +646,13 @@ R.noteFall = noteFall
 
 -- (2026-12-11, Discord bug report) a fallen mate that is called comes back up, as a Classic mate is called back fresh: its
 -- body goes to its Home Point now (the game's own way up, as for any character). (2026-12-19, the owner's travel-time
--- decisions) "Back after a fall": the call releases it, its trip back starts now (call_timer.lua T.homeTrip) and it
--- arrives after the call/death timer, never in a fight. A Raise brings it back at once. "Back after a fall" off: the bots'
--- own way, as any bot player (it heads home by itself). -> true when it was sent up
+-- decisions) the call releases it, its trip back starts now (call_timer.lua T.homeTrip) and it arrives after the
+-- call/death timer, never in a fight. A Raise brings it back at once. (2026-12-20, the owner) for every member, as a bot
+-- player: the perk "Call back after a fall" is retired. Not in a battlefield or an instance its player is in, nor while it
+-- holds a Raise for "get up" (call_timer.lua T.releaseOnCall). -> true when it was sent up, and T.releaseOnCall's answer
 R.riseOnCall = function(bot, owner, e)
-    if
-        not bot:isDead() or
-        not perkOn(bot, 'callBack') or
-        type(BotHomepoint) ~= 'function'
-    then
-        return false
-    end
-
-    T.homeTrip(bot, owner)
-    BotHomepoint(bot:getID())
-    return true
+    local how = T.releaseOnCall(bot, owner)
+    return how == 'sent', how
 end
 
 -----------------------------------
@@ -2555,10 +2547,11 @@ local function step(id, e, list, t, cache)
     -- (2026-12-15, Discord Jaymz) dismissed while it lay dead, it logged out dead, and a call after the wait logged it in
     -- dead: that counted as a new fall and started the wait again. Called back now, it rises as R.riseOnCall raises one
     -- that stayed: its Home Point, then its trip back (2026-12-19: a full trip, call_timer.lua T.homeTrip).
-    -- (Only at its first look after the call: one that falls later in the fight is a fall, noted below.)
+    -- (Only at its first look after the call: one that falls later in the fight is a fall, noted below. 2026-12-20, review:
+    -- only after the player's own call, timed: the game bringing it back is no call)
     if bot and not r.looked then
         r.looked = true
-        if r.calledAt and not r.rose and not r.fell and bot:isDead() then
+        if r.calledAt and r.timed and not r.rose and not r.fell and bot:isDead() then
             local okR, rose = pcall(R.riseOnCall, bot, owner, e)
             if okR and rose then
                 r.rose = true
@@ -3303,33 +3296,33 @@ R.call = function(player, word, timed, quiet)
         end
 
         local bot = row.online and GetPlayerByID(id) or nil
-        -- (2026-12-11, Discord bug report) a fallen mate that is called rises first (R.riseOnCall: its trip back starts)
-        local rose = bot ~= nil and R.riseOnCall(bot, player, e)
-        -- (2026-12-19, review) one that lies fallen in your party without "Back after a fall": what brings it back from there
-        -- (it holds a Raise for "get up"; it stays down where it cannot come back from its Home Point: an alliance that
-        -- stands, a battlefield, an instance; else a Raise, or its own way home)
-        if bot and inParty(bot, player) and not rose and bot:isDead() then
-            local bots = rawget(xi, 'bots')
-            local okS, brain = false, nil
-            if type(bots) == 'table' and type(bots.state) == 'function' then
-                okS, brain = pcall(bots.state, id)
-            end
+        -- (2026-12-11, Discord bug report) a fallen mate that is called rises first (R.riseOnCall: its trip back starts).
+        -- (2026-12-20, review) only when the player calls it (timed): the game bringing it back (off a mount, a town's edge)
+        -- is no call, and one that lies fallen then keeps its wait for a Raise, as a bot player
+        local rose, how = false, nil
+        if bot ~= nil and timed then
+            rose, how = R.riseOnCall(bot, player, e)
+        end
 
-            local alliance = rawget(xi, 'alliance')
-            local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
-            local okD, stays = false, false
-            if type(form) == 'table' and type(form.staysDown) == 'function' then
-                okD, stays = pcall(form.staysDown, bot, player)
-            end
+        local alliance = rawget(xi, 'alliance')
+        local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
+        if rose and plansOn(player) and type(form) == 'table' and type(form.calledBack) == 'function' then
+            pcall(form.calledBack, player, id, e.name, e.mn) -- (review: one the player had taken out is in the plan again)
+        end
 
-            if okS and type(brain) == 'table' and brain.getUpWait ~= nil then
-                tell(player, string.format('%s is down and holds its Raise: "/p %s get up" brings it up.', e.name, e.name))
-            elseif okD and stays == true then
-                tell(player, string.format('%s is down and stays here until a Raise.', e.name))
-            else
-                tell(player, string.format('%s is down: a Raise brings it back now, or it heads home and comes back from there.', e.name))
-            end
+        -- (2026-12-20) a Raise is offered and it takes it: it gets up where it lies
+        if how == 'rising' then
+            e.out, e.away = 1, nil
+            tell(player, T.releaseWords(player, id, e.name, how))
+            return true
+        end
 
+        -- (2026-12-19, review; 2026-12-20) one that lies fallen and was not sent up: it holds a Raise for "get up", or it lies
+        -- in a battlefield or an instance with you (it could not come back in), or the game brought it back: you are told
+        -- what brings it up
+        if bot and not rose and bot:isDead() and (inParty(bot, player) or how ~= nil) then
+            tell(player, T.releaseWords(player, id, e.name, how) or
+                string.format('%s is down: a Raise brings it back, or it heads home by itself and comes back from there.', e.name))
             why = 'it lies fallen'
             return false
         end
@@ -3346,8 +3339,6 @@ R.call = function(player, word, timed, quiet)
             e.out, e.away = 1, nil
             -- (2026-12-16, plans, review) one the player had taken out, still here (a fight): called back, it stays and is in
             -- the plan again (alliance_form.lua F.calledBack)
-            local alliance = rawget(xi, 'alliance')
-            local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
             local okB, back = false, false
             if
                 plansOn(player) and
@@ -3386,11 +3377,11 @@ R.call = function(player, word, timed, quiet)
         e.out, e.away = 1, nil
         run[id] = { tries = 0, applied = run[id] and run[id].applied or nil,
             meritsOf = run[id] and run[id].meritsOf or nil, lvlCap = run[id] and run[id].lvlCap or nil,
-            calledAt = os.time(), byHand = true, rose = rose or nil, -- (step 5b: its call is timed, R.callTimes)
+            -- (step 5b: its call is timed, R.callTimes; timed: the player's own call, its first look after a log in)
+            calledAt = os.time(), byHand = true, rose = rose or nil, timed = timed or nil,
             hello = timed and os.time() or nil } -- (2026-12-23) its player called it: it says its line when it is there (R.greets)
         -- (alliances, fix 6) a form or a breakup calls many at once: one line for them (alliance.lua A.notice); one alone
         -- reads as before
-        local alliance = rawget(xi, 'alliance')
         -- (2026-12-19) one on its way says how long, or that it waits out your fight: one line for those that say the same
         local about = (held == 'fight' and 'once the fight is over') or (left > 0 and T.about(left)) or nil
         local text = about ~= nil and string.format('%%s is on the way: %s.', about) or '%s is on the way.'
@@ -4838,7 +4829,7 @@ end
 
 -- the world's perks for the menu and !recruit perks: { preset = 'comforts' | 'normal' | 'mixed', on = 'a,b' | '-',
 -- list = { { name, on, own } } in the order of the design's table }
-R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare',
+R.PERK_ORDER = { 'supplies', 'sharedGear', 'spells', 'maxSkills', 'keepLevel', 'fastRest', 'noShare',
     'ownerMerits', 'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor', 'unseen' }
 R.perksLine = function()
     local M = member()

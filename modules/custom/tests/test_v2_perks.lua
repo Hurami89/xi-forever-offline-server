@@ -242,7 +242,7 @@ local function config(cfg)
     return M.reload()
 end
 
-local SWITCHED = { 'supplies', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'ownerMerits',
+local SWITCHED = { 'supplies', 'spells', 'maxSkills', 'keepLevel', 'fastRest', 'noShare', 'ownerMerits',
     'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor' }
 local function switches(value, but)
     local t = {}
@@ -266,6 +266,17 @@ check(config({ preset = 'comforts', notice = true, perks = switches(true) }) == 
 check(config({ preset = 'normal', notice = false, perks = switches(false) }) == 'normal' and M.perk(body, 'unseen') and not M.perk(body, 'spells'),
     'all off, monsters do not notice them')
 check(config({ preset = 'normal', perks = {} }) == 'comforts' and M.perk(body, 'spells'), 'a perk the launcher does not name is on')
+-- (2026-12-20, the owner) "Call back after a fall" retired: a launcher that still writes callBack changes nothing
+local old = switches(true)
+old.callBack = false
+check(config({ preset = 'comforts', perks = old }) == 'comforts' and R.perksLine().on:find('callBack', 1, true) == nil,
+    'retired: a saved callBack = false is ignored (all on stays "comforts", the menu line names no callBack)')
+for _, name in ipairs(R.PERK_ORDER) do
+    check(name ~= 'callBack', 'retired: callBack is not in the menu\'s perk order')
+end
+told = {}
+R.command(owner, 'perk', 'callBack', 'off')
+check(not toldAbout('The perk callBack') and toldAbout('Perks in this world'), 'retired: !recruit perk callBack off sets nothing (the perks are listed instead)')
 
 -- the line for the menu: whole names, inside a chat line's 150 bytes
 local sentLines = {}
@@ -395,17 +406,19 @@ local homepoints = {}
 BotHomepoint = function(id) homepoints[#homepoints + 1] = id end
 body.dead = true
 body.vars['[Bot]BackAt'] = nil
-serverVars[M.PERK_VAR .. 'callBack'] = 1
+body.getHP = function() return 0 end
+-- (2026-12-20, the owner) the perk "Call back after a fall" is retired: a GM's old setting for it, or the preset, changes nothing
+serverVars[M.PERK_VAR .. 'callBack'] = 2
 local before = os.time()
 check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), '(2026-12-19) called while it lies fallen: it rises at its Home Point at once, no wait before a call')
 check(body.vars['[Bot]BackAt'] >= before + 300 and body.vars['[Bot]BackAt'] <= os.time() + 300 and body.vars['[Bot]HomeTrip'] == 1,
     '... and its trip back starts now: it arrives after the call/death timer (5 minutes)')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
-check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '"Back after a fall" off: the bots\' own way, as any bot')
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-body.dead = false
+check(M.PERKS.callBack == nil and not M.perk(body, 'callBack') and M.preset() == 'normal', '(2026-12-20) "callBack" is no perk any more: an old GM setting "off" and Normal rules still release it')
+serverVars[M.PERK_VAR .. 'callBack'] = nil
+body.getHP = function() return 1000 end
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '(review) not at 0 HP (it changes areas): nothing')
+body.dead, body.getHP = false, nil
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, 'alive: nothing (a call never heals a living body)')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
 owner.vars['SQUAD_FELL_' .. e.mate] = nil
 BotHomepoint = nil
 
@@ -755,9 +768,8 @@ do
     BotList = function() return { [16000020] = { online = online } } end
     owner.vars['SQUAD_FELL_' .. e.mate] = 0 -- (2026-12-19: no fall waiting, call_timer.lua)
     body.vars['[Bot]BackAt'] = nil -- (no trip running from section 3b)
-    serverVars[M.PERK_VAR .. 'callBack'] = 1
     e.out = 0
-    R.call(owner, tostring(16000020))
+    R.call(owner, tostring(16000020), true) -- (2026-12-20, review: the player's own call, timed)
     online, players[16000020], body.dead = true, body, true
     local hpBefore = body.getHP
     body.getHP = function() return 0 end -- (a fall is at 0 HP: alliances' noteFall, round 7)
@@ -773,7 +785,6 @@ do
     check(#homes == 0, 'still down at the next look: it is not sent home twice')
     body.dead, e.out, body.getHP = false, 1, hpBefore
     BotList, players[16000020], BotHomepoint = realBotList, nil, nil
-    serverVars[M.PERK_VAR .. 'callBack'] = 0
 end
 
 preset(nil)

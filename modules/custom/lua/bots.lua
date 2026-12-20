@@ -1553,6 +1553,37 @@ local function tell(player, text)
     player:printToPlayer('[Bots] ' .. text, (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 29)
 end
 
+-- (2026-12-20, the owner: the perk "Call back after a fall" retired, its effect for every member) the player calls or
+-- invites a bot player that lies fallen in the player's party or alliance (!bots come, the Friends tab's Invite): it is
+-- released now and its trip back starts, as a New squadmate called (call_timer.lua T.releaseOnCall). (!bots invite with
+-- the plans switch off stays the release's: tests/test_bots_friends_panel.lua.) -> nil when it does not lie fallen with
+-- the player; else T.releaseOnCall's answer ('sent', 'held', 'rising', 'stays') and the line that tells the player
+-- (T.releaseWords)
+xi.bots.callFallen = function(player, bot)
+    local id = bot:getID()
+    if not xi.callTimer.withPlayer(player, id) then
+        return nil
+    end
+
+    -- (review) in co-op, one that plays with the other player of the alliance is that player's to call
+    local alliance = rawget(xi, 'alliance')
+    local okW, other = false, nil
+    if type(alliance) == 'table' and type(alliance.playsWith) == 'function' then
+        okW, other = pcall(alliance.playsWith, player, bot)
+    end
+
+    if okW and other ~= nil then
+        return nil
+    end
+
+    local how = xi.callTimer.releaseOnCall(bot, player)
+    if how == nil then
+        return nil
+    end
+
+    return how, xi.callTimer.releaseWords(player, id, bot:getName(), how)
+end
+
 -- (2026-12-16) the plans menu's path: the switch "Alliances and plans" on and this player's squadmates New
 -- (squad_recruits.lua R.plansOn asks squad.lua's xi.squad.plansOn, or the switch alone on a server without it yet)
 local function plansOn(player)
@@ -6225,6 +6256,13 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
         local id, bot = botByName(a1)
         if not id or not bot then
             tell(player, 'Usage: !bots come <Name>  (the bot must be online)')
+            return
+        end
+
+        -- (2026-12-20, the owner) one that lies fallen with you is released now: it comes back from its Home Point
+        local fallen, words = xi.bots.callFallen(player, bot)
+        if fallen ~= nil then
+            tell(player, words)
             return
         end
 

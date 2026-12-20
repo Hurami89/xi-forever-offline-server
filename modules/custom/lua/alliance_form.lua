@@ -724,7 +724,8 @@ end
 -- death and recovery (design 4.6)
 -----------------------------------
 -- (bots.lua, the dead branch) it does not go to its Home Point by itself: in an alliance that stands, and in a
--- battlefield or an instance (it could not come back in). Only "release yes" sends it (st.releaseNow).
+-- battlefield or an instance (it could not come back in). Only "release yes" sends it (st.releaseNow), or (2026-12-20, the
+-- owner) the player's call, outside a battlefield or an instance (call_timer.lua T.releaseOnCall).
 -- (2026-12-17, soak: seven lay for ten minutes in the area their player had left) Only where its player still is: once he is in another
 -- area it goes to its Home Point after its wait and comes to him from there. And with plans the row "Wait for Raise" is the wait
 -- in an alliance too: it stays only in a battlefield or an instance its player is in, where it could not come back to him
@@ -3272,7 +3273,8 @@ F.add = function(controller, word, n, moving, id)
         -- the recruits' own, which tells the line-up: F.calledBack)
         -- ((2026-12-16, review) which says the line itself: not said twice)
         if who.kind == 'recruit' then
-            xi.recruits.call(controller, tostring(who.id))
+            -- (2026-12-20) the player's own add is a call: a fallen one is released (call_timer.lua T.releaseOnCall)
+            xi.recruits.call(controller, tostring(who.id), true)
             F.calledBack(controller, who.id, who.name, who.alt)
             return {}, true
         end
