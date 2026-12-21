@@ -431,6 +431,8 @@ check(botsSrc:find('pcall(xi.callTimer.arrived, owner, bot)', 1, true) ~= nil, '
 -- (soak J4) the game's own party invite (bots.cpp asks xi.bots.onInvite): the same travel rule
 assert(loadstring(cut(botsSrc, 'xi.bots.wayWords = function(player, id, how)', '\nend\n', 'wayWords')))()
 local told = {}
+-- (2026-12-20) the player's line comes from call_timer.lua T.tellOnWay, printed to the player
+you.printToPlayer = function(_, text) told[#told + 1] = text end
 local onInvite = assert(loadstring(string.format([[
 local tell, tele, state = ...
 %s
@@ -443,7 +445,7 @@ bot.timer = function() end
 bot.vars = {}
 bot.zone = FIELD + 5
 onInvite(bot, 'You')
-check(answers[1] == true and bot.vars[BACK] == clock + 300 and told[1] == 'Hollow accepts and is on the way: about 5 min.',
+check(answers[1] == true and bot.vars[BACK] == clock + 300 and told[1] == '[Bots] Hollow accepts and is on the way: about 5 min.',
     'a party invite in the field from another area: it accepts and travels 5 minutes, you are told')
 bot.vars, told = {}, {}
 bot.zone = FIELD
@@ -674,7 +676,7 @@ partyBefore, allianceBefore = you.party, you.alliance
 you.party, you.alliance = { you, body, pt1 }, {}
 you.engaged = true
 onInvite(bot, 'You')
-check(told[1] == 'Hollow accepts and is on the way: once the fight is over.', 'a party invite in your area during a fight: it waits it out, you are told')
+check(told[1] == '[Bots] Hollow accepts and is on the way: once the fight is over.', 'a party invite in your area during a fight: it waits it out, you are told')
 you.engaged = false
 you.party, you.alliance = partyBefore, allianceBefore
 bot.vars, bot.zone, told = {}, FIELD + 5, {}

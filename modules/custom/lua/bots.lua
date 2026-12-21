@@ -1303,12 +1303,7 @@ xi.bots.wayWords = function(player, id, how)
         return nil
     end
 
-    local left, why = xi.callTimer.left(player, id)
-    if why == 'fight' then
-        return 'once the fight is over'
-    end
-
-    return left > 0 and xi.callTimer.about(left) or nil
+    return xi.callTimer.onWayAbout(player, id)
 end
 
 -- `leader`: the player its zone follow goes after (co-op: not always the first player of its party)
@@ -1579,6 +1574,11 @@ xi.bots.callFallen = function(player, bot)
     local how = xi.callTimer.releaseOnCall(bot, player)
     if how == nil then
         return nil
+    end
+
+    -- (2026-12-20) sent home: it says in your party that it is on its way (the caller prints the words)
+    if how == 'sent' then
+        xi.callTimer.sayOnWay(player, id)
     end
 
     return how, xi.callTimer.releaseWords(player, id, bot:getName(), how)
@@ -3642,6 +3642,8 @@ think = function(bot, token)
     if leader then
         st.withName, st.withZone, st.myZone, st.withLostAt = leader:getName(), leader:getZoneID(), bot:getZoneID(), nil
         st.leaderSeenAt = os.time()
+        -- (2026-12-20) called while offline or before it joined: it says now that it is on its way (call_timer.lua T.sayOnWay)
+        pcall(xi.callTimer.sayDue, bot)
         -- (2026-11-30, SprinklesAK B15) the Rule Set, role and range you gave this bot before come back when it plays
         -- with you again (saved on your character, per bot)
         if partyPlay and partyPlay.restore then
@@ -5454,7 +5456,11 @@ xi.bots.joinPending = function(id)
     return okF and waiting == true
 end
 
-local function joinAskedParty(bot, from)
+-- after (optional, bots_friends.lua F.invite): called once it joined, with true when this join told the player how long
+-- it travels (call_timer.lua T.tellOnWay), so the caller says its own words only when that line was not said. (review)
+-- Such a join is the player's own call: it is told even when the same trip was told a moment ago (a re-invite after a
+-- kick), never left out as a second path
+local function joinAskedParty(bot, from, after)
     local id = bot:getID()
     local player = GetPlayerByName(from)
     local ticket = (joinTicket[id] or 0) + 1
@@ -5484,6 +5490,7 @@ local function joinAskedParty(bot, from)
     end
 
     local function joined()
+        local toldWay = false
         local st = state[id] or { mode = 'follow' }
         st.mode, st.awaySince, st.attacking = 'follow', nil, nil
         st.hunt, st.bf, st.task, st.errand = nil, nil, nil, nil
@@ -5498,14 +5505,23 @@ local function joinAskedParty(bot, from)
             -- (2026-12-19, the owner's call/death timer decisions, Q4) in the field, from another area it travels: it comes
             -- after the call/death timer (its [Bot]BackAt, the zone follow); in your area it walks over, in a town it comes
             -- at once
+            -- (2026-12-20) you are told how long, once per call (an invite that logged it in told you already), and it
+            -- says so in your party instead of its answer by tell (call_timer.lua T.tellOnWay)
             local okA, how = pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())
-            local way = okA and xi.bots.wayWords(leader, id, how) or nil
-            if way ~= nil then
-                tell(leader, string.format('%s joins your party and is on the way: %s.', bot:getName(), way))
+            if okA and how ~= nil then
+                local okT, toldNow = pcall(xi.callTimer.tellOnWay, leader, id, bot:getName(),
+                    { prefix = '[Bots] ', verb = 'joins your party and is on the way', again = after ~= nil })
+                toldWay = okT and toldNow == true
             end
         end
 
-        BotTell(id, from, ({ 'ok, joining you - on my way', 'sure! coming to you', 'yes! otw' })[math.random(1, 3)])
+        if not xi.callTimer.saysOnWay(id) then
+            BotTell(id, from, ({ 'ok, joining you - on my way', 'sure! coming to you', 'yes! otw' })[math.random(1, 3)])
+        end
+
+        if after ~= nil then
+            pcall(after, toldWay)
+        end
     end
 
     -- (plans) the player that left the area or logged out meanwhile is not joined any more
@@ -5810,9 +5826,8 @@ xi.bots.onInvite = function(bot, inviterName)
     local inviter = GetPlayerByName(inviterName)
     if inviter ~= nil and not BotIsBot(inviter:getID()) then
         local okA, how = pcall(xi.callTimer.arrive, inviter, id, bot:getZoneID())
-        local way = okA and xi.bots.wayWords(inviter, id, how) or nil
-        if way ~= nil then
-            tell(inviter, string.format('%s accepts and is on the way: %s.', bot:getName(), way))
+        if okA and how ~= nil then
+            xi.callTimer.tellOnWay(inviter, id, bot:getName(), { prefix = '[Bots] ', verb = 'accepts and is on the way' })
         end
     end
 
@@ -5834,6 +5849,12 @@ xi.bots.onInvite = function(bot, inviterName)
             if leader then
                 BotFollow(id, leader, 3)
             end
+        end
+
+        -- (2026-12-20) one on its way says that instead of its greeting: one line (call_timer.lua T.sayOnWay)
+        if xi.callTimer.saysOnWay(id) then
+            xi.callTimer.sayDue(b)
+            return
         end
 
         chat(b, 4, ({ 'o/ thanks for the invite!', 'hi! ty for inv', 'o/', 'hey, ready when you are' })[math.random(1, 4)])
@@ -5881,7 +5902,11 @@ if friends then
             return false
         end
 
-        return friends.invite(player, name, tell, wakeBeside)
+        -- (2026-12-20) how long it travels comes after the invite's own words, once (call_timer.lua T.batchEnd)
+        xi.callTimer.batchBegin(player)
+        local ok, why = friends.invite(player, name, tell, wakeBeside)
+        xi.callTimer.batchEnd(player)
+        return ok, why
     end
 end
 
@@ -6278,6 +6303,14 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
                 return
             end
 
+            -- (2026-12-20) one with you that is on its way already (a call, an invite, its Home Point after a fall) is not
+            -- brought over the call/death timer: you are told how long, and its trip goes on (call_timer.lua T.tellOnWay).
+            -- Without a trip (told to stay, left behind a zone line): brought over now, as before
+            if xi.callTimer.withPlayer(player, id) and xi.callTimer.left(player, id) > 0 then
+                xi.callTimer.tellOnWay(player, id, bot:getName(), { prefix = '[Bots] ', again = true })
+                return
+            end
+
             if xi.navguard then
                 xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, player:getZoneID(), pos)
             else
@@ -6288,7 +6321,9 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
         end
     elseif action == 'invite' and friends and plansOn(player) then
         -- (2026-12-16) the Friends tab's Invite: from anywhere, a resting one logs in beside you (bots_friends.lua F.invite)
+        xi.callTimer.batchBegin(player)
         friends.invite(player, a1, tell, wakeBeside)
+        xi.callTimer.batchEnd(player)
     elseif action == 'befriend' and friends and plansOn(player) then
         -- (2026-12-16) Add friend / Send request: the bot is asked as by the tell "can I add you?"
         friends.befriend(player, a1, tell)

@@ -2806,7 +2806,8 @@ local function step(id, e, list, t, cache)
     if BotJoinParty(id, head:getID()) then
         r.tries = 0
         r.syncAt = t + R.SYNC_EVERY
-        -- (one on its way was told so when it was called; 2026-12-21, #180: a routine line, the log only)
+        -- (one on its way was told so when it was called; 2026-12-20, the #170 soak: and one called a moment ago in your
+        -- area or a town was told "is on the way.": one line per call. 2026-12-21, #180: a routine line, the log only)
         routine(owner, string.format('%s joined your party.', e.name))
         R.sync(bot, owner, e)
         pcall(R.greets, bot, owner, e, r, t, cache) -- (2026-12-23) called by its player: its "when called" line
@@ -3287,6 +3288,8 @@ R.call = function(player, word, timed, quiet)
     local why = nil
 
     local list = BotList()
+    -- (2026-12-20) a call of all: one line for those on their way (call_timer.lua T.batchEnd)
+    T.batchBegin(player)
     local n = each(player, word, function(id, e)
         local row = list[id]
         if not row then
@@ -3330,8 +3333,7 @@ R.call = function(player, word, timed, quiet)
         -- (2026-12-19, the owner's travel-time decisions) in your party and on its way in another area: its trip goes on
         if bot and inParty(bot, player) and not rose and bot:getZoneID() ~= player:getZoneID() and onItsWay(id, player) then
             e.out, e.away = 1, nil
-            local left, held = T.left(player, id)
-            tell(player, string.format('%s is on the way: %s.', e.name, held == 'fight' and 'once the fight is over' or T.about(left)))
+            T.tellOnWay(player, id, e.name, { prefix = '[Recruit] ', plain = true, again = true, notice = true })
             return true
         end
 
@@ -3369,11 +3371,6 @@ R.call = function(player, word, timed, quiet)
             end
         end
 
-        local left, held = 0, nil
-        if rose or how ~= nil then -- (also in a town or your area: a Hardcore floor or a fight it waits out)
-            left, held = T.left(player, id)
-        end
-
         e.out, e.away = 1, nil
         run[id] = { tries = 0, applied = run[id] and run[id].applied or nil,
             meritsOf = run[id] and run[id].meritsOf or nil, lvlCap = run[id] and run[id].lvlCap or nil,
@@ -3383,22 +3380,22 @@ R.call = function(player, word, timed, quiet)
         -- (alliances, fix 6) a form or a breakup calls many at once: one line for them (alliance.lua A.notice); one alone
         -- reads as before
         -- (2026-12-19) one on its way says how long, or that it waits out your fight: one line for those that say the same
-        local about = (held == 'fight' and 'once the fight is over') or (left > 0 and T.about(left)) or nil
-        local text = about ~= nil and string.format('%%s is on the way: %s.', about) or '%s is on the way.'
-        if quiet and about == nil then
-            routine(player, string.format(text, e.name))
-        elseif
-            type(alliance) == 'table' and
-            type(alliance.notice) == 'function'
-        then
-            alliance.notice(player, about ~= nil and string.format('onway %s', about) or 'onway', string.format('[Recruit] %s', text), e.name,
-                { many = about ~= nil and string.format('[Recruit] On the way (%s): %%s.', about) or '[Recruit] On the way: %s.' })
+        -- (2026-12-20) and it says so in your party, once per trip (call_timer.lua T.tellOnWay; a form's batch makes one
+        -- line of everyone it calls)
+        -- (the game bringing it back, no call: no time, nothing said in the party, as before)
+        -- (2026-12-21, #180) quiet, the squad's own Call: one that comes now, with no trip to tell, goes to the log only;
+        -- one that travels is told how long, its one line for the call
+        local noTime = not (rose or how ~= nil)
+        if quiet and (noTime or T.onWayAbout(player, id) == nil) then
+            routine(player, string.format('%s is on the way.', e.name))
         else
-            tell(player, string.format(text, e.name))
+            T.tellOnWay(player, id, e.name, { prefix = '[Recruit] ', plain = true, again = true, notice = true, noTime = not (rose or how ~= nil) })
         end
 
         return true
     end)
+
+    T.batchEnd(player)
 
     if n == nil then
         tell(player, plansOn(player) and 'Usage: !recruit call <Name|all>  (a squadmate you recruited: !recruit lists them)' or 'Usage: !recruit call <Name|all>  (one of your recruits: !recruit lists them)')

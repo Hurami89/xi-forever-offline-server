@@ -787,6 +787,90 @@ do
     BotList, players[16000020], BotHomepoint = realBotList, nil, nil
 end
 
+-- ------------------------------------------------------------ 16. (2026-12-20, the owner's live test) how long, once
+-- a call in the field: one line how long it travels (call_timer.lua T.tellOnWay); the member says it in its party once it
+-- is there (T.sayOnWay); a second call tells the player again, the member does not repeat itself
+do
+    local said = {}
+    local realChat = BotChat
+    BotChat = function(id, kind, text) said[#said + 1] = text return true end
+    BotList = function() return { [16000020] = { online = false } } end
+    local offlineVars = {}
+    GetCharVar = function(id, k) return (offlineVars[id] or {})[k] or 0 end
+    SetCharVar = function(id, k, v) offlineVars[id] = offlineVars[id] or {} offlineVars[id][k] = v end
+    body.vars['[Bot]BackAt'] = nil
+    e.out = 0
+    xi.callTimer.forgetTold()
+    told = {}
+    -- (2026-12-20, the #170 soak: the old count looked only at the "is on the way" line) every line the player read
+    local function onWay()
+        return #told, told[#told], table.concat(told, ' | ')
+    end
+
+    R.call(owner, tostring(16000020), true)
+    local n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.' and #said == 0,
+        'a call in the field: one line how long, the party line waits for it to join: ' .. all)
+    check(xi.callTimer.saysOnWay(16000020) == true, '... it is to say it once it is with you')
+    told = {}
+    clock = clock + 1
+    e.out = 0
+    R.call(owner, tostring(16000020), true)
+    n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.' and #said == 0, 'called again: told again, nothing said twice: ' .. all)
+    told = {}
+    clock = clock + 1
+    e.out = 0
+    R.call(owner, tostring(16000020), true, true)
+    n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.',
+        '(#180) the squad\'s own Call (quiet) still tells how long its trip takes, its one line: ' .. all)
+    body.vars['[Bot]BackAt'], e.out = nil, 1
+
+    -- (#170 soak) called while offline in your own area: it walks over, no trip. "is on the way." when it is called, and its
+    -- join a moment later (the recruits' pass) says nothing more: one line, not two
+    local zoneWas, partyWas, leaderWas, inPartyWas = owner.getZoneID, owner.getParty, owner.getPartyLeader, body.getPartyLeader
+    owner.getZoneID = function() return 100 end
+    owner.getParty = function() return { owner } end
+    owner.getAlliance = function() return { owner } end
+    owner.getPartyLeader = function() return nil end
+    body.getPartyLeader = function() return nil end
+    local joined = 0
+    local joinWas = BotJoinParty
+    BotJoinParty = function() joined = joined + 1 return true end
+    xi.callTimer.forgetTold()
+    told, e.out, body.vars['[Bot]BackAt'] = {}, 0, nil
+    clock = clock + 400
+    BotList = function() return { [16000020] = { online = false, zone = 100 } } end
+    R.call(owner, tostring(16000020), true)
+    BotList = function() return { [16000020] = { online = true, zone = 100 } } end
+    players[16000020] = body
+    for _ = 1, 3 do
+        clock = clock + 1
+        R.tick(clock)
+    end
+
+    n, last, all = onWay()
+    check(joined >= 1 and n == 1 and last == '[Recruit] Zelda is on the way.' and #said == 0,
+        string.format('(#170 soak) called while offline in your area: one line, its join says nothing more (%d joins): %s', joined, all))
+    told, joined = {}, 0
+    xi.callTimer.forgetTold() -- (T.TOLD_S later: this file keeps the real os.time)
+    clock = clock + 1
+    R.tick(clock)
+    check(joined >= 1 and #told == 0, string.format("a join long after the call: \"joined your party.\" goes to the log only (#180, a routine line) (%d joins): %s", joined, table.concat(told, " | ")))
+    xi.callTimer.forgetTold()
+    told, e.out, body.vars['[Bot]BackAt'] = {}, 0, nil
+    clock = clock + 400
+    BotList = function() return { [16000020] = { online = false, zone = 100 } } end
+    R.call(owner, tostring(16000020), true, true)
+    check(#told == 0 and e.out == 1, '(#180) the squad\'s own Call (quiet) of one that comes now (your area, no trip): the log only: ' .. table.concat(told, ' | '))
+    BotJoinParty, players[16000020] = joinWas, nil
+    owner.getZoneID, owner.getParty, owner.getAlliance, owner.getPartyLeader, body.getPartyLeader = zoneWas, partyWas, nil, leaderWas, inPartyWas
+    body.vars['[Bot]BackAt'], e.out = nil, 1
+    BotList, BotChat, GetCharVar, SetCharVar = realBotList, realChat, nil, nil
+    xi.callTimer.forgetTold()
+end
+
 preset(nil)
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_perks: %d passed, %d failed\n', passed, failed))

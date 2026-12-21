@@ -2847,5 +2847,63 @@ end
 
 review.fullParty()
 
+-- (2026-12-20, the owner's live test: a member added from the plans menu travelled two minutes without a word) in the
+-- field, members called from other areas travel (call_timer.lua T.arrive): a form says once, in one line, who is on the
+-- way and how long; one member of each party says it in its party; an add of one says it in its own line
+review.onWay = function()
+    local p = character(145, 'Fieldy', false)
+    p.getZone = function() return { getTypeMask = function() return 0 end } end -- (the field)
+    local away = {}
+    for i = 1, 4 do
+        away[i] = bot(string.format('Away%d', i), true)
+        away[i].zone, roster[away[i].id].zone = 200, 200
+    end
+
+    local chatted = {}
+    local realChat = BotChat
+    BotChat = function(id, kind, text)
+        chatted[#chatted + 1] = { id = id, text = text }
+        return true
+    end
+
+    xi.callTimer.forgetTold()
+    A.plan(p).lineup = { { 'away1', 'away2' }, { 'away3', 'away4' }, {} }
+    F.command(p, { 'form' })
+    local text = told(p)
+    local _, many = text:gsub('On the way: ', '')
+    local _, single = text:gsub('is on the way: ', '')
+    check(many == 1 and single == 0 and text:find('[Alliance] On the way: Away1, Away2, Away3, Away4 (about 5 min).', 1, true) ~= nil,
+        string.format('(onway) a form in the field: one line names who travels and how long: %s', text))
+    check(#chatted == 0, '(onway) nobody speaks before it is in a party')
+    ticks(F.LEAVE_WAIT + 4)
+    for i = 1, 4 do
+        xi.callTimer.sayDue(away[i])
+    end
+
+    local by = {}
+    for _, c in ipairs(chatted) do
+        by[c.id] = (by[c.id] or 0) + 1
+    end
+
+    local p1 = (by[away[1].id] or 0) + (by[away[2].id] or 0)
+    local p2 = (by[away[3].id] or 0) + (by[away[4].id] or 0)
+    check(p1 == 1 and p2 == 1 and chatted[1].text == 'On my way, about 5 minutes.',
+        string.format('(onway) one party line from each party (pt1 %d, pt2 %d)', p1, p2))
+    local late = bot('Away5', true)
+    late.zone, roster[late.id].zone = 200, 200
+    told(p)
+    F.command(p, { 'add', 'Away5', 'pt2' })
+    text = told(p)
+    _, single = text:gsub('Away5 is on the way: about 5 min%.', '')
+    _, many = text:gsub('On the way: ', '')
+    check(single == 1 and many == 0, string.format('(onway) an add to the formed alliance: its own line, once: %s', text))
+    F.command(p, { 'breakup' })
+    told(p)
+    BotChat = realChat
+    xi.callTimer.forgetTold()
+end
+
+review.onWay()
+
 io.write(string.format('test_alliance_form_flow: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

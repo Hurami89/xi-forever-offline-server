@@ -761,4 +761,340 @@ T.clearAll = function(player)
     return n
 end
 
+-----------------------------------
+-- On the way: what the player is told and what the member says (2026-12-20, the owner's live test: a bot added from the
+-- plans menu travelled for two minutes without a word)
+--
+-- Every way a member is asked to come (a call, !recruit call, a party invite, the Friends tab's Invite, the plans menu's
+-- add, an alliance's form and fill; !bots come for one on its way) tells the player once, when the call is taken, how
+-- long it travels: "<name> is on the way: about 2 min" (or "once the fight is over"), T.tellOnWay. The member says it in
+-- its party, as a player would, once per trip: "On my way, about 2 minutes." (T.sayOnWay, said through BotChat once it
+-- is in the player's party or alliance: "No squad or bot chatter" keeps it quiet, and then its own answer by tell or its
+-- greeting is said as before). Two paths of one call (an invite that logs a resting friend in, then joins it) print one
+-- line: the second within T.TOLD_S seconds for the same trip is left out. A form, a fill or a call of all
+-- (T.batchBegin, T.batchEnd) makes one line for all of them; of the members of one party only the first says its line
+-- (in a batch, and within T.PARTY_QUIET_S seconds: "!squad call all" calls them a moment apart).
+-----------------------------------
+T.TOLD_S        = 30  -- seconds the same trip is not told twice (two paths of one call; a form's log in tried again)
+T.SAY_S         = 120 -- seconds a member has to join the player's party or alliance to say it is on its way
+T.PARTY_QUIET_S = 15  -- seconds after one member of a party said it is on its way in which the others of it stay quiet
+T.BATCH_NEST_S  = 2   -- a batch begun within this many seconds of another is inside it (one call); else that one leaked
+T.BATCH_STALE_S = 5   -- seconds after which a batch that was never ended no longer holds lines back
+T.CHAT_PARTY    = 4   -- BotChat's kind for the party (bots.cpp)
+
+local told = {}      -- [body id] = { at, back }: the player's last line about its trip
+local saidFor = {}   -- [body id] = { at, back }: its last party line
+local sayQueue = {}  -- [body id] = { player, at, parties }: a party line it says once it is with its player
+local partySaid = {} -- [party leader's id] = when a member of that party last said it is on its way
+local batches = {}   -- [player id] = { depth, at, list, parties }
+local toldSeq = 0    -- T.toldMark: one more for every line told
+
+-- (tests) forget every line told and said
+T.forgetTold = function()
+    told, saidFor, sayQueue, partySaid, batches = {}, {}, {}, {}, {}
+end
+
+-- how a member asked to come is on its way, in a few words: 'about 2 min' (with its route in short in route mode,
+-- T.wayAbout), 'once the fight is over', or nil when it comes now. short: without the route
+T.onWayAbout = function(player, id, short)
+    local left, why = T.left(player, id)
+    if why == 'fight' then
+        return 'once the fight is over'
+    elseif left <= 0 then
+        return nil
+    elseif short or T.wayAbout == nil then
+        return T.about(left)
+    end
+
+    return T.wayAbout(player, id, left)
+end
+
+-- a line for the player, now (with the session record's copy)
+local function show(player, prefix, text)
+    local line = string.format('%s%s', prefix or '', text)
+    local record = rawget(xi, 'record')
+    if record ~= nil and type(record.sessions) == 'table' and next(record.sessions) ~= nil and type(record.answer) == 'function' then
+        pcall(record.answer, player, line)
+    end
+
+    player:printToPlayer(line, (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 29)
+end
+
+-- one member's line (an entry of tellOnWay: name, text, short, prefix, notice). notice (squad_recruits.lua R.call):
+-- members the game brings back together (off a mount, a town's edge), one call apart, make one line, as before
+-- (alliance.lua A.notice, one line per time)
+local function tellOne(player, e)
+    local alliance = rawget(xi, 'alliance')
+    if not e.notice or type(alliance) ~= 'table' or type(alliance.notice) ~= 'function' then
+        show(player, e.prefix, e.text)
+        return
+    end
+
+    local prefix = string.gsub(e.prefix or '', '%%', '%%%%')
+    local one = string.format('%s%%s %s', prefix, (string.gsub(string.sub(e.text, #e.name + 2), '%%', '%%%%')))
+    local many = string.format('%sOn the way: %%s.', prefix)
+    if e.short ~= nil then
+        many = string.format('%sOn the way (%s): %%s.', prefix, (string.gsub(e.short, '%%', '%%%%')))
+    end
+
+    alliance.notice(player, e.short ~= nil and string.format('onway %s', e.short) or 'onway', one, e.name, { many = many })
+end
+
+-- the line of a batch: none, one member's own line, or one for many ("On the way: Koten, Mira (about 2 min); Oriel
+-- (about 3 min).")
+local function batchLines(b)
+    if #b.list == 0 then
+        return {}
+    elseif #b.list == 1 then
+        return { b.list[1].text }
+    end
+
+    local groups, order = {}, {}
+    for _, e in ipairs(b.list) do
+        local key = e.short or ''
+        if groups[key] == nil then
+            groups[key] = {}
+            order[#order + 1] = key
+        end
+
+        table.insert(groups[key], e.name)
+    end
+
+    local parts = {}
+    for _, key in ipairs(order) do
+        local names = table.concat(groups[key], ', ')
+        parts[#parts + 1] = key ~= '' and string.format('%s (%s)', names, key) or names
+    end
+
+    return { string.format('On the way: %s.', table.concat(parts, '; ')) }
+end
+
+-- a batch that ends is said: one member as its own line (tellOne), many in one line
+local function sayBatch(player, b)
+    if #b.list == 1 then
+        tellOne(player, b.list[1])
+        return
+    end
+
+    for _, line in ipairs(batchLines(b)) do
+        show(player, b.list[1].prefix, line)
+    end
+end
+
+-- the batch this player's lines go into now, or nil. One never ended (an error between its begin and its end) is said
+-- and dropped after T.BATCH_STALE_S
+local function batchOf(player)
+    local b = batches[player:getID()]
+    if b ~= nil and os.time() - b.at > T.BATCH_STALE_S then
+        batches[player:getID()] = nil
+        sayBatch(player, b)
+        return nil
+    end
+
+    return b
+end
+
+-- what the member says in its party for this much time left: "On my way, about 2 minutes." lead: its first words
+-- ('Changing course' when its route changes)
+T.sayText = function(left, why, lead)
+    lead = lead or 'On my way'
+    if why == 'fight' then
+        return string.format('%s, I\'ll come once the fight is over.', lead)
+    elseif left < 60 then
+        return string.format('%s, be there in under a minute.', lead)
+    end
+
+    local minutes = math.floor((left + 30) / 60)
+    if minutes == 1 then
+        return string.format('%s, about a minute.', lead)
+    end
+
+    return string.format('%s, about %d minutes.', lead, minutes)
+end
+
+-- it says its line now when it is with its player (in the party or the alliance; offline or not joined yet: at a later
+-- turn, bots.lua's brain). Of one party only the first says it (in a batch, or within T.PARTY_QUIET_S)
+T.sayDue = function(bot)
+    if bot == nil or next(sayQueue) == nil then
+        return
+    end
+
+    local id = bot:getID()
+    local q = sayQueue[id]
+    if q == nil then
+        return
+    end
+
+    local now = os.time()
+    local player = type(GetPlayerByID) == 'function' and GetPlayerByID(q.player) or nil
+    if player == nil or now - q.at > T.SAY_S then
+        sayQueue[id] = nil
+        return
+    end
+
+    if not T.withPlayer(player, id) then
+        return
+    end
+
+    sayQueue[id] = nil
+    local left, why = T.left(player, id)
+    if left <= 0 then
+        return
+    end
+
+    local okL, lead = pcall(function()
+        local leader = bot:getPartyLeader()
+        return leader ~= nil and leader:getID() or nil
+    end)
+
+    local party = okL and lead or id
+    local back = botVar(id, T.BOT_BACK)
+    if (q.parties ~= nil and q.parties[party]) or (partySaid[party] ~= nil and now - partySaid[party] < T.PARTY_QUIET_S) then
+        saidFor[id] = { at = now, back = back }
+        return
+    end
+
+    -- ("No squad or bot chatter": BotChat says nothing and answers false; then nothing counts as said)
+    local text = T.sayText(left, why)
+    local okC, said = false, false
+    if type(BotChat) == 'function' then
+        okC, said = pcall(BotChat, id, T.CHAT_PARTY, text)
+    end
+
+    if not okC or not said then
+        return
+    end
+
+    saidFor[id], partySaid[party] = { at = now, back = back }, now
+    if q.parties ~= nil then
+        q.parties[party] = true
+    end
+
+    local record = rawget(xi, 'record')
+    if record ~= nil and type(record.sessions) == 'table' and next(record.sessions) ~= nil and type(record.said) == 'function' then
+        pcall(record.said, id, text)
+    end
+end
+
+-- the member says it is on its way, once per trip (in a batch, one member of each party). -> true when a line is due
+T.sayOnWay = function(player, id)
+    local left = T.left(player, id)
+    local bot = type(GetPlayerByID) == 'function' and GetPlayerByID(id) or nil
+    local now = os.time()
+    local queued = sayQueue[id]
+    if left <= 0 then
+        return false
+    elseif queued ~= nil and now - queued.at <= T.SAY_S then
+        T.sayDue(bot) -- (a second path of the call: it may have joined by now)
+        return false
+    end
+
+    local back = botVar(id, T.BOT_BACK)
+    local last = saidFor[id]
+    if last ~= nil and last.back == back and now - last.at < T.FIGHT_HOLD_S then
+        return false
+    end
+
+    local b = batchOf(player)
+    sayQueue[id] = { player = player:getID(), at = now, parties = b ~= nil and b.parties or nil }
+    T.sayDue(bot)
+    return true
+end
+
+-- the member is about to say it is on its way, or said it a moment ago: its own greeting or answer is left out (one
+-- line per call)
+T.saysOnWay = function(id)
+    local now = os.time()
+    local queued, last = sayQueue[id], saidFor[id]
+    return (queued ~= nil and now - queued.at <= T.SAY_S) or (last ~= nil and now - last.at < T.TOLD_S)
+end
+
+-- a number that changes with every line T.tellOnWay tells or keeps for a batch: a caller compares it before and after
+-- a call to know whether that call told the player (one that does not know the member's id: a squadmate called by slot).
+-- With an id: the mark of that member's last line (0: none), which changes only when a line about it is told
+T.toldMark = function(id)
+    if id ~= nil then
+        return told[id] ~= nil and told[id].seq or 0
+    end
+
+    return toldSeq
+end
+
+-- The player is told how long this member travels, once per call, and the member says it in its party. opts (all
+-- optional): prefix (the caller's '[Bots] '), verb ('is on the way'; 'accepts and is on the way'), plain (with no time
+-- left: "<name> is on the way."), noTime (the game brings it back, no call: "<name> is on the way." and nothing said in
+-- the party), again (the player's own call to one on its way already: told again, not left out as a second path of one
+-- call), notice (alliance.lua A.notice makes one line of those told the same at the same moment). -> true when a line
+-- was printed or kept for the batch's line
+T.tellOnWay = function(player, id, name, opts)
+    opts = opts or {}
+    local about = not opts.noTime and T.onWayAbout(player, id) or nil
+    if about == nil and not opts.plain then
+        return false
+    end
+
+    if about ~= nil then
+        T.sayOnWay(player, id)
+    end
+
+    local now = os.time()
+    local back = botVar(id, T.BOT_BACK)
+    local last = told[id]
+    if not opts.again and last ~= nil and last.back == back and now >= last.at and now - last.at < T.TOLD_S then
+        return false
+    end
+
+    toldSeq = toldSeq + 1
+    told[id] = { at = now, back = back, seq = toldSeq }
+    local verb = opts.verb or 'is on the way'
+    local text = about ~= nil and string.format('%s %s: %s.', name, verb, about) or string.format('%s %s.', name, verb)
+    local short = about ~= nil and T.onWayAbout(player, id, true) or nil
+    local entry = { name = name, short = short, text = text, prefix = opts.prefix, notice = opts.notice }
+    local b = batchOf(player)
+    if b ~= nil then
+        b.list[#b.list + 1] = entry
+        return true
+    end
+
+    tellOne(player, entry)
+    return true
+end
+
+-- a form, a fill or a call of many: their lines wait for T.batchEnd (batches nest: the outermost one ends them)
+T.batchBegin = function(player)
+    local b = batchOf(player)
+    if b ~= nil and os.time() - b.at < T.BATCH_NEST_S then
+        b.depth = b.depth + 1
+        return
+    end
+
+    -- (one begun seconds ago was never ended: an error between its begin and its end. Its lines are said now)
+    if b ~= nil then
+        batches[player:getID()] = nil
+        sayBatch(player, b)
+    end
+
+    batches[player:getID()] = { depth = 1, at = os.time(), list = {}, parties = {} }
+end
+
+-- -> the lines of the batch (batchLines). Printed here unless keep (the caller prints them with its own lines)
+T.batchEnd = function(player, keep)
+    local b = batches[player:getID()]
+    if b == nil then
+        return {}
+    end
+
+    b.depth = b.depth - 1
+    if b.depth > 0 then
+        return {}
+    end
+
+    batches[player:getID()] = nil
+    if not keep then
+        sayBatch(player, b)
+    end
+
+    return batchLines(b)
+end
+
 return T

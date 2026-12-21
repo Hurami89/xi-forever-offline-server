@@ -1508,7 +1508,13 @@ function F.invite(player, word, tell, wake)
         return refuse(player, tell, show, string.format('Your party is full: add %s to party 2 or 3 of your plan instead.', show))
     end
 
+    -- (2026-12-20, the #170 soak: an add from the plans menu printed three lines) one line per Invite: when it travels,
+    -- the line that says how long (call_timer.lua T.tellOnWay: its log in, alliance_form.lua summon, or its join, bots.lua
+    -- joinAskedParty) is the one; these words only when no such line was told
+    local timer = rawget(xi, 'callTimer')
     local woke = bot == nil
+    local line = nil
+    local mark = timer ~= nil and timer.toldMark(id) or 0
     if woke then
         local ok, why = wake(player, id)
         if not ok then
@@ -1521,11 +1527,14 @@ function F.invite(player, word, tell, wake)
         end
 
         -- (2026-12-19, the owner's call/death timer decisions) beside you in a town; in the field where it was, and it travels
-        tell(player, string.format('%s was resting: it logs in and joins your party.', show))
+        -- ((review) told by this log in, not a line of an earlier call a moment ago)
+        if timer == nil or timer.toldMark(id) == mark then
+            tell(player, string.format('%s was resting: it logs in and joins your party.', show))
+        end
     elseif bot:getPartySize() > 1 then
-        tell(player, string.format('%s leaves its party and comes to you.', show))
+        line = string.format('%s leaves its party and comes to you.', show)
     else
-        tell(player, string.format('%s is on its way to you.', show))
+        line = string.format('%s is on its way to you.', show)
     end
 
     -- its own plans end (a hunt, a quest, a battlefield it was gathering for), as when it joins you by tell
@@ -1556,8 +1565,21 @@ function F.invite(player, word, tell, wake)
             pendingJoin[id] = nil
             pcall(env.join, b, name)
         end)
-    elseif env.join then
-        pcall(env.join, bot, player:getName())
+    elseif env.join and timer ~= nil then
+        -- (said once it joined, unless its join told how long it travels: joinAskedParty's after. A join that fails says
+        -- why itself: its tell, the plan's row)
+        local playerId = player:getID()
+        pcall(env.join, bot, player:getName(), function(toldWay)
+            local who = GetPlayerByID(playerId)
+            if not toldWay and who ~= nil then
+                tell(who, line)
+            end
+        end)
+    elseif line ~= nil then
+        tell(player, line)
+        if env.join then
+            pcall(env.join, bot, player:getName())
+        end
     end
 
     return true

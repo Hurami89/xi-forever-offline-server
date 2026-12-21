@@ -463,14 +463,14 @@ check(mine:find("elseif action == 'invite' and friends and plansOn(player) then"
 check(mine:find("elseif action == 'befriend' and friends and plansOn(player) then", 1, true) ~= nil, 'befriend only on the plans path (else the usage, as an unknown word)')
 check(mine:find("if string.lower(a1 or '') == 'panel' and plansOn(player) then", 1, true) ~= nil, 'friends panel only on the plans path')
 -- (2026-12-16, review) every way out of a join reports back to the plan's line-up (alliance_form.lua F.joinEnded), never a clock
-local joinBody = between(mine, 'local function joinAskedParty(bot, from)\n', '\nif tele then')
+local joinBody = between(mine, 'local function joinAskedParty(bot, from, after)\n', '\nif tele then')
 check(joinBody ~= nil and joinBody:find("joinEnded(id, playerId, true)", 1, true) ~= nil and joinBody:find("joinEnded(id, playerId, false, 'it could not join')", 1, true) ~= nil and
     joinBody:find("joinEnded(id, playerId, false, 'your party was full')", 1, true) ~= nil and joinBody:find("joinEnded(id, playerId, false, 'you left the area')", 1, true) ~= nil,
     'joinAskedParty: joined, gave up, a full party and the player gone each report the end')
 -- (glue) the line-up's add to party 1 invites a bot player through the Friends tab's path (alliance_form.lua comeOver)
 local exported = between(mine, '    xi.bots.invite = function(player, name)\n', '\n    end\n')
 check(exported ~= nil and exported:find('if not plansOn(player) then', 1, true) ~= nil and
-    exported:find('return friends.invite(player, name, tell, wakeBeside)', 1, true) ~= nil, 'xi.bots.invite: the Friends tab\'s Invite, plans only')
+    exported:find('local ok, why = friends.invite(player, name, tell, wakeBeside)', 1, true) ~= nil, 'xi.bots.invite: the Friends tab\'s Invite, plans only')
 
 -- the helpers: S1's xi.squad.plansOn when it is there, else the switch (squad_recruits.lua R.plansOn; bots.lua asks it)
 local function helperOf(text, tag)

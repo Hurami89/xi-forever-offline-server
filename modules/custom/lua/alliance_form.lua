@@ -1164,6 +1164,9 @@ local function summon(controller, who)
             end
         end
 
+        -- (2026-12-20, the owner's live test: no word for two minutes) how long it travels, and it says so in its party
+        -- (call_timer.lua T.tellOnWay; a form or a fill makes one line of them, F.command)
+        xi.callTimer.tellOnWay(controller, id, who.show, { prefix = '[Alliance] ' })
         return true
     end
 
@@ -1246,7 +1249,7 @@ end
 
 -- one member into the player's own party now: a squadmate is called (summon); a bot player is invited through the
 -- Friends tab's path (xi.bots.invite, which says a refusal itself; without it the answer says so).
--- -> true, or false, why and true when the reason was said already
+-- -> true (and true when the Invite said its own words), or false, why and true when the reason was said already
 local function comeOver(controller, who)
     local m = bookOf(controller)
     local ok, why, said = false, nil, false
@@ -1273,7 +1276,7 @@ local function comeOver(controller, who)
 
     if ok then
         m.coming[who.name], m.cannot[who.name], m.wantId[who.name], m.outside[who.name] = true, nil, who.id, nil
-        return true
+        return true, nil, said
     end
 
     m.coming[who.name], m.cannot[who.name] = nil, why or 'it cannot come now'
@@ -3327,6 +3330,7 @@ F.add = function(controller, word, n, moving, id)
     end
 
     if callNow then
+        local mark = xi.callTimer.toldMark()
         local ok, whyNot, said = comeOver(controller, who)
         if not ok then
             local _, place = lineupFind(lineup, who.name, who.alt)
@@ -3341,6 +3345,12 @@ F.add = function(controller, word, n, moving, id)
 
             -- (a reason the Invite said itself is not said twice: the menu still gets it, F.command)
             return said and {} or { whyNot }, false, whyNot
+        end
+
+        -- (2026-12-20, the #170 soak: three lines for one add) the Invite said its own words, or the call told how long it
+        -- travels (call_timer.lua T.tellOnWay, a batch line of F.command): that is the one line
+        if said or xi.callTimer.toldMark() ~= mark then
+            return {}, true
         end
 
         return { string.format('%s is called to your party.', who.show) }, true
@@ -3982,6 +3992,7 @@ A.lineup.bring = function(player)
 
     local lineup = lineupOf(player)
     local lines, called, home, cannot = {}, {}, {}, {}
+    xi.callTimer.batchBegin(player) -- (2026-12-20: who travels, in one line after the others, T.batchEnd)
     for _, member in ipairs(A.all(player)) do
         local id = member:getID()
         local who = F.find(player, member:getName())
@@ -4036,6 +4047,10 @@ A.lineup.bring = function(player)
         #home > 0 and A.nameList(home) or 'nobody'))
     if #cannot > 0 then
         table.insert(lines, 2, string.format('Could not come, still in the plan: %s.', table.concat(cannot, ', ')))
+    end
+
+    for _, line in ipairs(xi.callTimer.batchEnd(player, true)) do
+        lines[#lines + 1] = line
     end
 
     tell(player, lines)
@@ -4095,6 +4110,8 @@ F.command = function(player, words)
     local action = string.lower(tostring(words[1] or ''))
     local lines, ok, reason = nil, nil, nil
     local plans = plansOn(player)
+    -- (2026-12-20) whoever is called here and travels: one line after the others (call_timer.lua T.batchEnd)
+    xi.callTimer.batchBegin(player)
     if action == '' or action == 'list' or action == 'show' then
         lines = F.show(player)
     elseif action == 'add' or action == 'move' then
@@ -4135,6 +4152,10 @@ F.command = function(player, words)
         lines = { '!squad alliance [form | fill | clear [pt2] | add <member> pt2 | fill pt3 <preset> | move <member> pt3 | kick <member> | parties 3|1 | home [pt2] | name pt2 <name> | breakup]' }
     else
         lines = { '!squad alliance [form | fill | clear | add <member> pt2 | fill pt3 <preset> | move <member> pt3 | kick <member> | name pt2 <name> | breakup]' }
+    end
+
+    for _, line in ipairs(xi.callTimer.batchEnd(player, true)) do
+        lines[#lines + 1] = line
     end
 
     tell(player, lines)
@@ -4223,7 +4244,12 @@ F.onTell = function(bot, from, text)
         return true
     end
 
+    xi.callTimer.batchBegin(player)
     local lines, ok = F.add(player, bot:getName(), n, false, id)
+    for _, line in ipairs(xi.callTimer.batchEnd(player, true)) do
+        lines[#lines + 1] = line
+    end
+
     if ok then
         BotTell(id, from, string.format('sure, %s it is', F.partyName(player, n)))
     else
