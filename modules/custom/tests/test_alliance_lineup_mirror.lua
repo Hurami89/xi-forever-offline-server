@@ -806,6 +806,33 @@ leaveParty(dax)
 ticks(1)
 
 -----------------------------------
+-- (2026-12-20, the owner's decision) the game's own Remove (party menu, /pcmd kick; bots_party_keep.lua K.onKick calls
+-- F.kicked after the game took it out): as Send home for that one, out of pt1, not put back by the mirror
+-----------------------------------
+BotJoinParty(mira.id, me.id)
+ticks(1)
+check(has(lineup()[1], 'mira'), '(game Remove) Mira is out, in pt1')
+leaveParty(mira) -- (control: out of the party with nothing told, it stays in pt1 as before the fix)
+ticks(3)
+check(has(lineup()[1], 'mira'), '(game Remove, control) a leave nobody was told of: still in pt1')
+BotJoinParty(mira.id, me.id)
+ticks(1)
+cancelled = {}
+leaveParty(mira) -- (the game's Remove)
+check(F.kicked(me, mira.id, 'Mira') == true, '(game Remove) F.kicked: pt1 held it')
+check(not has(lineup()[1], 'mira') and cancelled[1] == mira.id, '(game Remove) out of pt1 at once, an Invite on its way cancelled')
+ticks(5)
+check(not has(lineup()[1], 'mira') and mira.party == nil and F.rowState(me, 'mira', mira.id) == 'home',
+    '(game Remove) the mirror does not put it back: at home, not in the party: ' .. tostring(F.rowState(me, 'mira', mira.id)))
+check(F.kicked(me, mira.id, 'Mira') == false, '(game Remove) a second word for one already out changes nothing')
+BotJoinParty(mira.id, me.id) -- (invited again: in pt1 again)
+ticks(1)
+check(has(lineup()[1], 'mira'), '(game Remove) invited again, it is in pt1 again')
+leaveParty(mira)
+F.kicked(me, mira.id, 'Mira')
+ticks(1)
+
+-----------------------------------
 -- load "keep who is out" (xi.alliance.lineup.keep)
 -----------------------------------
 local plan = { lineup = { { 'paku', 'ulli' }, { 'lone' }, {} } }

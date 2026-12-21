@@ -25,7 +25,11 @@
 --     party, and comes when its wait is over (bots.lua zone follow, backReady). A call stamp alone is no wait. A bot inside a
 --     battlefield is never taken out of it.
 --
--- Wiring: one init.txt line after custom/lua/bots.lua; bots.lua's heartbeat calls K.tick. Lua only, no rebuild.
+--   * (2026-12-20) The game's own Remove (party menu, /pcmd kick) of one of his bot players or New squadmates is him
+--     dismissing it (K.onKick): out of the list, out of his plan's call, not put back by anything here or in the alliance.
+--
+-- Wiring: one init.txt line after custom/lua/bots.lua; bots.lua's heartbeat calls K.tick. The keep itself is Lua only;
+-- K.onKick is told by bots.cpp (xi.bots.onPartyKick, 2026-12-20): a server without that build never calls it.
 -----------------------------------
 require('modules/module_utils')
 
@@ -383,6 +387,98 @@ K.tick = function(players, t)
         if not ok then
             print(string.format('[bots] party keep: %s', tostring(err)))
         end
+    end
+end
+
+-- (2026-12-20, the owner's decision) the game's own Remove: taking a bot player or a New squadmate out of his party with the
+-- party menu (or /pcmd kick) is the player dismissing it. bots.cpp tells xi.bots.onPartyKick once the game has taken it
+-- out (packet 0x071). It stays out: in his plan it is not called any more, as after Send home (alliance_form.lua F.kicked);
+-- a New squadmate is dismissed by the player (squad_recruits.lua, why 'player'); a trip it is on ends (call_timer.lua
+-- T.dismissed); its brain forgets him (no join again after his next change of area); it leaves the list kept over a log
+-- out, and a restore's join still trying ends. Calling or adding it again brings it back, by its travel time. Classic
+-- squadmates (Trusts) are no characters and never come here. Co-op: only his own members; another player's squadmate, or
+-- a bot that plays with another player, is left as it is (one line says whose it is). -> true when it was taken as dismissed
+K.onKick = function(player, id)
+    local pid = player:getID()
+    if BotIsBot(pid) or not BotIsBot(id) then
+        return false
+    end
+
+    local owner = heldBy(id)
+    local bot = GetPlayerByID(id)
+    local row = BotList()[id]
+    local name = (row ~= nil and row.name) or (bot ~= nil and bot:getName()) or tostring(id)
+    local with = nil
+    if owner ~= nil and owner ~= pid then
+        local other = GetPlayerByID(owner)
+        with = other ~= nil and other:getName() or 'another player'
+    elseif owner == nil and bot ~= nil then
+        with = playsWith(player, bot)
+    end
+
+    if with ~= nil then
+        say(player, string.format('%s plays with %s: only they can send it away.', name, with))
+        return false
+    end
+    local f = form()
+    if f ~= nil and type(f.kicked) == 'function' then
+        local ok, err = pcall(f.kicked, player, id, name)
+        if not ok then
+            print(string.format('[bots] party keep, removed: %s', tostring(err)))
+        end
+    end
+
+    -- (a New squadmate kept or discharged, e.off 1, is no recruit to dismiss any more: as a bot player)
+    local recruits = rawget(xi, 'recruits')
+    local entry = nil
+    if owner ~= nil and type(recruits) == 'table' and type(recruits.loadState) == 'function' then
+        local okS, st = pcall(recruits.loadState)
+        entry = okS and type(st) == 'table' and st[id] or nil
+    end
+
+    if entry ~= nil and entry.off ~= 1 and type(recruits.dismiss) == 'function' then
+        pcall(recruits.dismiss, player, tostring(id), true, 'player') -- (quiet: the one line below says it)
+    else
+        local T = rawget(xi, 'callTimer')
+        if type(T) == 'table' and type(T.dismissed) == 'function' then
+            pcall(T.dismissed, id)
+        end
+
+        local cancel = rawget(xi.bots, 'cancelJoin')
+        if type(cancel) == 'function' then
+            pcall(cancel, id)
+        end
+    end
+
+    local state = rawget(xi.bots, 'state')
+    local st = type(state) == 'function' and state(id) or nil
+    if type(st) == 'table' then
+        st.withName, st.withLostAt = nil, nil
+    end
+
+    -- (the list as kept in memory, or in the char vars when this file ran after his log in)
+    local p = K.players[pid]
+    local kept = {}
+    for _, saved in ipairs(p ~= nil and p.saved or K.read(player)) do
+        if saved ~= id then
+            kept[#kept + 1] = saved
+        end
+    end
+
+    K.write(player, kept)
+    if p ~= nil then
+        p.joins[id] = nil
+        p.saved = kept
+    end
+
+    say(player, string.format('%s leaves your party; call it again to bring it back.', name))
+    return true
+end
+
+xi.bots.onPartyKick = function(player, id)
+    local ok, err = pcall(K.onKick, player, tonumber(id))
+    if not ok then
+        print(string.format('[bots] party keep, removed: %s', tostring(err)))
     end
 end
 

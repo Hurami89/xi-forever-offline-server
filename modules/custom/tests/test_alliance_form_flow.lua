@@ -819,6 +819,32 @@ check(F.places(zed, me) == true, 'a recruit called into a formed alliance is pla
 ticks(2)
 check(zed.party == me.party, 'in party 1 while it has room: ' .. partyNames(me))
 
+-- (2026-12-20, the owner's decision) the game's own Remove (party menu, /pcmd kick) of a bot of party 1 in a formed alliance
+-- (bots_party_keep.lua K.onKick calls F.kicked once the game took it out): as Send home for it, the repair does not put it
+-- back, the line-up keeps its name (not called); "add" calls it again
+do
+    local filler = chars[F.find(me, 'Filler3').id]
+    check(filler.party == me.party and F.wanted(filler) == true, '(game Remove) Filler3 is in party 1, wanted')
+    leaveParty(filler) -- (control: out of the party with nothing told, the repair puts it back, as before the fix)
+    ticks(F.LEAVE_WAIT + 3)
+    check(filler.party == me.party, '(game Remove, control) a leave nobody was told of: the repair puts it back')
+    leaveParty(filler) -- (the game's Remove)
+    check(F.kicked(me, filler.id, 'Filler3') == true and F.wanted(filler) == false, '(game Remove) F.kicked: the run lets go of it')
+    ticks(F.LEAVE_WAIT + 3)
+    check(filler.party == nil, '(game Remove) the repair does not put it back: ' .. partyNames(me))
+    local lined = false
+    for _, name in ipairs(A.plan(me).lineup[1]) do
+        lined = lined or name == 'filler3'
+    end
+
+    check(lined, '(game Remove) the line-up keeps its name: not called')
+    F.command(me, { 'add', 'Filler3', 'pt1' })
+    local said = told(me)
+    check(said:find('Filler3 is called to pt1', 1, true) ~= nil and F.wanted(filler) == true, '(game Remove) add calls it again: ' .. said)
+    ticks(F.LEAVE_WAIT + 3)
+    check(filler.party == me.party, '(game Remove) and it is back in party 1: ' .. partyNames(me))
+end
+
 -- the leader of the alliance's party 2 is dismissed with the squad's own command
 recruits[pakuka.id].out = 0
 ticks(1)

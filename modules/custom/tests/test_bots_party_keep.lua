@@ -619,6 +619,106 @@ ticks(K.LOGIN_WAIT + K.LEAVE_WAIT + 4, host2)
 check(stay3.party == shared and leaves == before, 'a party led by nobody with a real player still in it: the bot stays there')
 
 -----------------------------------
+-- (2026-12-20, the owner's decision) the game's own Remove (party menu, /pcmd kick) is the player dismissing the member:
+-- bots.cpp tells xi.bots.onPartyKick once the game took it out. It stays out of the party and the list, the plan lets go of
+-- it (F.kicked), a New squadmate is dismissed by the player, its trip ends, one line; a relog does not bring it back
+-----------------------------------
+local kicker = character(20, 'Kicker', false)
+kicker.zone = 100
+onGameIn(kicker, false)
+local kb1, kb2, kmate = bot('Kickone'), bot('Kicktwo'), bot('Kickmate')
+held[kmate.id] = kicker.id
+for _, b in ipairs({ kb1, kb2, kmate }) do
+    b.zone = 100
+    BotJoinParty(b.id, kicker.id)
+end
+
+ticks(K.SETTLE_S + 1, kicker)
+check(holds(saved(kicker), kb1.id, kb2.id), '(game Remove) both bot players are saved')
+local kickedForm, dismissedTrips, cancels, dismissedMates = {}, {}, {}, {}
+local brains = { [kb1.id] = { withName = 'Kicker', withLostAt = 5 } }
+xi.alliance = { form = { wantedBy = {}, kicked = function(player, id, name) kickedForm[#kickedForm + 1] = { id = id, name = name } return true end } }
+xi.callTimer = { dismissed = function(id) dismissedTrips[#dismissedTrips + 1] = id end }
+xi.bots.cancelJoin = function(id) cancels[#cancels + 1] = id end
+xi.bots.state = function(id) return brains[id] end
+local recruitRows = { [kmate.id] = { off = 0 } }
+xi.recruits =
+{
+    loadState = function() return recruitRows end,
+    dismiss = function(player, word, quiet, why) dismissedMates[#dismissedMates + 1] = { id = tonumber(word), quiet = quiet, why = why } return true end,
+}
+check(type(xi.bots.onPartyKick) == 'function', '(game Remove) xi.bots.onPartyKick is there for bots.cpp')
+leaveParty(kb1) -- (the game's Remove)
+xi.bots.onPartyKick(kicker, kb1.id)
+check(told(kicker) == '[Party] Kickone leaves your party; call it again to bring it back.', '(game Remove) one line says it')
+check(kickedForm[1] ~= nil and kickedForm[1].id == kb1.id and kickedForm[1].name == 'Kickone', '(game Remove) the plan lets go of it (F.kicked)')
+check(dismissedTrips[1] == kb1.id and cancels[1] == kb1.id and #dismissedMates == 0, '(game Remove) a bot player: its trip ends, an Invite on its way is cancelled')
+check(brains[kb1.id].withName == nil and brains[kb1.id].withLostAt == nil, '(game Remove) its brain forgets him (no join again after his change of area)')
+s = saved(kicker)
+check(s[1] == kb2.id and s[2] == 0, '(game Remove) it leaves the saved list at once: ' .. table.concat(s, ','))
+ticks(5, kicker)
+check(kb1.party == nil and saved(kicker)[1] == kb2.id and saved(kicker)[2] == 0, '(game Remove) nothing here puts it back')
+-- a New squadmate: the player's dismiss (quiet: the one line says it)
+leaveParty(kmate)
+xi.bots.onPartyKick(kicker, kmate.id)
+check(dismissedMates[1] ~= nil and dismissedMates[1].id == kmate.id and dismissedMates[1].quiet == true and dismissedMates[1].why == 'player',
+    '(game Remove) a New squadmate is dismissed by the player')
+check(told(kicker) == '[Party] Kickmate leaves your party; call it again to bring it back.', '(game Remove) one line for the squadmate too')
+-- co-op: another player's squadmate, or a bot that plays with another player, is left as it is
+local otherMate = bot('Othermate')
+held[otherMate.id] = 99
+BotJoinParty(otherMate.id, kicker.id)
+leaveParty(otherMate)
+check(K.onKick(kicker, otherMate.id) == false and #dismissedMates == 1 and #kickedForm == 2,
+    '(game Remove) another player\'s squadmate: nothing done')
+check(told(kicker) == '[Party] Othermate plays with another player: only they can send it away.', '(game Remove) and he is told whose it is')
+xi.alliance.playsWith = function(player, b) return b == kb2 and 'Friendo' or nil end
+check(K.onKick(kicker, kb2.id) == false and saved(kicker)[1] == kb2.id, '(game Remove) a bot that plays with another player: nothing done')
+check(told(kicker) == '[Party] Kicktwo plays with Friendo: only they can send it away.', '(game Remove) the line names that player')
+xi.alliance.playsWith = nil
+-- (review) a New squadmate kept or discharged (off 1) is no recruit to dismiss: as a bot player, no usage line
+local keptMate = bot('Keptmate')
+held[keptMate.id] = kicker.id
+recruitRows[keptMate.id] = { off = 1 }
+BotJoinParty(keptMate.id, kicker.id)
+leaveParty(keptMate)
+dismissedTrips = {}
+check(K.onKick(kicker, keptMate.id) == true and #dismissedMates == 1 and dismissedTrips[1] == keptMate.id,
+    '(game Remove) a kept squadmate (off 1): its trip ends as a bot player\'s, no recruit dismiss')
+told(kicker)
+-- (review) the file ran after his log in (no memory of him): the char vars are cleared all the same
+local memo = K.players[kicker.id]
+K.players[kicker.id] = nil
+kicker.charVars[string.format(K.VAR, 2)] = keptMate.id
+K.onKick(kicker, keptMate.id)
+check(saved(kicker)[1] == kb2.id and saved(kicker)[2] == 0, '(game Remove) no memory of him: the char vars are cleared too')
+K.players[kicker.id] = memo
+told(kicker)
+check(K.onKick(kb2, kb1.id) == false, '(game Remove) a bot is never the one who removes')
+-- a relog: the one removed does not come back, the other does
+logOut(kicker, { kb2, kb1 })
+local kicker2 = logIn(kicker)
+held[kmate.id] = kicker2.id
+onGameIn(kicker2, false)
+ticks(K.LOGIN_WAIT + 3, kicker2)
+check(kb2.party == kicker2.party and kb1.party == nil and roster[kb1.id].online == false, '(game Remove) after a relog only the one not removed comes back: ' .. partyOf(kicker2))
+told(kicker2)
+-- removed while a restore's join is still trying: that join ends
+logOut(kicker2, { kb2 })
+local kicker3 = logIn(kicker2)
+onGameIn(kicker3, false)
+local joinNow = xi.bots.joinBack
+xi.bots.joinBack = function() return false end -- (the join keeps failing for now)
+ticks(K.LOGIN_WAIT + 1, kicker3)
+check(K.players[kicker3.id].joins[kb2.id] ~= nil, '(game Remove) the restore\'s join is trying')
+xi.bots.onPartyKick(kicker3, kb2.id)
+xi.bots.joinBack = joinNow
+ticks(3, kicker3)
+check(K.players[kicker3.id].joins[kb2.id] == nil and kb2.party == nil and saved(kicker3)[1] == 0, '(game Remove) removed while it was joining: it does not join')
+told(kicker3)
+xi.alliance, xi.callTimer, xi.recruits, xi.bots.cancelJoin, xi.bots.state = nil, nil, nil, nil, nil
+
+-----------------------------------
 -- the wiring, in the sources
 -----------------------------------
 local function read(path)

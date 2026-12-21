@@ -1497,6 +1497,57 @@ F.tookOut = function(controller, id, name, alt)
     end
 end
 
+-- (2026-12-20, the owner's decision) the game's own Remove (the party menu, /pcmd kick) took this member out of the player's
+-- party (bots_party_keep.lua K.onKick, told by bots.cpp): as Send home does for it alone (F.home), without the leave the
+-- game has made already. A run no longer wants it (the line-up keeps its name: not called); in one party (plans) it leaves
+-- the plan's party 1, which is who is out. An Invite still on its way does not land; calling or adding it again brings it
+-- back. Not live, as F.home: off the line-up's party 1 (with plans: who is out; without: who "form" would call). Only a
+-- party-menu Remove of the player's own party comes here, so a run's member is one of party 1. name: its character's name.
+-- -> true when the run or the line-up's party 1 held it
+F.kicked = function(controller, id, name)
+    local cid = controller:getID()
+    local r = F.runs[cid]
+    local live = r ~= nil and r.state ~= nil
+    local held = false
+    if live and r.want[id] ~= nil then
+        drop(r, id)
+        held = true
+    elseif not live and A.records[cid] ~= nil then
+        local who = F.find(controller, name)
+        local key = string.lower(tostring(name))
+        local alt = (who ~= nil and who.id == id) and who.alt or nil
+        local lineup = lineupOf(controller)
+        local mirror = mirroring(controller)
+        local m = mirror and bookOf(controller) or nil
+        local _, at = lineupFind({ lineup[1], {}, {} }, key, alt)
+        if at ~= nil then
+            if m ~= nil then
+                m.coming[lineup[1][at]], m.cannot[lineup[1][at]] = nil, nil
+            end
+
+            table.remove(lineup[1], at)
+            A.touch(controller)
+            held = true
+        end
+
+        if m ~= nil then
+            m.leaving[id] = nil
+            m.ids[key], m.wantId[key], m.outside[key] = nil, nil, nil
+        end
+    end
+
+    local bots = rawget(xi, 'bots')
+    if type(bots) == 'table' and type(rawget(bots, 'cancelJoin')) == 'function' then
+        bots.cancelJoin(id)
+    end
+
+    if type(A.unregister) == 'function' and A.index[id] == cid then
+        A.unregister(id)
+    end
+
+    return held
+end
+
 -- (2026-12-16, review) the player called back a member that was leaving (squad_recruits.lua R.call: it is still in the
 -- party, in a fight): it stays. It is in the plan's party 1 again (in one party), with what it has now. -> true when it was
 -- leaving
