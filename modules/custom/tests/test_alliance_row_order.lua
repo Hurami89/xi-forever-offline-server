@@ -1169,7 +1169,24 @@ rows({}, { 'mages weakness act', 'weakness rest', 'pt2 raisewait 10' })
 check(A.call(m.Wabu, 'weakness') == 'act' and A.call(m.Oriel, 'weakness') == 'rest', 'Weakness: the mages act, everyone else rests')
 check(A.call(m.Koten, 'raisewait') == 10 and A.call(m.Oriel, 'raisewait') == 3, 'Wait for Raise: 10 minutes for pt2, 3 for the others (the row for everyone)')
 check(say('raisewait 7') and A.call(m.Koten, 'raisewait') == 7 and orders() == 'all|raisewait', 'any whole number, as an order too')
-check(C.check(you, 'raisewait 0') ~= nil and C.check(you, 'raisewait 2000') ~= nil and C.check(you, 'weakness sit') ~= nil, 'not 0 minutes, not a word it does not know')
+check(C.check(you, 'raisewait 2000') ~= nil and C.check(you, 'weakness sit') ~= nil, 'not 2000 minutes, not a word it does not know')
+-- (2026-12-20, the owner) "Don't wait": 0 minutes, in the row, by chat for everyone, in words
+check(C.check(you, 'raisewait 0') == nil, '0 minutes: no wait')
+answers = {}
+check(say('raisewait 0') and A.call(m.Koten, 'raisewait') == 0 and A.call(m.Oriel, 'raisewait') == 0 and A.call(m.Hera, 'raisewait') == 0 and
+    A.call(m.Paku, 'raisewait') == 0 and orders() == 'all|raisewait', '"raisewait 0" by chat: every member, of every party')
+check(answered('does not wait for a Raise, goes to its Home Point at once'), '... and it is said in words: ' .. table.concat(answers, ' / '))
+rows({ [8] = 'raisewait 0' }, { 'pt2 raisewait 10' })
+check(A.call(m.Oriel, 'raisewait') == 0 and A.call(m.Koten, 'raisewait') == 10, 'the row for everyone at 0: no wait, pt2\'s own row still 10')
+check(select(2, C.orderOf('raisewait 0')) == '0', 'the menu reads 0 back')
+check(A.describe.raisewait(0) == 'does not wait for a Raise, goes to its Home Point at once' and A.describe.raisewait('0') == A.describe.raisewait(0) and
+    A.describe.raisewait(1) == 'waits 1 minute for a Raise, then goes to its Home Point' and A.describe.raisewait(5) == 'waits 5 minutes for a Raise, then goes to its Home Point',
+    'describe: 0, 1 and 5 minutes')
+local raiseEntry
+for _, entry in ipairs(C.ORDER_LIST) do
+    if entry.id == 'raisewait' then raiseEntry = entry end
+end
+check(raiseEntry ~= nil and raiseEntry.values == '0,1,3,5,10,30,60', 'the order list offers 0 first')
 check(select(1, C.orderOf('raisewait 7')) == 'raisewait' and select(2, C.orderOf('raisewait 7')) == '7' and select(2, C.orderOf('pt2 weakness rest')) == 'rest',
     'the menu reads them back')
 

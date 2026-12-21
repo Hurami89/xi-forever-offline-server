@@ -487,6 +487,57 @@ check(bot.vars[BACK] == clock + 120, 'Silver, timer 0: 2 minutes from when it he
 you.vars['[HC]Mode'] = 0
 setTimer(5)
 bot.vars = {}
+-- (2026-12-20, the owner) Wait for Raise "Don't wait" (0 minutes): the dead branch from its wait to its trip home, with the plan's
+-- 0 read through xi.bots.raiseWait. It heads home on its first look after the fall, its trip back starts then; a Raise being cast
+-- or offered (xi.bots.raiseNear) still holds it
+do
+    local fromWait = cut(botsSrc, '        local wait = leader and (xi.bots.raiseWait(bot, leader)', '            BotHomepoint(id)\n', 'wait to home')
+    local fallen = assert(loadstring(string.format([[
+local bot, st, leader, id, holding, okR, offered = ...
+local partyCanRaise = function() return true end
+local DEAD_WITH_YOU, DEAD_NO_RAISE, DEAD_ALONE = 60, 30, { 60, 60 }
+%s
+            return 'home'
+        end
+        return 'waits'
+]], fromWait)))
+    local allianceWas, raiseWaitWas, raiseNearWas = xi.alliance, xi.bots.raiseWait, xi.bots.raiseNear
+    local near = false
+    xi.alliance = nil
+    xi.bots.raiseWait = function() return 0 end
+    xi.bots.raiseNear = function() return near end
+    local homes = 0
+    BotHomepoint = function() homes = homes + 1 end
+    local st = { deadAt = clock, fellWithPlayer = true }
+    check(fallen(bot, st, you, bot.id, false, true, false) == 'home' and homes == 1 and bot.vars[BACK] == clock + 300 and st.deadAt == nil,
+        'Wait for Raise 0: it heads to its Home Point the moment it falls (no wait), its 5-minute trip back starts now')
+    bot.vars, homes = {}, 0
+    near = true
+    check(fallen(bot, { deadAt = clock - 30 }, you, bot.id, false, true, true) == 'waits' and homes == 0 and (bot.vars[BACK] or 0) == 0,
+        'Wait for Raise 0, a Raise offered or being cast on it: it still waits for that Raise')
+    near = false
+    check(fallen(bot, { deadAt = clock - 30 }, you, bot.id, true, true, true) == 'waits' and homes == 0, 'Wait for Raise 0 while it holds its Reraise: it holds')
+    -- in an alliance (the real F.waitSince, planned: from its fall): out in the field it heads home at once; in a battlefield or an
+    -- instance you are in (staysDown) it stays down
+    local formSrc = readAll(string.format('%s/modules/custom/lua/alliance_form.lua', SERVER))
+    local F = {}
+    assert(loadstring(string.format('local F = ...\n%s', cut(formSrc, 'F.waitSince = function(bot, st, leader, stays, now)', '\nend\n', 'waitSince'))))(F)
+    local stays = false
+    xi.alliance = { form = { staysDown = function() return stays end, waitSince = F.waitSince } }
+    local plannedWas = xi.bots.planned
+    xi.bots.planned = function() return true end
+    bot.vars, homes = {}, 0
+    check(fallen(bot, { deadAt = clock, fellWithPlayer = true }, you, bot.id, false, true, false) == 'home' and homes == 1 and bot.vars[BACK] == clock + 300,
+        'Wait for Raise 0 in a formed alliance, in the field: home at once, its trip back starts')
+    stays, bot.vars, homes = true, {}, 0
+    check(fallen(bot, { deadAt = clock - 600 }, you, bot.id, false, true, false) == 'waits' and homes == 0, 'Wait for Raise 0 in a battlefield or an instance you are in: it stays down')
+    stays, xi.alliance, xi.bots.planned = false, nil, plannedWas
+    xi.bots.raiseWait = function() return 180 end
+    check(fallen(bot, { deadAt = clock - 30 }, you, bot.id, false, true, false) == 'waits', 'Wait for Raise 3: 30 seconds down, it still waits')
+    xi.alliance, xi.bots.raiseWait, xi.bots.raiseNear = allianceWas, raiseWaitWas, raiseNearWas
+    BotHomepoint = function() end
+    bot.vars = {}
+end
 -- (2026-12-20, the owner: "Call back after a fall" retired) a bot player that lies fallen with you and is called (!bots come,
 -- the Friends tab's Invite) is released now, as a squadmate called (bots.lua xi.bots.callFallen, call_timer.lua T.releaseOnCall)
 do
