@@ -2592,7 +2592,9 @@ local function step(id, e, list, t, cache)
     -- called
     if not row.online then
         busy = true
-        if t >= (r.loginAt or 0) and canArrive(owner) and not arenaClosed(owner) then
+        -- (2026-12-22, review) a new squad mate's character is saved beside you: its first log in waits out your fight
+        local waits = (e.mate or 0) ~= 0 and (e.built or 0) == 0 and select(2, T.left(owner, id)) == 'fight'
+        if t >= (r.loginAt or 0) and not waits and canArrive(owner) and not arenaClosed(owner) then
             r.loginAt = t + R.LOGIN_EVERY
             -- (2026-12-11, recruits' bags) world level 3: its squad bag into its own bags first (once per log in)
             if not r.filled then
@@ -2618,6 +2620,7 @@ local function step(id, e, list, t, cache)
             -- entrance rule)
             local okW, way = pcall(onItsWay, id, owner)
             local here = tonumber(row.zone) == owner:getZoneID()
+            local shutIn = false -- (saved in that same Dynamis or instance: through its entrance, on a trip or not)
             if here then
                 local okM, mask = pcall(function()
                     return owner:getZone():getTypeMask()
@@ -2629,10 +2632,11 @@ local function step(id, e, list, t, cache)
                     return owner:getBattlefield() ~= nil or owner:getInstance() ~= nil
                 end)
 
-                here = not (okM and type(mask) == 'number' and bit.band(mask, shut) ~= 0) and not (okB and inside == true)
+                shutIn = (okM and type(mask) == 'number' and bit.band(mask, shut) ~= 0) or (okB and inside == true)
+                here = not shutIn
             end
 
-            if not (okW and way) and not here then
+            if shutIn or (not (okW and way) and not here) then
                 place(id, owner)
             end
 

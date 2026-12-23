@@ -208,7 +208,13 @@ do
     local now = os.time()
     local timer = xi.callTimer
     function whm:getZoneID() return 230 end
-    timer.noteFall(p, WHMB, now)
+    local trip = {} -- (the character's own vars: its trip)
+    function whm:getCharVar(k) return trip[k] or 0 end
+    function whm:setCharVar(k, v) trip[k] = v end
+    local byId = GetPlayerByID
+    GetPlayerByID = function(id) return id == WHMB and whm or (byId and byId(id)) or nil end
+    getmetatable(whm).__index = function(_, k) return k ~= 'mate' and k ~= 'bot' and k ~= 'entity' and function() return 0 end or nil end
+    timer.homeTrip(whm, p) -- (it heads to its Home Point: its trip back starts)
     p.vars.SQUAD_PULL_AT_HP = 40
     local foe = monster(60, 'Orcish Fighter', 5, brd)
     foe.hpp, war.target, brd.target, FOES = 20, foe, foe, { foe }
@@ -219,21 +225,28 @@ do
     check(not turn(p, war, {}) and has(c.waitText, 'Whm'), 'out of combat, wait and name the returning mate')
     check(timer.fell(p, WHMB) == now, 'camp checks do not consume the death timer')
     local seconds = timer.baseSeconds
+    check(trip[timer.BOT_BACK] > now, 'its trip runs')
     timer.baseSeconds = function() return 0 end
+    trip, SQUAD_CAMPX.returnSeen = {}, {}
+    timer.homeTrip(whm, p)
     check(SQUAD_CAMPX.returning(p, whm, now + 5), 'zero timer leaves time for the zone follow')
     check(not SQUAD_CAMPX.returning(p, whm, now + 20), 'a stalled return does not block a peaceful camp beyond the grace period')
-    p.vars['[HC]Mode'] = 1
+    p.vars['[HC]Mode'], p.vars.SQUAD_FELL_8 = 1, 0
+    trip, SQUAD_CAMPX.returnSeen = {}, {}
+    timer.homeTrip(whm, p)
     check(SQUAD_CAMPX.returning(p, whm, now + 100), 'the Hardcore wait still applies')
     p.vars['[HC]Mode'] = 0
     timer.baseSeconds = seconds
-    p.vars.SQUAD_FELL_8 = now - timer.fallSeconds(p)
-    c.nextPull = 0
-    check(not turn(p, war, {}), 'leave time for the trip back even at zero seconds')
+    -- (the zone follow ends the trip, [Bot]BackAt 0, just before it moves the character: bots.lua backReady)
+    trip[timer.BOT_BACK], c.nextPull = 0, 0
+    check(not turn(p, war, {}), 'its trip just ended and it is not here yet: leave time for the zone follow')
+    check(not SQUAD_CAMPX.returning(p, whm, now + 100 + SQUAD_CAMPX.RETURN_GRACE), '... within the grace period only')
     function whm:getZoneID() return 116 end
     whm.hpp, c.nextPull = 15, 0
     check(not turn(p, war, {}) and c.waitIds[WHMB], 'back and hurt: wait for HP as usual')
     whm.hpp, c.nextPull = 100, 0
     check(turn(p, war, {}), 'back and ready: resume')
+    GetPlayerByID, SQUAD_CAMPX.returnSeen = byId, {}
 end
 
 do

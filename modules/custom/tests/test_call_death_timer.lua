@@ -928,7 +928,7 @@ R.noteFall(zelda, you, state[body.id], r)
 check(you.vars.SQUAD_FELL_7 == 0, 'up where it fell (a Raise): no trip home')
 
 local recruitsSrc = readAll(string.format('%s/modules/custom/lua/squad_recruits.lua', SERVER))
-check(recruitsSrc:find('if not (okW and way) and not here then\n                place(id, owner)', 1, true) ~= nil and
+check(recruitsSrc:find('if shutIn or (not (okW and way) and not here) then\n                place(id, owner)', 1, true) ~= nil and
     recruitsSrc:find('local shut = bit.bor(tonumber(zoneType.DYNAMIS) or 0x80, tonumber(zoneType.INSTANCED) or 0x100)', 1, true) ~= nil,
     'squad_recruits.lua: one on its way, or whose saved place is in your area (open field only: not Dynamis, an instance or a battlefield), logs in where it is')
 check(recruitsSrc:find("if bot:getZoneID() ~= owner:getZoneID() and not way then", 1, true) ~= nil,

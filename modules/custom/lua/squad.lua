@@ -1841,8 +1841,9 @@ function SQUAD_CAMPX.healerSet(player, trusts)
 end
 
 -- A released mate cannot return during combat. Leave time for the zone follow
--- after the timer, without holding a camp indefinitely on a stale fall.
+-- after its trip, without holding a camp indefinitely on a stale fall.
 SQUAD_CAMPX.RETURN_GRACE = 15 -- seconds, including the five-second zone follow
+SQUAD_CAMPX.returnSeen = {} -- [member id] = when its trip last ran or waited out a fight (the zone follow ends the trip first)
 function SQUAD_CAMPX.returning(player, member, now)
     if member:getObjType() ~= xi.objType.PC or member:getZoneID() == player:getZoneID() then
         return false
@@ -1854,13 +1855,20 @@ function SQUAD_CAMPX.returning(player, member, now)
         return false
     end
 
+    local id, seen = member:getID(), SQUAD_CAMPX.returnSeen
     local fell = timer.fell(player, key)
     if fell <= 0 or fell > now then
+        seen[id] = nil
         return false
     end
 
-    local age = now - fell
-    return age < timer.fallSeconds(player) + SQUAD_CAMPX.RETURN_GRACE or (age < timer.FIGHT_HOLD_S and timer.fighting(player))
+    local back = timer.botVar(id, timer.BOT_BACK)
+    if back > now or (back > 0 and select(2, timer.left(player, id)) == 'fight') then
+        seen[id] = now
+        return true
+    end
+
+    return now - math.max(back, seen[id] or 0) < SQUAD_CAMPX.RETURN_GRACE
 end
 
 -- everyone ready for a pull? nil when ready, else a reason (no side effects; the usual pull path says its own lines)

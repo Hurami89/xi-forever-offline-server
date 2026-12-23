@@ -210,6 +210,7 @@ local function load(rel)
     return chunk()
 end
 load('modules/custom/lua/bot_job_request.lua')
+local jobTick = xi.bots.onTick
 local api = xi.botJob
 check(type(api) == 'table' and type(api.request) == 'function', 'bot_job_request.lua gives xi.botJob')
 
@@ -353,6 +354,43 @@ ayame.getZone = grunug.getZone
 ayame.vars['[BotJob]LastAt'] = 0
 ok, code, lines, jobs = api.request(owner, ayame, THF, nil)
 check(ok and code == 'done' and jobs.main == THF and jobs.sub == MNK and ayame.main == THF and ayame.sub == MNK, 'a plain bot "go thf": THF/MNK, and the answer is built from that')
+
+-- (2026-12-22, review: travel time) a trip that is over brings a bot to its player, but never into that player's fight
+do
+    local onTick, sweep, trips = jobTick, nil, nil
+    for i = 1, 20 do
+        local name, value = debug.getupvalue(onTick, i)
+        sweep = name == 'sweep' and value or sweep
+    end
+
+    for i = 1, 40 do
+        local name, value = debug.getupvalue(sweep, i)
+        trips = name == 'returning' and value or trips
+    end
+
+    local time, clock, fight, came = os.time, os.time() + 1000, true, 0
+    os.time = function() return clock end
+    xi.callTimer = { left = function(player, id)
+        return fight and 1 or 0, fight and player == owner and id == ayame.id and 'fight' or nil
+    end }
+    owner.getZoneID = function() return 100 end
+    owner.getPos = function() return { x = 1, y = 2, z = 3, rot = 0 } end
+    ayame.setPos = function(_, _, _, _, _, zone) came = zone end
+    owner.party = { owner, ayame }
+    ayame.party = owner.party
+    ayame.vars['[Bot]BackAt'] = clock
+    trips[ayame.id] = { playerId = owner.id, since = clock }
+    for _ = 1, 30 do -- (15 minutes: longer than a trip is remembered)
+        clock = clock + 30
+        sweep()
+    end
+
+    check(came == 0 and trips[ayame.id] ~= nil, 'its job trip is over while you fight: it is not put into the fight, and not forgotten')
+    fight, clock = false, clock + 5
+    sweep()
+    check(came == 100 and trips[ayame.id] == nil, '... it is brought once the fight is over')
+    os.time, xi.callTimer = time, nil
+end
 
 for _, l in ipairs(logs) do
     if l:find('error', 1, true) then
