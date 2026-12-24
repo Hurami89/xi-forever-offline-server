@@ -3714,7 +3714,7 @@ R.greets = function(bot, owner, e, r, t, cache)
         return false
     end
 
-    if bot:isDead() or bot:getZoneID() ~= owner:getZoneID() then
+    if bot:isDead() or bot:getZoneID() ~= owner:getZoneID() or onItsWay(bot:getID(), owner) then
         return false -- (not there yet: a fallen one that was called is on its way from its Home Point)
     end
 
