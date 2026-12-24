@@ -675,6 +675,9 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
         }
     }
 
+    // (2026-12-24) a rule that names a weapon skill finds it among all of them, whatever narrows the list below
+    controller->m_GambitsContainer->usable_skills = skills;
+
     // (2026-11-28, Discord: "a Ranger should only use ranged weapon skills") a Ranger with a bow, gun or throwing weapon uses
     // only that weapon's weapon skills, wherever it stands; its dagger or axe ones stay choosable with !squad ws (the list
     // above is kept for that). Only when it has at least one ranged weapon skill now; other jobs are unchanged.
@@ -703,6 +706,7 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
             const gambits::TrustSkill_t only = *chosen;
             skills.clear();
             skills.push_back(only);
+            controller->m_GambitsContainer->usable_skills = skills; // (this setting is for every rule, as before)
             kept = "only " + battleutils::GetWeaponSkill(onlyWs)->getName() + " (chosen)";
         }
         else

@@ -645,6 +645,10 @@ public:
 
     // TODO: make private
     std::vector<TrustSkill_t> tp_skills;
+    // XI: Forever Offline (2026-12-24) every weapon skill a squad mate, a bot or the player's own character can use
+    // now. tp_skills is what "Best" chooses among (cut down to the preferred list); a rule that names one looks here too
+    // (NamedWeaponSkill). Empty for any other Trust.
+    std::vector<TrustSkill_t> usable_skills;
     G_TP_TRIGGER              tp_trigger{};
     G_SELECT                  tp_select{};
     uint16                    tp_value{};
@@ -741,7 +745,8 @@ private:
     auto PotentialCloserReady(const CBattleEntity* target, uint32 opener) const -> bool;       // opener: the weapon skill a rule names, 0 = the opening pick
     auto ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, uint32 only) const -> bool; // only: 0 = any
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
-    auto ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool;
+    auto ReachesWithWeaponSkill(const CBattleEntity* target, uint32 only = 0) const -> bool; // only: 0 = any
+    auto NamedWeaponSkill(uint32 id) const -> Maybe<TrustSkill_t>; // the one a rule names, on the preferred list or not
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
     // the player, the only one in the list, is always allowed); (2026-12-06, Discord Rysan) out of melee reach, also false for
     // a melee weapon's weapon skill when the list has ranged ones (bow, gun, throwing)

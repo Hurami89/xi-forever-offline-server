@@ -402,7 +402,8 @@ do
         and cpp:find('::lua.set_function("SquadPreferWeaponSkillsChar"', 1, true) ~= nil,
         'SquadPreferWeaponSkills takes a character: the list on it, the counter up, the marker')
     check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"));', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
-        and cc:find('if (!listed.empty())', 1, true) ~= nil,
+        and cc:find('put(container.tp_skills, listed.empty() ? usable : listed);', 1, true) ~= nil
+        and cc:find('put(container.usable_skills, usable);', 1, true) ~= nil,
         'the character controller builds its weapon skills again when the list changes, the most preferred last, all of them when none is usable')
     local gmem = readAll(ROOT .. '/modules/custom/lua/gambits_member.lua') or ''
     check(gmem:find('P.apply(leader, member, M.memberId(member, leader), member:getMainJob())', 1, true) ~= nil,

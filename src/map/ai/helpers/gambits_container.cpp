@@ -4804,10 +4804,33 @@ auto CGambitsContainer::OpeningWeaponSkill(const CBattleEntity* target) const ->
     return std::nullopt;
 }
 
+// XI: Forever Offline (2026-12-24) the weapon skill a rule names, when the member can use it now. The preferred list narrows "Best" only: one that is not on it is still found.
+auto CGambitsContainer::NamedWeaponSkill(const uint32 id) const -> Maybe<TrustSkill_t>
+{
+    for (const auto* skills : { &tp_skills, &usable_skills })
+    {
+        for (const auto& skill : *skills)
+        {
+            if (skill.skill_type == G_REACTION::WS && skill.skill_id == id)
+            {
+                return skill;
+            }
+        }
+    }
+
+    return std::nullopt;
+}
+
 // Does one of this member's weapon skills form a skillchain with these properties? `only` = that weapon skill alone (a rule that
 // names it); 0 = any that the closing choice may take (TryRuleWeaponSkill), so not an area one that is never chosen by itself.
 auto CGambitsContainer::ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, const uint32 only) const -> bool
 {
+    if (only != 0)
+    {
+        const auto named = NamedWeaponSkill(only);
+        return named && battleutils::FormSkillchain(resonance, propertiesOf(*named)) != xi::SkillchainType::None;
+    }
+
     const bool byRules = WeaponSkillsByRules(); // (a rule uses weapon skills only, no monster-style skill of a Trust)
     return std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
                                {
@@ -4816,8 +4839,7 @@ auto CGambitsContainer::ClosesWith(const std::list<xi::SkillchainType>& resonanc
                                        return false;
                                    }
 
-                                   const bool allowed = skill.skill_id == only || (only == 0 && AreaWeaponSkillOk(skill, target));
-                                   if (!allowed)
+                                   if (!AreaWeaponSkillOk(skill, target))
                                    {
                                        return false;
                                    }
@@ -4841,8 +4863,15 @@ auto CGambitsContainer::InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, con
 // XI: Forever Offline (2026-12-13, Discord Jaymz: a Bard at mid range counted as a skillchain partner): can this member hit the
 // enemy with one of its weapon skills from where it stands? A bow or gun reaches from afar, a melee weapon does not.
 // Many Trusts have only monster-style skills (G_REACTION::MS): those count by their own distance.
-auto CGambitsContainer::ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool
+// `only` = the one a rule names; 0 = any it chooses among.
+auto CGambitsContainer::ReachesWithWeaponSkill(const CBattleEntity* target, const uint32 only) const -> bool
 {
+    if (only != 0)
+    {
+        const auto named = NamedWeaponSkill(only);
+        return named && InWeaponSkillRange(battleutils::GetWeaponSkill(named->skill_id), target);
+    }
+
     return std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
     {
         if (skill.skill_type == G_REACTION::MS)
@@ -4874,9 +4903,9 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const 
     {
         opening = OpeningWeaponSkill(target);
     }
-    else if (const auto it = std::ranges::find(tp_skills, opener, &TrustSkill_t::skill_id); it != tp_skills.end())
+    else
     {
-        opening = *it;
+        opening = NamedWeaponSkill(opener);
     }
 
     if (!opening)
@@ -4914,10 +4943,11 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const 
             {
                 // (2026-12-08, the owner) and only with a row that closes ("a skillchain is open"): a member that uses its
                 // weapon skill by itself is not a partner
-                ready = other.HasClosingWeaponSkillRule() && other.ReachesWithWeaponSkill(target) &&
+                ready = other.HasClosingWeaponSkillRule() &&
                         std::ranges::any_of(other.gambits, [&](const Gambit_t& gambit)
                         {
-                            return ruleAsksToClose(gambit) && other.ClosesWith(resonance, target, ruleWeaponSkill(gambit));
+                            const uint32 named = ruleWeaponSkill(gambit);
+                            return ruleAsksToClose(gambit) && other.ReachesWithWeaponSkill(target, named) && other.ClosesWith(resonance, target, named);
                         });
                 return;
             }
@@ -5155,13 +5185,7 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
     Maybe<TrustSkill_t> chosen_skill;
     if (action.select == G_SELECT::SPECIFIC && action.select_arg != 0)
     {
-        for (const auto& skill : tp_skills)
-        {
-            if (skill.skill_type == G_REACTION::WS && skill.skill_id == action.select_arg)
-            {
-                chosen_skill = skill;
-            }
-        }
+        chosen_skill = NamedWeaponSkill(action.select_arg);
     }
     else
     {
@@ -5474,7 +5498,8 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) -> std::optio
     }
 
     const std::list<xi::SkillchainType> resonance = resonanceOf(PSCEffect);
-    const bool closes = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+    // (by rules: RuleCloses looks at what each rule uses, which may be one outside the preferred list)
+    const bool closes = byRules || std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
                                             {
                                                 const std::list<xi::SkillchainType> properties = { static_cast<xi::SkillchainType>(skill.primary),
                                                                                                    static_cast<xi::SkillchainType>(skill.secondary),
@@ -5508,16 +5533,22 @@ auto CGambitsContainer::RuleCloses(const std::list<xi::SkillchainType>& resonanc
             continue;
         }
 
-        const auto& action = gambit.actions.front();
-        const bool  one    = action.select == G_SELECT::SPECIFIC && action.select_arg != 0;
-        const bool  closes = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
-                                                {
-                                                    const std::list<xi::SkillchainType> properties = { static_cast<xi::SkillchainType>(skill.primary),
-                                                                                                       static_cast<xi::SkillchainType>(skill.secondary),
-                                                                                                       static_cast<xi::SkillchainType>(skill.tertiary) };
-                                                    return skill.skill_type == G_REACTION::WS && (!one || skill.skill_id == action.select_arg) &&
-                                                           battleutils::FormSkillchain(resonance, properties) != xi::SkillchainType::None;
-                                                });
+        const auto forms = [&](const TrustSkill_t& skill)
+        {
+            return skill.skill_type == G_REACTION::WS && battleutils::FormSkillchain(resonance, propertiesOf(skill)) != xi::SkillchainType::None;
+        };
+
+        bool closes = false;
+        if (const uint32 only = ruleWeaponSkill(gambit); only != 0)
+        {
+            const auto named = NamedWeaponSkill(only);
+            closes           = named && forms(*named);
+        }
+        else
+        {
+            closes = std::ranges::any_of(tp_skills, forms);
+        }
+
         if (GambitConditionsHold(gambit))
         {
             return closes;
