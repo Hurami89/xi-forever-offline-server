@@ -390,6 +390,8 @@ do
     local rr = {}
     owner.vars[fellKey] = nil
     body.dead, body.getHP = true, function() return 900 end
+    local bodyZone, ownerZone = body.getZoneID, owner.getZoneID
+    body.getZoneID, owner.getZoneID = function() return 230 end, function() return 100 end -- (not in its owner's area: no line)
     R.noteFall(body, owner, e, rr)
     check(owner.vars[fellKey] == nil and rr.fell == nil, '(round 7) zoning (isDead true, HP above 0): no fall noted')
     local charge = R.chargeFall
@@ -399,6 +401,7 @@ do
     check(owner.vars[fellKey] == nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted (2026-12-19: its trip starts as it heads home)')
     R.chargeFall = charge
     owner.vars[fellKey], body.dead, body.getHP = nil, false, nil
+    body.getZoneID, owner.getZoneID = bodyZone, ownerZone
 end
 
 -- ------------------------------------------------------------ 3b. a fallen body called back (Discord bug report 2026-12-11)
