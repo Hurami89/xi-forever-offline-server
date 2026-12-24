@@ -40,6 +40,7 @@ T.BOT_CALLED   = '[Bot]CalledAt'
 T.BOT_FELL     = '[Bot]FellAt'
 T.BOT_BACK     = '[Bot]BackAt'
 T.BOT_TRIP     = '[Bot]JobTrip'  -- (bot_job_request.lua) the [Bot]BackAt of a job-change trip: a town does not end it
+T.DEAD_IN      = 'CT_DEAD_IN'     -- local var: 1 on a member that logged in dead (late/call_timer_town.lua)
 T.HOME_TRIP    = '[Bot]HomeTrip' -- 1 while a fallen member is on its way to its Home Point (Dynamis: late/dynamis_squad_mates.lua)
 T.FIGHT_HOLD_S = 1800
 

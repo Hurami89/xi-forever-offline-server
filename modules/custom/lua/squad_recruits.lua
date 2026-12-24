@@ -2590,6 +2590,11 @@ local function step(id, e, list, t, cache)
     end
 
     -- called
+    -- (2026-12-24) on its way: its "when called" line (R.greets) counts from the end of its trip, not from the call
+    if r.hello and onItsWay(id, owner) then
+        r.hello = t
+    end
+
     if not row.online then
         busy = true
         -- (2026-12-22, review) a new squad mate's character is saved beside you: its first log in waits out your fight

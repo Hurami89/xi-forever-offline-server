@@ -238,8 +238,41 @@ zeldaBody.dead = true
 pass(1)
 check(#spoken == 4 and last().event == 'death', 'up again and down again: a new fall, a new line')
 
--- the pieces of a fall on their own (R.noteFall)
+-- called from another area, she travels longer than the line waits (R.HELLO_S): she still says it when she is there
 local T = require('modules/custom/lua/call_timer')
+local realBotVar, back = T.botVar, clock + 3 * R.HELLO_S
+T.botVar = function(id, name)
+    if id == BODY and name == T.BOT_BACK then
+        return back
+    end
+
+    return realBotVar(id, name)
+end
+zeldaBody.dead = false
+pass(1)
+R.call(you, 'Zeldaa', false) -- (dismissed and called: a new call)
+state[BODY].out = 0
+leaveParty(BODY)
+pass(3)
+spoken = {}
+check(R.call(you, 'Zeldaa', true) == true, 'called again, from another area')
+back = clock + 3 * R.HELLO_S
+while clock < back do
+    if people[BODY] then
+        people[BODY].zone = 105
+    end
+
+    pass(1)
+end
+
+check(#spoken == 0, '... on her way: not yet')
+people[BODY].zone = 100
+pass(4)
+check(#spoken == 1 and last().event == 'spawn', '... there after a long trip: her "when called" line')
+T.botVar = realBotVar
+zeldaBody = people[BODY]
+
+-- the pieces of a fall on their own (R.noteFall)
 local ayame = body(BODY2, 'Ayame')
 ayame.dead = true
 ayame.zone = 105
