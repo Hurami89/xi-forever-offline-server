@@ -1042,6 +1042,54 @@ end
 -- was still the global mateRow (nil), so an enlisted Puppetmaster never got the mate's automaton.
 R.mateRow = mateRow
 
+-- (2026-12-24, Discord Hasuko: "Reloading a squadmate from backup creates a duplicate squadmate") A squad put back from a
+-- backup (launcher_squad_backup.py restore) numbers every mate anew, as a visit does. The character made for a mate then
+-- had no card, and the card got a second character at its next call: the first one gave up its name (Rodiona) and stayed
+-- in the world for good, one more with every restore. The two below let the character serve its mate's card again.
+
+-- a character whose own card is gone: the card of its owner's squad that has its mate's name and look and that no
+-- character serves. Never for a recruited bot player (its card was made from it) or a visitor's. -> the row | nil
+local function cardAgain(e, cache)
+    if (e.rec or 0) == 1 or (e.g or 0) == 1 or (e.mn or '') == '' or (e.mate or 0) == 0 or (e.owner or 0) == 0 then
+        return nil
+    end
+
+    for _, mate in pairs(squadOf(e.owner, cache) or {}) do
+        if type(mate) == 'table' and mate.id ~= e.mate and plainName(mate.name) == e.mn and
+            ((e.lk or 0) == 0 or e.lk == lookOf(mate)) and not ofMate(e.owner, mate.id, true)
+        then
+            return mate
+        end
+    end
+
+    return nil
+end
+
+-- the other way round, for a card that no character serves: the character of this owner that was made for a mate of
+-- this card's name and look and whose own card is gone (the newest, should there be several). -> bot id, entry | nil
+R.servedBefore = function(ownerId, mate, entries, list, cache)
+    local name, look = plainName(mate.name), lookOf(mate)
+    if name == '' or (ownerId or 0) == 0 then
+        return nil
+    end
+
+    local foundId, found = nil, nil
+    for id, e in pairs(entries or load()) do
+        if e.owner == ownerId and (e.rec or 0) ~= 1 and (e.g or 0) ~= 1 and (e.mate or 0) ~= 0 and e.mate ~= mate.id and
+            e.mn == name and ((e.lk or 0) == 0 or e.lk == look) and (list == nil or list[id] ~= nil)
+        then
+            local row, read = mateRow(ownerId, e.mate, cache)
+            if read and row == nil and (found == nil or (e.at or 0) > (found.at or 0) or
+                ((e.at or 0) == (found.at or 0) and id > foundId))
+            then
+                foundId, found = id, e
+            end
+        end
+    end
+
+    return foundId, found
+end
+
 local function rowLevel(mate, job)
     local info = mate.jobs and mate.jobs[job]
     return info and tonumber(info.level) or 0, info and tonumber(info.exp) or 0
@@ -1542,6 +1590,23 @@ local function syncRecord(bot, owner, e, cache, why)
     local mate, read = mateRow(e.owner, e.mate, cache)
     if not read then
         return false -- (the squad could not be read now: nothing is concluded)
+    end
+
+    if not mate then
+        -- (2026-12-24, Discord Hasuko) its card is gone, but its owner's squad has a card of its mate's name and look
+        -- that no character serves: not deleted, the squad was put back from a backup, which gave the mate a new
+        -- number. It serves that card from now on, and that row goes onto it now (its jobs and levels, its outfit), as
+        -- at a log in.
+        local again = cardAgain(e, cache)
+        if again then
+            print(string.format('[recruits] %s serves squad mate %d now: its own card %d is gone and the squad has a card of its name again (a restored backup)',
+                tostring(e.name), again.id, e.mate))
+            e.mate, e.snap, e.lk, noted = again.id, snapshot(again), lookOf(again), true
+            mate = again
+            if why == 'sync' then
+                why = 'apply'
+            end
+        end
     end
 
     if not mate then
@@ -2401,6 +2466,16 @@ local function step(id, e, list, t, cache)
 
     local r = run[id] or {}
     run[id] = r
+    -- (2026-12-24, Discord Hasuko: the characters his restores left behind "show up in the merit list in the launcher")
+    -- a character that is set aside has no sheet for the launcher's and the app's Merits list. unlink and a release drop
+    -- it; one set aside because its card was deleted (syncRecord) kept its lines. Looked at once per run of the server.
+    if e.off == 1 and not r.noSheet then
+        r.noSheet = true
+        if R.merits and R.merits.forget then
+            pcall(R.merits.forget, id)
+        end
+    end
+
     -- (step 5b) its owner's merits count for it only while it is called and online: otherwise its own again
     if r.meritsOf ~= nil and (e.owner == 0 or e.off == 1 or e.out ~= 1 or not row.online) then
         R.ownerMerits(id, nil, nil, r)
@@ -4582,15 +4657,24 @@ R.enlist = function(player, word, quiet, expectedMate)
         end
     end
 
-    if #R.of(pid) >= R.MAX_OWNED then
-        tell(player, string.format(plansOn(player) and 'You have %d recruited squadmates, which is the most one adventurer may have. Release one first.' or 'You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
-        return false
-    end
-
     local st, now, guest = load(), os.time(), isGuest(player)
     local ownerName, mateName = plainName(player:getName()), plainName(mate.name)
     -- enlisted before: its kept character serves again (and is built again from the row as it is now)
     local keptId, kept = previousId, previous
+    if not keptId and not guest then
+        -- (2026-12-24, Discord Hasuko) no character for this card, but one of yours was made for a mate of its name and
+        -- look and has no card any more: the squad was put back from a backup (R.servedBefore). It serves again; no
+        -- second character is made and no name changes. The squad as it was just read, so one read decides both.
+        keptId, kept = R.servedBefore(pid, mate, st, BotList(), { [pid] = squad })
+    end
+
+    -- (a character of yours that serves again without having been set aside is one of your squadmates already)
+    local counted = keptId ~= nil and kept.owner == pid and kept.off ~= 1
+    if not counted and #R.of(pid) >= R.MAX_OWNED then
+        tell(player, string.format(plansOn(player) and 'You have %d recruited squadmates, which is the most one adventurer may have. Release one first.' or 'You have %d recruits, which is the most one adventurer may have. Release one first.', R.MAX_OWNED))
+        return false
+    end
+
     if not keptId and guest then
         -- A visitor: this visit gave it and its squad new numbers. The character made for this mate on an earlier
         -- visit is found by the two names and serves again (the newest, should there be several). Never one whose
