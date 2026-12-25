@@ -53,8 +53,21 @@ end
 -- fitMenu makes any menu fit: a title that is too long is said in the chat log in full and shortened in the menu, and
 -- choices that still do not fit go to further pages behind "More". The menu's own last choice (Back, No, Never mind)
 -- is the last choice of the last page, as it was.
-xi.pankration.MENU_BYTES = 150
-xi.pankration.MENU_MORE  = 'More'
+--
+-- (2026-12-24, Decimus: "when I select pankration ring, nothing happens ... I was able to buy champions ring np")
+-- The answer comes back in a tell of 128 bytes (GP_CLI_COMMAND_CHAT_NAME Mes[128]) that holds the trainer's name, the
+-- title and the choice: GMTELL(<name>): Question(<title>): Result (<choice>). Too long together and its end is cut
+-- off; the server then finds no choice that reads like it, and nothing happens, without a word. Under the experience
+-- rings' title a trainer with a 7 letter name could buy the Champion's Ring (127 bytes) and not the Pankrator's Ring
+-- (129); a longer name lost more of them. fitMenu also shortens the title until the longest choice of its page comes
+-- back whole (the full title is said in the chat log, as for a title that is too long to send).
+xi.pankration.MENU_BYTES        = 150
+xi.pankration.MENU_MORE         = 'More'
+xi.pankration.MENU_ANSWER_BYTES = 127 -- (one under the 128: whether the last byte can be used was not seen)
+
+local ANSWER_WRAP = #'GMTELL(): Question(): Result ()'
+local NAME_MOST   = 15 -- the longest name a character can have
+local TITLE_LEAST = 8  -- a title is never cut shorter than this for the answer's sake
 
 local function menuBytes(title, options, first)
     local total = #title + 2
@@ -86,15 +99,39 @@ local function sayLong(player, text)
     end
 end
 
+-- how many bytes a title and one choice may be together for this player's answer to come back whole
+xi.pankration.menuAnswerRoom = function(player)
+    local name = NAME_MOST
+    local ok, got = pcall(function()
+        return player:getName()
+    end)
+    if ok and type(got) == 'string' and #got > 0 then
+        name = math.min(#got, NAME_MOST)
+    end
+
+    return xi.pankration.MENU_ANSWER_BYTES - ANSWER_WRAP - name
+end
+
+local function longestChoice(options)
+    local longest = 0
+    for _, option in ipairs(options) do
+        longest = math.max(longest, #tostring(option[1]))
+    end
+
+    return longest
+end
+
 -- menu: { title, options = { { label, function }, ... } }. first: the choice a later page starts at.
 xi.pankration.fitMenu = function(player, menu, first)
     local limit   = xi.pankration.MENU_BYTES
     local more    = xi.pankration.MENU_MORE
     local options = menu.options or {}
     local title   = tostring(menu.title or '')
+    local answer  = xi.pankration.menuAnswerRoom(player)
+    local said    = false
     first = first or 1
 
-    if first == 1 and menuBytes(title, options) <= limit then
+    if first == 1 and menuBytes(title, options) <= limit and #title + longestChoice(options) <= answer then
         return menu
     end
 
@@ -111,6 +148,7 @@ xi.pankration.fitMenu = function(player, menu, first)
         if #title > room then
             if first == 1 then
                 sayLong(player, title)
+                said = true
             end
 
             title = title:sub(1, room - 3) .. '...'
@@ -139,6 +177,16 @@ xi.pankration.fitMenu = function(player, menu, first)
                 q:customMenu(xi.pankration.fitMenu(q, menu, nextFirst))
             end)
         end }
+    end
+
+    -- the answer: beside the longest choice of this page ("More" counts) the title may be this long
+    local fits = math.max(TITLE_LEAST, answer - longestChoice(page))
+    if #title > fits then
+        if first == 1 and not said then
+            sayLong(player, tostring(menu.title or ''))
+        end
+
+        title = title:sub(1, fits - 3) .. '...'
     end
 
     local fitted = {}

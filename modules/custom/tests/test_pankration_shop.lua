@@ -53,6 +53,7 @@ local function newPlayer()
     local p = { lines = {}, items = {}, vars = {}, jettons = 0, distance = 2, zoneId = COLOSSEUM, cp = 0 }
     p.printToPlayer = function(self, text) table.insert(self.lines, text) end
     p.getZoneID = function(self) return self.zoneId end
+    p.getName = function() return 'Trainer' end -- (2026-12-24: a menu's title is cut to let its answer come back whole; that depends on the name)
     p.getZone = function() return zone end
     p.checkDistance = function(self) return self.distance end
     p.getCurrency = function(self, kind) assert(kind == 'jetton'); return self.jettons end

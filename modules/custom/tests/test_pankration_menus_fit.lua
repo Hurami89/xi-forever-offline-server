@@ -2,6 +2,10 @@
 -- title and every choice, each in quotes), and every chat line fits too. Before: the experience rings menu was 213
 -- bytes (the Champion's Ring read "+", the Pankrator's Ring and Back were missing), each ring's question was 154 to
 -- 159 (its answers were cut, the rings could not be bought), and the skill rings' first page was over with two owned.
+-- (2026-12-24, Decimus: "when I select pankration ring, nothing happens ... I was able to buy champions ring") And
+-- every choice comes back whole: the client answers in a tell of 128 bytes that holds the trainer's name, the title
+-- and the choice, and the server takes the choice that reads exactly like its end. Before: with a 7 letter name the
+-- Pankrator's Ring's answer was 129 bytes, was cut, and nothing happened; longer names lost more choices.
 -- Stand-ins for the module system and the game; nothing is written.
 --   python <kit>/dev/coop-tests/run_lua.py test_pankration_menus_fit.lua <server root>
 local SERVER = assert(arg[1], 'usage: test_pankration_menus_fit.lua <server root>')
@@ -34,8 +38,9 @@ local P = xi.pankration
 local zandjarl = {}
 local zone = { queryEntitiesByName = function(_, name) return name == 'Zandjarl' and { zandjarl } or {} end }
 
-local function newPlayer(wins, jettons, owned)
-    local p = { lines = {}, items = {}, vars = { [P.vars.WINS] = wins }, jettons = jettons, menus = 0 }
+local function newPlayer(wins, jettons, owned, name)
+    local p = { lines = {}, items = {}, vars = { [P.vars.WINS] = wins }, jettons = jettons, menus = 0, name = name }
+    if name then p.getName = function(self) return self.name end end
     for _, id in ipairs(owned or {}) do table.insert(p.items, { id = id, charges = 1 }) end
     p.printToPlayer = function(self, text) table.insert(self.lines, text) end
     p.getZoneID = function() return COLOSSEUM end
@@ -62,6 +67,17 @@ local function wire(menu)
     return out
 end
 
+-- what the game does with a choice (0x0b6_chat_name.h Mes[128], luautils.cpp HandleCustomMenu): the client answers
+-- "GMTELL(<name>): Question(<title>): Result (<choice>)" in at most 128 bytes, and the server takes what follows
+-- ": Result (" less its last byte, the closing bracket. Returns the choice the server reads, or nil.
+local function comesBack(name, title, choice)
+    local answer = ('GMTELL(' .. name .. '): Question(' .. title .. '): Result (' .. choice .. ')'):sub(1, 128)
+    local at = answer:find(': Result (', 1, true)
+    if not at then return nil end
+    return answer:sub(at + #': Result ('):sub(1, -2)
+end
+local LONGEST_NAME = 'Abcdefghijklmno' -- 15 letters: the most a character can have (also assumed when the name is not known)
+
 -- every menu reachable from !pitshop without buying anything: each one is looked at once
 local function walk(p, label)
     local seen, labels, worst = {}, {}, 0
@@ -72,6 +88,10 @@ local function walk(p, label)
         worst = math.max(worst, #sent)
         check(#sent <= 150, label .. ': ' .. #sent .. ' bytes: ' .. sent)
         check(#sent == P.menuBytes(menu), 'menuBytes counts what is sent')
+        for _, option in ipairs(menu.options) do
+            local back = comesBack(p.name or LONGEST_NAME, menu.title, option[1])
+            check(back == option[1], label .. ': the choice "' .. option[1] .. '" under "' .. menu.title .. '" comes back as "' .. tostring(back) .. '"')
+        end
         if seen[sent] or depth > 12 then return end
         seen[sent] = true
         for _, option in ipairs(menu.options) do
@@ -137,6 +157,49 @@ check(p.lines[#p.lines]:find('+75% experience for up to 180 min', 1, true) ~= ni
 pick('Buy it')
 check(p:hasItem(rings[3].itemId) and p.jettons == 2000, 'the Champion\'s Ring is bought through the menus')
 
+-- ---- every choice comes back whole, whatever the trainer is called (2026-12-24, Decimus) ----
+for _, name in ipairs({ 'Abc', 'Decimus', 'Twelveletter', LONGEST_NAME }) do
+    for _, case in ipairs({
+        { 'a new trainer', 0, 0, {} },
+        { '36 wins, the Champion\'s Ring', 36, 20000, { rings[3].itemId } },
+        { 'every ring there is, very rich', 500, 2147483647, (function() local all = {} for _, id in ipairs(everyRing) do all[#all + 1] = id end for _, id in ipairs(everySkill) do all[#all + 1] = id end return all end)() },
+    }) do
+        walk(newPlayer(case[2], case[3], case[4], name), name .. ' (' .. #name .. ' letters), ' .. case[1])
+    end
+end
+
+-- the report itself: a 7 letter name, 36 wins, the Champion's Ring already bought; the Pankrator's Ring through the
+-- menus the way the game does it (a choice only counts when its answer comes back reading exactly like it)
+do
+    local d = newPlayer(36, 20000, { rings[3].itemId }, 'Decimus')
+    local function choose(prefix)
+        for _, option in ipairs(d.menu.options) do
+            if option[1]:sub(1, #prefix) == prefix then
+                local menu = d.menu
+                if comesBack(d.name, menu.title, option[1]) == option[1] then
+                    d.menu = nil
+                    option[2](d)
+                    return true
+                end
+
+                return false -- (the game finds no such choice: nothing happens, and nothing is said)
+            end
+        end
+        error('no choice ' .. prefix .. ' in ' .. wire(d.menu))
+    end
+    P.shopMenu(d)
+    check(choose('Experience rings') and choose('More'), 'Decimus: the experience rings, second page')
+    check(choose('Pankrator'), 'Decimus: picking the Pankrator\'s Ring is heard')
+    check(d.menu and d.menu.title == 'Buy the Pankrator\'s Ring for 4000 jettons?', 'Decimus: he is asked whether to buy it')
+    check(choose('Buy it'), 'Decimus: his yes is heard')
+    check(d:hasItem(rings[4].itemId) and d.jettons == 16000, 'Decimus: the Pankrator\'s Ring is his, for 4,000 jettons')
+end
+
+-- the room a title and a choice have together
+check(P.menuAnswerRoom(newPlayer(0, 0, {}, 'Decimus')) == 127 - 31 - 7, 'a 7 letter name leaves 89 bytes for a title and a choice')
+check(P.menuAnswerRoom(newPlayer(0, 0)) == 127 - 31 - 15, 'a name that is not known counts as the longest, 15 letters')
+check(P.menuAnswerRoom({ getName = function() error('gone') end }) == 127 - 31 - 15, 'a player who cannot be asked counts as the longest name too')
+
 -- ---- fitMenu by itself ----
 local function menuOf(title, names)
     local options = {}
@@ -165,6 +228,21 @@ local asked = P.fitMenu(q, question)
 check(#wire(asked) <= 150 and #asked.options == 2 and asked.options[1][1] == 'Buy it' and asked.options[2][1] == 'No', 'a long question keeps both answers: ' .. wire(asked))
 check(asked.title:sub(-3) == '...' and table.concat(q.lines, ' ') == question.title, 'the whole question is in the chat log, in lines')
 for _, line in ipairs(q.lines) do check(#line <= 150, 'each of those lines fits') end
+
+-- a menu that fits its packet and whose answer would not: only the title is shortened, and it is said in full
+do
+    local t = menuOf('Experience rings (hold any 2; recharges are half price)', { 'Pankrator\'s Ring: +100%, 4000 jettons', 'Back' })
+    local who = newPlayer(0, 0, {}, 'Decimus')
+    check(#wire(t) <= 150, 'it fits the packet (' .. #wire(t) .. ' bytes)')
+    local made = P.fitMenu(who, t)
+    check(made ~= t and #made.options == 2 and made.options[1][1] == 'Pankrator\'s Ring: +100%, 4000 jettons' and made.options[2][1] == 'Back', 'the choices are kept as they are')
+    check(made.title == 'Experience rings (hold any 2; recharges are half ...' and #made.title == 89 - 37, 'the title makes room for the longest choice: ' .. made.title)
+    check(#who.lines == 1 and who.lines[1] == t.title, 'and is said in full in the chat log, once')
+    check(comesBack('Decimus', made.title, made.options[1][1]) == made.options[1][1], 'the choice now comes back whole')
+    check(comesBack('Decimus', t.title, t.options[1][1]) ~= t.options[1][1], '(with the whole title it did not: the report)')
+    local short = newPlayer(0, 0, {}, 'Abc')
+    check(P.fitMenu(short, t) == t and #short.lines == 0, 'a trainer with a short name gets the menu as it is')
+end
 
 -- a title and choices that are all too long
 local hard = menuOf(string.rep('T', 140), { string.rep('x', 100), string.rep('y', 100), 'Back' })

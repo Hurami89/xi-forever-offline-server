@@ -162,7 +162,12 @@ check(p.menu.title:find('Pit wares', 1, true), 'Back goes to the shop')
 -----------------------------------
 pick(p, 'Skill rings')
 pick(p, 'Smithing Pit Ring')
-check(p.menu.title == 'Buy the Smithing Pit Ring (+50% Smithing skill-up chance while worn) for 10000 jettons?', 'you confirm before paying')
+-- (2026-12-24, Decimus) the whole question is the menu's title when its answer can come back whole; for a longer name
+-- (this stand-in has none: counted as the longest, 15 letters) the title is shortened and the question is said in full
+local asked = 'Buy the Smithing Pit Ring (+50% Smithing skill-up chance while worn) for 10000 jettons?'
+check(p.menu.title == asked or (p.menu.title:sub(1, 25) == asked:sub(1, 25) and p.menu.title:sub(-3) == '...' and p.lines[#p.lines] == asked),
+    'you confirm before paying: ' .. p.menu.title)
+check(p.menu.options[1][1] == 'Buy it' and p.menu.options[2][1] == 'No', 'with both answers')
 pick(p, 'No')
 check(p.jettons == 30000 and #p.items == 0, 'no keeps your jettons')
 
