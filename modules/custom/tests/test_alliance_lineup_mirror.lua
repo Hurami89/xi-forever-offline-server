@@ -806,6 +806,33 @@ leaveParty(dax)
 ticks(1)
 
 -----------------------------------
+-- (2026-12-20, the owner's decision) the game's own Remove (party menu, /pcmd kick; bots_party_keep.lua K.onKick calls
+-- F.kicked after the game took it out): as Send home for that one, out of pt1, not put back by the mirror
+-----------------------------------
+BotJoinParty(mira.id, me.id)
+ticks(1)
+check(has(lineup()[1], 'mira'), '(game Remove) Mira is out, in pt1')
+leaveParty(mira) -- (control: out of the party with nothing told, it stays in pt1 as before the fix)
+ticks(3)
+check(has(lineup()[1], 'mira'), '(game Remove, control) a leave nobody was told of: still in pt1')
+BotJoinParty(mira.id, me.id)
+ticks(1)
+cancelled = {}
+leaveParty(mira) -- (the game's Remove)
+check(F.kicked(me, mira.id, 'Mira') == true, '(game Remove) F.kicked: pt1 held it')
+check(not has(lineup()[1], 'mira') and cancelled[1] == mira.id, '(game Remove) out of pt1 at once, an Invite on its way cancelled')
+ticks(5)
+check(not has(lineup()[1], 'mira') and mira.party == nil and F.rowState(me, 'mira', mira.id) == 'home',
+    '(game Remove) the mirror does not put it back: at home, not in the party: ' .. tostring(F.rowState(me, 'mira', mira.id)))
+check(F.kicked(me, mira.id, 'Mira') == false, '(game Remove) a second word for one already out changes nothing')
+BotJoinParty(mira.id, me.id) -- (invited again: in pt1 again)
+ticks(1)
+check(has(lineup()[1], 'mira'), '(game Remove) invited again, it is in pt1 again')
+leaveParty(mira)
+F.kicked(me, mira.id, 'Mira')
+ticks(1)
+
+-----------------------------------
 -- load "keep who is out" (xi.alliance.lineup.keep)
 -----------------------------------
 local plan = { lineup = { { 'paku', 'ulli' }, { 'lone' }, {} } }
@@ -868,13 +895,134 @@ xi.bots.invite = nil
 F.command(me, { 'add', 'Lone', 'pt1' })
 check(told(me):find('Lone cannot be invited on this server', 1, true) ~= nil and not has(lineup()[1], 'lone'),
     'without the Friends tab\'s Invite: refused plainly, not in pt1')
-xi.bots.invite = friendsInvite
+-- (2026-12-20, the #170 soak: "!squad alliance add Yayara pt1" printed three lines) the real Friends tab's Invite
+-- (bots_friends.lua F.invite through bots.lua's xi.bots.invite) with a join that does what bots.lua joinAskedParty does
+-- (it joins; a call from another area in the field tells how long, call_timer.lua T.tellOnWay; then its caller's after).
+-- Every chat line the player reads is counted: one per add
+local friendsMod = dofile(root .. '/modules/custom/lua/bots_friends.lua')
+local function botsTell(player, text)
+    player:printToPlayer(string.format('[Bots] %s', text))
+end
+
+local function joinLikeBots(b, from, after)
+    local id = b:getID()
+    local function joined()
+        local player = GetPlayerByName(from)
+        if player == nil or not BotJoinParty(id, player:getID()) then
+            return
+        end
+
+        local how = xi.callTimer.arrive(player, id, b:getZoneID())
+        local toldWay = false
+        if how ~= nil then
+            toldWay = xi.callTimer.tellOnWay(player, id, b:getName(), { prefix = '[Bots] ', verb = 'joins your party and is on the way',
+                again = after ~= nil }) == true
+        end
+
+        if after ~= nil then
+            after(toldWay)
+        end
+    end
+
+    if b.party ~= nil then -- (in a party of its own: it leaves, the join a moment later)
+        BotLeaveParty(id)
+        b:timer(1800, joined)
+        return true
+    end
+
+    joined()
+    return true
+end
+
+friendsMod.setup({ state = states, join = joinLikeBots })
+local botsSrc = io.open(root .. '/modules/custom/lua/bots.lua', 'rb'):read('*a'):gsub('\r\n', '\n')
+local inviteAt = assert(botsSrc:find('    xi.bots.invite = function(player, name)\n', 1, true), 'bots.lua: xi.bots.invite')
+local inviteEnd = select(2, assert(botsSrc:find('\n    end\n', inviteAt, true)))
+local realInvite = assert(loadstring(string.format('local friends, tell, wakeBeside, plansOn = ...\n%s\nreturn xi.bots.invite',
+    botsSrc:sub(inviteAt, inviteEnd))))(friendsMod, botsTell, function(player, id)
+        return F.summon(player, { id = id, kind = 'bot', show = roster[id].name })
+    end, function() return true end)
+
+-- the chat lines since the last look (the menu's squadpanel lines left out)
+local function chatLines(e)
+    local out = {}
+    for _, line in ipairs(e.told) do
+        if line:sub(1, 11) ~= 'squadpanel:' then
+            out[#out + 1] = line
+        end
+    end
+
+    e.told = {}
+    return out, table.concat(out, ' | ')
+end
+
+-- (a character's variables while it is offline: the map server's GetCharVar / SetCharVar)
+GetCharVar = function(id, key)
+    return chars[id] ~= nil and chars[id]:getCharVar(key) or 0
+end
+
+SetCharVar = function(id, key, value)
+    if chars[id] ~= nil then
+        chars[id]:setCharVar(key, value)
+    end
+end
+
+xi.bots.invite = realInvite
+xi.callTimer.forgetTold()
 F.command(me, { 'add', 'Yotri', 'pt1' })
-said = told(me)
-check(said:find('Yotri is called to your party.', 1, true) ~= nil and roster[yotri.id].online == true, 'add pt1: a resting bot player logs in beside you: ' .. said)
+local list, said1 = chatLines(me)
+check(#list == 1 and list[1] == '[Bots] Yotri was resting: it logs in and joins your party.' and roster[yotri.id].online == true,
+    'add pt1: a resting bot player in your area logs in and comes, one line: ' .. said1)
 ticks(3)
-check(yotri.party == me.party, 'and joins your party')
+list = chatLines(me)
+check(yotri.party == me.party and #list == 0, 'and joins your party, nothing more said')
 check(states[yotri.id].mode == 'follow', 'its own plans end')
+
+-- every way an add brings a bot player: exactly one line
+local function addOne(name, setup)
+    local b = setup.again or bot(name, setup.online ~= false)
+    b.zone, roster[b.id].zone = setup.zone or me.zone, setup.zone or me.zone
+    if setup.party then
+        local other = bot(name .. 'pal', true)
+        BotJoinParty(b.id, other.id)
+    end
+
+    if not setup.again then
+        xi.callTimer.forgetTold()
+    end
+
+    me.told = {}
+    F.command(me, { 'add', name, 'pt1' })
+    ticks(3)
+    local lines, text = chatLines(me)
+    F.command(me, { 'kick', name })
+    ticks(1)
+    told(me)
+    return lines, text, b
+end
+
+local lines1, text1 = addOne('Wayfar', { zone = me.zone + 5 })
+check(#lines1 == 1 and lines1[1] == '[Alliance] Wayfar joins your party and is on the way: about 5 min.',
+    '(#170 soak) add pt1, a bot player in another area in the field: one line, how long: ' .. text1)
+local lines2, text2 = addOne('Nearby', {})
+check(#lines2 == 1 and lines2[1] == '[Bots] Nearby is on its way to you.', 'add pt1, a bot player in your area: one line: ' .. text2)
+local lines3, text3 = addOne('Partied', { zone = me.zone + 6, party = true })
+check(#lines3 == 1 and lines3[1] == '[Bots] Partied joins your party and is on the way: about 5 min.',
+    'add pt1, a bot player in another party in another area: one line once it joined: ' .. text3)
+local lines4, text4 = addOne('Partynear', { party = true })
+check(#lines4 == 1 and lines4[1] == '[Bots] Partynear leaves its party and comes to you.', 'add pt1, one in another party in your area: one line: ' .. text4)
+local lines5, text5 = addOne('Sleeper', { zone = me.zone + 7, online = false })
+check(#lines5 == 1 and lines5[1] == '[Alliance] Sleeper is on the way: about 5 min.',
+    'add pt1, a resting bot player in another area: one line, how long (no "was resting", no "called"): ' .. text5)
+-- (review) taken out and added again a moment later, its trip running on: told again how long, not left without a word
+local _, _, wayfar = addOne('Wayfar2', { zone = me.zone + 8 })
+clock = clock + 5
+local lines6, text6 = addOne('Wayfar2', { again = wayfar, zone = me.zone + 8 })
+check(#lines6 == 1 and lines6[1]:find('[Alliance] Wayfar2 joins your party and is on the way: about', 1, true) == 1,
+    '(review) kicked and added again within seconds: one line, how long, again: ' .. text6)
+xi.bots.invite = friendsInvite
+xi.callTimer.forgetTold()
+GetCharVar, SetCharVar = nil, nil
 
 local invited = nil
 xi.bots.invite = function(player, name)

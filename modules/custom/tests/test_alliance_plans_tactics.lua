@@ -99,7 +99,7 @@ check(table.concat(d, ';') == 'to marks;join order;engagedist 20;tankpos front;m
     table.concat(d, ';'))
 check(plans.baseOf('follow') == 1 and plans.baseOf('to camp') == 1 and plans.baseOf('layout air') == 1 and plans.baseOf('stay') == 1 and
     plans.baseOf('follow close') == 1 and plans.baseOf('join me') == 2 and plans.baseOf('join order') == 2 and plans.baseOf('engagedist 35') == 3 and plans.baseOf('engagedist 70') == nil and
-    plans.baseOf('sleep adds off') == nil and plans.baseOf('raisewait 10') == 8 and plans.baseOf('raisewait 0') == nil and plans.baseOf('getup call') == 9 and plans.baseOf('weakness act') == 10 and plans.baseOf('rest off') == 11 and plans.baseOf('pt2 follow') == nil and
+    plans.baseOf('sleep adds off') == nil and plans.baseOf('raisewait 10') == 8 and plans.baseOf('raisewait 0') == 8 and plans.baseOf('raisewait 1000') == nil and plans.baseOf('getup call') == 9 and plans.baseOf('weakness act') == 10 and plans.baseOf('rest off') == 11 and plans.baseOf('pt2 follow') == nil and
     plans.baseOf('hold') == nil and plans.baseOf('restfight off') == 12 and plans.baseOf('restfight 50') == 12 and plans.baseOf('sleep adds') == nil and plans.baseOf('restfight 95') == 12 and plans.baseOf('restfight 101') == nil and plans.baseOf('rest 80') == 11 and plans.baseOf('rest 5') == nil and
     plans.baseOf('mages restfight 50') == nil, 'plans.baseOf: told from the words (2026-12-17: twelve rows, restfight the last)')
 check(plans.baseOf('tankpos front') == 4 and plans.baseOf('tankpos a') == 4 and plans.baseOf('meleepos side') == 5 and plans.baseOf('meleepos ta') == nil and

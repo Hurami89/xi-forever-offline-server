@@ -88,6 +88,7 @@
 #include "map/packets/c2s/0x05d_motion.h"
 #include "map/packets/c2s/0x06e_group_solicit_req.h"
 #include "map/packets/c2s/0x06f_group_leave.h"
+#include "map/packets/c2s/0x071_group_strike.h"
 #include "map/packets/c2s/0x074_group_solicit_res.h"
 #include "map/packets/c2s/0x077_group_change2.h"
 #include "map/packets/c2s/0x0b5_chat_std.h"
@@ -5157,6 +5158,64 @@ class BotsModule : public CPPModule
 
         if (handlePearlResponse(session, PChar, packet))
         {
+            return true;
+        }
+
+        // (2026-12-20, the owner's decision) the game's own Remove (the party menu, /pcmd kick) of a bot from a real player's
+        // party is the player dismissing it. The stock handler kicks it here, then Lua is told at once (xi.bots.onPartyKick:
+        // bots_party_keep.lua), before anything (a bot's own turn, the alliance's pass) can put it back. Also one changing
+        // areas or offline, in his party only in the database (the stock handler's other branch). A Remove that took nobody
+        // out tells nothing.
+        if (packet.getType() == 0x071)
+        {
+            const auto* strike = packet.as<GP_CLI_COMMAND_GROUP_STRIKE>();
+            if (static_cast<GP_CLI_COMMAND_GROUP_STRIKE_KIND>(strike->Kind) != GP_CLI_COMMAND_GROUP_STRIKE_KIND::Party || !PChar->PParty)
+            {
+                return false;
+            }
+
+            const auto name    = asStringFromUntrustedSource(strike->sName, sizeof(strike->sName));
+            auto*      PVictim = dynamic_cast<CCharEntity*>(PChar->PParty->GetMemberByName(name));
+            const auto botId   = [&]() -> uint32
+            {
+                if (PVictim != nullptr)
+                {
+                    return PVictim->id;
+                }
+
+                return charutils::getCharIdFromName(name);
+            }();
+
+            // its party row, as the stock handler reads it for a member that is not loaded here
+            const auto hasRow = [&]() -> bool
+            {
+                const auto rset = db::preparedStmt("SELECT charid FROM accounts_parties WHERE partyid = ? AND charid = ? LIMIT 1", PChar->id, botId);
+                return rset && rset->next();
+            };
+
+            if (botId == 0 || botId == PChar->id || botOf(botId) == nullptr || (PVictim == nullptr && !hasRow()))
+            {
+                return false;
+            }
+
+            strike->process(session, PChar);
+
+            CCharEntity* PBot = charOf(botOf(botId));
+            const bool   left = [&]() -> bool
+            {
+                if (PBot != nullptr && PBot->PParty != nullptr)
+                {
+                    return PBot->PParty != PChar->PParty;
+                }
+
+                return PBot != nullptr || !hasRow();
+            }();
+
+            if (left)
+            {
+                callLua("onPartyKick", PChar, sol::make_object(::lua, botId));
+            }
+
             return true;
         }
 

@@ -538,7 +538,7 @@ plans.BASE =
     { new = 'rangedpos any', kind = 'rangedpos', about = 'Ranged position: rangedpos any | behind | side | front (those who stand back, at their Range)' },
     { new = 'spacing 3', kind = 'spacing', about = 'Ranged spacing: spacing <0-20> (yalms between those who stand back; 0 = close together)' },
     -- (2026-12-17) a member that fell: how long it waits for a Raise, when it gets up, what it does while it is weakened
-    { new = 'raisewait 3', kind = 'raisewait', about = 'Wait for Raise: raisewait <minutes>, then to its Home Point' },
+    { new = 'raisewait 3', kind = 'raisewait', about = 'Wait for Raise: raisewait <minutes>, then to its Home Point (0 = at once)' },
     -- (2026-12-16, glue: at once, as the release in a party; when safe is the release's default only in an alliance, and
     -- plans.check proposes it there)
     { new = 'getup now', kind = 'getup', about = 'After a Raise: getup now | safe | call' },
@@ -606,7 +606,7 @@ plans.baseOf = function(call)
     end
 
     local minutes = tonumber(string.match(call, '^raisewait (%d+)$'))
-    if minutes ~= nil and minutes >= 1 and minutes <= 999 then
+    if minutes ~= nil and minutes >= 0 and minutes <= 999 then
         return plans.baseAt('raisewait')
     end
 

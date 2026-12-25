@@ -116,15 +116,18 @@ call()
 unchanged()
 check(calls == 0 and next(db) == nil and #messages > 0, 'old map cannot create an orphan')
 BotCreateSquad = atomic
+-- The call/death timer is travel time: an older timer on the card refuses no first call (creation fails here on purpose).
+fault = 'create'
 vars.SQUAD_CALLED_54 = os.time()
 call()
 R.command(player, 'enlist', '1')
-check(calls == 0, 'existing call timer applies to both first call and old shortcut')
+check(calls == 2, 'an existing call timer refuses neither a first call nor the old shortcut')
 vars.SQUAD_CALLED_54 = nil
 vars.SQUAD_FELL_54 = os.time()
 call()
-check(calls == 0, 'existing fall timer honored')
+check(calls == 3, 'nor does an existing fall timer')
 vars.SQUAD_FELL_54 = nil
+fault, calls = nil, 0
 xi.squad.ventures = { away = function() return 'away' end }
 call()
 unchanged()

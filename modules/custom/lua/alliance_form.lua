@@ -724,7 +724,8 @@ end
 -- death and recovery (design 4.6)
 -----------------------------------
 -- (bots.lua, the dead branch) it does not go to its Home Point by itself: in an alliance that stands, and in a
--- battlefield or an instance (it could not come back in). Only "release yes" sends it (st.releaseNow).
+-- battlefield or an instance (it could not come back in). Only "release yes" sends it (st.releaseNow), or (2026-12-20, the
+-- owner) the player's call, outside a battlefield or an instance (call_timer.lua T.releaseOnCall).
 -- (2026-12-17, soak: seven lay for ten minutes in the area their player had left) Only where its player still is: once he is in another
 -- area it goes to its Home Point after its wait and comes to him from there. And with plans the row "Wait for Raise" is the wait
 -- in an alliance too: it stays only in a battlefield or an instance its player is in, where it could not come back to him
@@ -795,8 +796,8 @@ end
 
 -- (round 7, the owner: a full wipe is likely on alliance content) every fallen member of the player's own line-up goes to its
 -- Home Point now and comes back to the player from there, as a plain party's member does (bots.lua dead branch, then its area
--- follow). (2026-12-19, the owner's call/death timer decisions, Q2) no longer without the wait: it comes after the call/death
--- timer from its fall (a town ends it), as a squadmate after its fall wait. Another player's members are not in the line-up
+-- follow). (2026-12-19, the owner's call/death timer decisions, Q2) no longer without the wait: its trip back from its Home
+-- Point starts as it heads there and takes the call/death timer (a town ends it). Another player's members are not in the line-up
 -- (r.want) and are left alone. -> how many, and how many of them could not come back (in a battlefield or an instance)
 F.releaseFallen = function(controller)
     local r = F.runs[controller:getID()]
@@ -1067,15 +1068,8 @@ local function summon(controller, who)
             return true
         end
 
-        -- (it said why in chat: the call/death timer, a fall it waits out, a Mog House)
-        -- (2026-12-19, the owner's call/death timer decisions) the call/death timer, its fall included
-        local left, whyWait = xi.callTimer.left(controller, { mate = who.mate.id })
-        if whyWait == 'fight' then
-            return false, string.format('%s fell in this fight: it comes once the fight is over.', who.show)
-        elseif left > 0 then
-            return false, string.format('%s waits for its call/death timer: %d min %02d s left.', who.show, math.floor(left / 60), left % 60)
-        end
-
+        -- (it said why in chat: a Mog House, a fall a Raise must end. 2026-12-19, the owner's travel-time decisions: the
+        -- call/death timer never refuses a call, it is the time the squadmate travels)
         return false, string.format('%s cannot come now.', who.show)
     end
 
@@ -1159,8 +1153,9 @@ local function summon(controller, who)
     -- (2026-12-19, the owner's call/death timer decisions, decision 5 and Q4) in the field a bot player is not put beside
     -- you: one in your area walks over, one elsewhere (or offline: it logs in where it was) travels and arrives after the
     -- call/death timer ([Bot]BackAt, bots.lua zone follow). In a town it comes at once, as before. who.untimed: a member put
-    -- back at a log in (the party kept over a log out): neither delayed nor charged, it comes as before
-    if not who.untimed and not xi.callTimer.inTown(controller) then
+    -- back at a log in (the party kept over a log out): neither delayed nor charged, it comes as before. (review) In a town
+    -- while your Hardcore floor after its fall runs it travels too, and arrives at the end of the floor
+    if not who.untimed and (not xi.callTimer.inTown(controller) or xi.callTimer.floor(controller, id) > 0) then
         xi.callTimer.arrive(controller, id, bot ~= nil and bot:getZoneID() or row.zone)
         if not row.online then
             local ok, why = BotLogin(id)
@@ -1169,6 +1164,9 @@ local function summon(controller, who)
             end
         end
 
+        -- (2026-12-20, the owner's live test: no word for two minutes) how long it travels, and it says so in its party
+        -- (call_timer.lua T.tellOnWay; a form or a fill makes one line of them, F.command)
+        xi.callTimer.tellOnWay(controller, id, who.show, { prefix = '[Alliance] ' })
         return true
     end
 
@@ -1251,7 +1249,7 @@ end
 
 -- one member into the player's own party now: a squadmate is called (summon); a bot player is invited through the
 -- Friends tab's path (xi.bots.invite, which says a refusal itself; without it the answer says so).
--- -> true, or false, why and true when the reason was said already
+-- -> true (and true when the Invite said its own words), or false, why and true when the reason was said already
 local function comeOver(controller, who)
     local m = bookOf(controller)
     local ok, why, said = false, nil, false
@@ -1278,7 +1276,7 @@ local function comeOver(controller, who)
 
     if ok then
         m.coming[who.name], m.cannot[who.name], m.wantId[who.name], m.outside[who.name] = true, nil, who.id, nil
-        return true
+        return true, nil, said
     end
 
     m.coming[who.name], m.cannot[who.name] = nil, why or 'it cannot come now'
@@ -1497,6 +1495,57 @@ F.tookOut = function(controller, id, name, alt)
     if BotIsOnline(id) and allied(controller, id) then
         m.leaving[id] = string.lower(tostring(name))
     end
+end
+
+-- (2026-12-20, the owner's decision) the game's own Remove (the party menu, /pcmd kick) took this member out of the player's
+-- party (bots_party_keep.lua K.onKick, told by bots.cpp): as Send home does for it alone (F.home), without the leave the
+-- game has made already. A run no longer wants it (the line-up keeps its name: not called); in one party (plans) it leaves
+-- the plan's party 1, which is who is out. An Invite still on its way does not land; calling or adding it again brings it
+-- back. Not live, as F.home: off the line-up's party 1 (with plans: who is out; without: who "form" would call). Only a
+-- party-menu Remove of the player's own party comes here, so a run's member is one of party 1. name: its character's name.
+-- -> true when the run or the line-up's party 1 held it
+F.kicked = function(controller, id, name)
+    local cid = controller:getID()
+    local r = F.runs[cid]
+    local live = r ~= nil and r.state ~= nil
+    local held = false
+    if live and r.want[id] ~= nil then
+        drop(r, id)
+        held = true
+    elseif not live and A.records[cid] ~= nil then
+        local who = F.find(controller, name)
+        local key = string.lower(tostring(name))
+        local alt = (who ~= nil and who.id == id) and who.alt or nil
+        local lineup = lineupOf(controller)
+        local mirror = mirroring(controller)
+        local m = mirror and bookOf(controller) or nil
+        local _, at = lineupFind({ lineup[1], {}, {} }, key, alt)
+        if at ~= nil then
+            if m ~= nil then
+                m.coming[lineup[1][at]], m.cannot[lineup[1][at]] = nil, nil
+            end
+
+            table.remove(lineup[1], at)
+            A.touch(controller)
+            held = true
+        end
+
+        if m ~= nil then
+            m.leaving[id] = nil
+            m.ids[key], m.wantId[key], m.outside[key] = nil, nil, nil
+        end
+    end
+
+    local bots = rawget(xi, 'bots')
+    if type(bots) == 'table' and type(rawget(bots, 'cancelJoin')) == 'function' then
+        bots.cancelJoin(id)
+    end
+
+    if type(A.unregister) == 'function' and A.index[id] == cid then
+        A.unregister(id)
+    end
+
+    return held
 end
 
 -- (2026-12-16, review) the player called back a member that was leaving (squad_recruits.lua R.call: it is still in the
@@ -3278,7 +3327,8 @@ F.add = function(controller, word, n, moving, id)
         -- the recruits' own, which tells the line-up: F.calledBack)
         -- ((2026-12-16, review) which says the line itself: not said twice)
         if who.kind == 'recruit' then
-            xi.recruits.call(controller, tostring(who.id))
+            -- (2026-12-20) the player's own add is a call: a fallen one is released (call_timer.lua T.releaseOnCall)
+            xi.recruits.call(controller, tostring(who.id), true)
             F.calledBack(controller, who.id, who.name, who.alt)
             return {}, true
         end
@@ -3331,6 +3381,7 @@ F.add = function(controller, word, n, moving, id)
     end
 
     if callNow then
+        local mark = xi.callTimer.toldMark()
         local ok, whyNot, said = comeOver(controller, who)
         if not ok then
             local _, place = lineupFind(lineup, who.name, who.alt)
@@ -3345,6 +3396,12 @@ F.add = function(controller, word, n, moving, id)
 
             -- (a reason the Invite said itself is not said twice: the menu still gets it, F.command)
             return said and {} or { whyNot }, false, whyNot
+        end
+
+        -- (2026-12-20, the #170 soak: three lines for one add) the Invite said its own words, or the call told how long it
+        -- travels (call_timer.lua T.tellOnWay, a batch line of F.command): that is the one line
+        if said or xi.callTimer.toldMark() ~= mark then
+            return {}, true
         end
 
         return { string.format('%s is called to your party.', who.show) }, true
@@ -3986,6 +4043,7 @@ A.lineup.bring = function(player)
 
     local lineup = lineupOf(player)
     local lines, called, home, cannot = {}, {}, {}, {}
+    xi.callTimer.batchBegin(player) -- (2026-12-20: who travels, in one line after the others, T.batchEnd)
     for _, member in ipairs(A.all(player)) do
         local id = member:getID()
         local who = F.find(player, member:getName())
@@ -4040,6 +4098,10 @@ A.lineup.bring = function(player)
         #home > 0 and A.nameList(home) or 'nobody'))
     if #cannot > 0 then
         table.insert(lines, 2, string.format('Could not come, still in the plan: %s.', table.concat(cannot, ', ')))
+    end
+
+    for _, line in ipairs(xi.callTimer.batchEnd(player, true)) do
+        lines[#lines + 1] = line
     end
 
     tell(player, lines)
@@ -4099,6 +4161,8 @@ F.command = function(player, words)
     local action = string.lower(tostring(words[1] or ''))
     local lines, ok, reason = nil, nil, nil
     local plans = plansOn(player)
+    -- (2026-12-20) whoever is called here and travels: one line after the others (call_timer.lua T.batchEnd)
+    xi.callTimer.batchBegin(player)
     if action == '' or action == 'list' or action == 'show' then
         lines = F.show(player)
     elseif action == 'add' or action == 'move' then
@@ -4139,6 +4203,10 @@ F.command = function(player, words)
         lines = { '!squad alliance [form | fill | clear [pt2] | add <member> pt2 | fill pt3 <preset> | move <member> pt3 | kick <member> | parties 3|1 | home [pt2] | name pt2 <name> | breakup]' }
     else
         lines = { '!squad alliance [form | fill | clear | add <member> pt2 | fill pt3 <preset> | move <member> pt3 | kick <member> | name pt2 <name> | breakup]' }
+    end
+
+    for _, line in ipairs(xi.callTimer.batchEnd(player, true)) do
+        lines[#lines + 1] = line
     end
 
     tell(player, lines)
@@ -4227,7 +4295,12 @@ F.onTell = function(bot, from, text)
         return true
     end
 
+    xi.callTimer.batchBegin(player)
     local lines, ok = F.add(player, bot:getName(), n, false, id)
+    for _, line in ipairs(xi.callTimer.batchEnd(player, true)) do
+        lines[#lines + 1] = line
+    end
+
     if ok then
         BotTell(id, from, string.format('sure, %s it is', F.partyName(player, n)))
     else

@@ -466,6 +466,11 @@ xi.alliance.calls.RAISE_WAIT = { default = 3 }
 check(xi.bots.raiseWait(oriel, me) == 180, 'no row: 3 minutes for a Raise, also when nobody near can cast one')
 A.setCall(me, { oriel }, 'raisewait', 10)
 check(xi.bots.raiseWait(oriel, me) == 600 and xi.bots.raiseWait(mira, me) == 180, 'Wait for Raise 10 for Oriel: ten minutes')
+-- (2026-12-20, the owner) "Don't wait": 0 minutes stays 0, not the default
+A.setCall(me, { oriel }, 'raisewait', 0)
+check(xi.bots.raiseWait(oriel, me) == 0, 'Wait for Raise 0 for Oriel: no wait (kept as 0, not the default)')
+check(src:find('local wait = leader and (xi.bots.raiseWait(bot, leader) or (', 1, true) ~= nil, '(the dead branch takes it with "or": a 0 stands)')
+A.setCall(me, { oriel }, 'raisewait', 10)
 local coming = false
 SquadRaiseComing = function(member) return member == oriel and coming end
 check(not xi.bots.raiseNear(oriel, me, false), 'no Raise in sight: its time runs')

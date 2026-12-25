@@ -903,6 +903,8 @@ local function sweep()
             local player = GetPlayerByID and GetPlayerByID(r.playerId) or nil
             if not bot or not player or t - r.since > RETURN_FOR or not inParty(bot, r.playerId) or bot:getZoneID() == player:getZoneID() then
                 returning[id] = nil
+            elseif xi.callTimer and select(2, xi.callTimer.left(player, id)) == 'fight' then
+                r.since = t -- (2026-12-22, review: travel time) never into a fight, as the zone follow: it waits (bounded there)
             elseif t >= (bot:getCharVar('[Bot]BackAt') or 0) + RETURN_GRACE then
                 returning[id] = nil
                 local pos = player:getPos()

@@ -819,6 +819,32 @@ check(F.places(zed, me) == true, 'a recruit called into a formed alliance is pla
 ticks(2)
 check(zed.party == me.party, 'in party 1 while it has room: ' .. partyNames(me))
 
+-- (2026-12-20, the owner's decision) the game's own Remove (party menu, /pcmd kick) of a bot of party 1 in a formed alliance
+-- (bots_party_keep.lua K.onKick calls F.kicked once the game took it out): as Send home for it, the repair does not put it
+-- back, the line-up keeps its name (not called); "add" calls it again
+do
+    local filler = chars[F.find(me, 'Filler3').id]
+    check(filler.party == me.party and F.wanted(filler) == true, '(game Remove) Filler3 is in party 1, wanted')
+    leaveParty(filler) -- (control: out of the party with nothing told, the repair puts it back, as before the fix)
+    ticks(F.LEAVE_WAIT + 3)
+    check(filler.party == me.party, '(game Remove, control) a leave nobody was told of: the repair puts it back')
+    leaveParty(filler) -- (the game's Remove)
+    check(F.kicked(me, filler.id, 'Filler3') == true and F.wanted(filler) == false, '(game Remove) F.kicked: the run lets go of it')
+    ticks(F.LEAVE_WAIT + 3)
+    check(filler.party == nil, '(game Remove) the repair does not put it back: ' .. partyNames(me))
+    local lined = false
+    for _, name in ipairs(A.plan(me).lineup[1]) do
+        lined = lined or name == 'filler3'
+    end
+
+    check(lined, '(game Remove) the line-up keeps its name: not called')
+    F.command(me, { 'add', 'Filler3', 'pt1' })
+    local said = told(me)
+    check(said:find('Filler3 is called to pt1', 1, true) ~= nil and F.wanted(filler) == true, '(game Remove) add calls it again: ' .. said)
+    ticks(F.LEAVE_WAIT + 3)
+    check(filler.party == me.party, '(game Remove) and it is back in party 1: ' .. partyNames(me))
+end
+
 -- the leader of the alliance's party 2 is dismissed with the squad's own command
 recruits[pakuka.id].out = 0
 ticks(1)
@@ -2846,6 +2872,64 @@ review.fullParty = function()
 end
 
 review.fullParty()
+
+-- (2026-12-20, the owner's live test: a member added from the plans menu travelled two minutes without a word) in the
+-- field, members called from other areas travel (call_timer.lua T.arrive): a form says once, in one line, who is on the
+-- way and how long; one member of each party says it in its party; an add of one says it in its own line
+review.onWay = function()
+    local p = character(145, 'Fieldy', false)
+    p.getZone = function() return { getTypeMask = function() return 0 end } end -- (the field)
+    local away = {}
+    for i = 1, 4 do
+        away[i] = bot(string.format('Away%d', i), true)
+        away[i].zone, roster[away[i].id].zone = 200, 200
+    end
+
+    local chatted = {}
+    local realChat = BotChat
+    BotChat = function(id, kind, text)
+        chatted[#chatted + 1] = { id = id, text = text }
+        return true
+    end
+
+    xi.callTimer.forgetTold()
+    A.plan(p).lineup = { { 'away1', 'away2' }, { 'away3', 'away4' }, {} }
+    F.command(p, { 'form' })
+    local text = told(p)
+    local _, many = text:gsub('On the way: ', '')
+    local _, single = text:gsub('is on the way: ', '')
+    check(many == 1 and single == 0 and text:find('[Alliance] On the way: Away1, Away2, Away3, Away4 (about 5 min).', 1, true) ~= nil,
+        string.format('(onway) a form in the field: one line names who travels and how long: %s', text))
+    check(#chatted == 0, '(onway) nobody speaks before it is in a party')
+    ticks(F.LEAVE_WAIT + 4)
+    for i = 1, 4 do
+        xi.callTimer.sayDue(away[i])
+    end
+
+    local by = {}
+    for _, c in ipairs(chatted) do
+        by[c.id] = (by[c.id] or 0) + 1
+    end
+
+    local p1 = (by[away[1].id] or 0) + (by[away[2].id] or 0)
+    local p2 = (by[away[3].id] or 0) + (by[away[4].id] or 0)
+    check(p1 == 1 and p2 == 1 and chatted[1].text == 'On my way, about 5 minutes.',
+        string.format('(onway) one party line from each party (pt1 %d, pt2 %d)', p1, p2))
+    local late = bot('Away5', true)
+    late.zone, roster[late.id].zone = 200, 200
+    told(p)
+    F.command(p, { 'add', 'Away5', 'pt2' })
+    text = told(p)
+    _, single = text:gsub('Away5 is on the way: about 5 min%.', '')
+    _, many = text:gsub('On the way: ', '')
+    check(single == 1 and many == 0, string.format('(onway) an add to the formed alliance: its own line, once: %s', text))
+    F.command(p, { 'breakup' })
+    told(p)
+    BotChat = realChat
+    xi.callTimer.forgetTold()
+end
+
+review.onWay()
 
 io.write(string.format('test_alliance_form_flow: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

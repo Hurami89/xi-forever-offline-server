@@ -242,7 +242,7 @@ local function config(cfg)
     return M.reload()
 end
 
-local SWITCHED = { 'supplies', 'spells', 'maxSkills', 'keepLevel', 'callBack', 'fastRest', 'noShare', 'ownerMerits',
+local SWITCHED = { 'supplies', 'spells', 'maxSkills', 'keepLevel', 'fastRest', 'noShare', 'ownerMerits',
     'ownerProgress', 'jobAnywhere', 'levelLimit', 'noAfflictor' }
 local function switches(value, but)
     local t = {}
@@ -266,6 +266,17 @@ check(config({ preset = 'comforts', notice = true, perks = switches(true) }) == 
 check(config({ preset = 'normal', notice = false, perks = switches(false) }) == 'normal' and M.perk(body, 'unseen') and not M.perk(body, 'spells'),
     'all off, monsters do not notice them')
 check(config({ preset = 'normal', perks = {} }) == 'comforts' and M.perk(body, 'spells'), 'a perk the launcher does not name is on')
+-- (2026-12-20, the owner) "Call back after a fall" retired: a launcher that still writes callBack changes nothing
+local old = switches(true)
+old.callBack = false
+check(config({ preset = 'comforts', perks = old }) == 'comforts' and R.perksLine().on:find('callBack', 1, true) == nil,
+    'retired: a saved callBack = false is ignored (all on stays "comforts", the menu line names no callBack)')
+for _, name in ipairs(R.PERK_ORDER) do
+    check(name ~= 'callBack', 'retired: callBack is not in the menu\'s perk order')
+end
+told = {}
+R.command(owner, 'perk', 'callBack', 'off')
+check(not toldAbout('The perk callBack') and toldAbout('Perks in this world'), 'retired: !recruit perk callBack off sets nothing (the perks are listed instead)')
 
 -- the line for the menu: whole names, inside a chat line's 150 bytes
 local sentLines = {}
@@ -365,54 +376,52 @@ check(M.keepsLevel(body) == false, 'off: the game puts the body down a level, as
 body.vars.expLost = 0
 body.jobs[5] = { level = 31, exp = 0 }
 
--- ------------------------------------------------------------ 3. "Back after a fall" off: a Raise, or its Home Point
-body.getZoneID = function() return 230 end -- (at its Home Point, away from its owner)
-owner.getZoneID = function() return 100 end
-body.vars['[Bot]BackAt'] = 1000 + 300
-check(R.heldAfterFall(body, owner, e, 1000) == true, 'off: it waits out the bots\' own wait at its Home Point')
-check(body.vars['[Bot]BackAt'] == 1300, 'off: the bots\' own wait is kept (no squad wait in its place)')
-check(R.heldAfterFall(body, owner, e, 1400) == false, 'off: then it comes back by itself')
--- (2026-12-19) it fell just now: the call/death timer holds it (call_timer.lua; it was xi.squad.fallenWait)
-owner.vars['SQUAD_FELL_' .. e.mate] = os.time()
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-check(R.heldAfterFall(body, owner, e, 1400) == true and body.vars['[Bot]BackAt'] == 1400 + R.HOLD_STEP_S, 'on: the squad\'s wait, as before')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
-owner.vars['SQUAD_FELL_' .. e.mate] = nil
-body.getZoneID = function() return 100 end
+-- ------------------------------------------------------------ 3. after a fall: its trip back (2026-12-19, travel time)
+-- (perk on or off, a body at its Home Point is on its way while its trip runs; bots.lua's zone follow brings it)
+players[16000020] = body
+body.vars['[Bot]BackAt'] = os.time() + 300
+check(R.onItsWay(16000020) == true, 'at its Home Point, its trip running: on its way')
+body.vars['[Bot]BackAt'] = 0
+check(R.onItsWay(16000020) == false, 'no trip: not on its way')
+players[16000020] = nil
 -- (round 7) a change of area is no fall: isDead() reads true while it zones (status Disappear), its HP is not 0
 do
     local fellKey = string.format('SQUAD_FELL_%d', e.mate)
     local rr = {}
     owner.vars[fellKey] = nil
     body.dead, body.getHP = true, function() return 900 end
+    local bodyZone, ownerZone = body.getZoneID, owner.getZoneID
+    body.getZoneID, owner.getZoneID = function() return 230 end, function() return 100 end -- (not in its owner's area: no line)
     R.noteFall(body, owner, e, rr)
     check(owner.vars[fellKey] == nil and rr.fell == nil, '(round 7) zoning (isDead true, HP above 0): no fall noted')
     local charge = R.chargeFall
     R.chargeFall = function() end
     body.getHP = function() return 0 end
     R.noteFall(body, owner, e, rr)
-    check(owner.vars[fellKey] ~= nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted')
+    check(owner.vars[fellKey] == nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted (2026-12-19: its trip starts as it heads home)')
     R.chargeFall = charge
     owner.vars[fellKey], body.dead, body.getHP = nil, false, nil
+    body.getZoneID, owner.getZoneID = bodyZone, ownerZone
 end
 
 -- ------------------------------------------------------------ 3b. a fallen body called back (Discord bug report 2026-12-11)
 local homepoints = {}
 BotHomepoint = function(id) homepoints[#homepoints + 1] = id end
 body.dead = true
-body.vars['[Bot]BackAt'] = 5000
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-owner.vars['SQUAD_FELL_' .. e.mate] = os.time() -- (2026-12-19: its fall on the call/death timer)
-check(R.riseOnCall(body, owner, e) == false and #homepoints == 0, 'its wait is on (the default after a fall): it stays down')
-owner.vars['SQUAD_FELL_' .. e.mate] = os.time() - 100000 -- (its wait is over)
-check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over (the call/death timer from its fall): it rises at its Home Point')
-check(body.vars['[Bot]BackAt'] == nil, 'and no bots\' wait keeps it there: the call brings it')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
-check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '"Back after a fall" off: the bots\' own way, as any bot')
-serverVars[M.PERK_VAR .. 'callBack'] = 1
-body.dead = false
+body.vars['[Bot]BackAt'] = nil
+body.getHP = function() return 0 end
+-- (2026-12-20, the owner) the perk "Call back after a fall" is retired: a GM's old setting for it, or the preset, changes nothing
+serverVars[M.PERK_VAR .. 'callBack'] = 2
+local before = os.time()
+check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), '(2026-12-19) called while it lies fallen: it rises at its Home Point at once, no wait before a call')
+check(body.vars['[Bot]BackAt'] >= before + 300 and body.vars['[Bot]BackAt'] <= os.time() + 300 and body.vars['[Bot]HomeTrip'] == 1,
+    '... and its trip back starts now: it arrives after the call/death timer (5 minutes)')
+check(M.PERKS.callBack == nil and not M.perk(body, 'callBack') and M.preset() == 'normal', '(2026-12-20) "callBack" is no perk any more: an old GM setting "off" and Normal rules still release it')
+serverVars[M.PERK_VAR .. 'callBack'] = nil
+body.getHP = function() return 1000 end
+check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, '(review) not at 0 HP (it changes areas): nothing')
+body.dead, body.getHP = false, nil
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 1, 'alive: nothing (a call never heals a living body)')
-serverVars[M.PERK_VAR .. 'callBack'] = 0
 owner.vars['SQUAD_FELL_' .. e.mate] = nil
 BotHomepoint = nil
 
@@ -756,33 +765,113 @@ BotList = realBotList
 players[16000020] = nil
 
 -- ------------------------------------------------------------ 15. (2026-12-15, Discord Jaymz) dismissed while it lay dead
-check(R.waitLine('Zelda fell in this fight. A Raise brings them back now.', nil, owner) == 'Zelda fell in this fight.',
-    'logged out: the wait says nothing of a Raise')
-check(R.waitLine('Zelda fell. A Raise brings them back now.', body, owner) == 'Zelda fell. A Raise brings them back now.',
-    'beside you: a Raise still brings it back')
 do
     local homes, online = {}, false
     BotHomepoint = function(id) homes[#homes + 1] = id end
     BotList = function() return { [16000020] = { online = online } } end
     owner.vars['SQUAD_FELL_' .. e.mate] = 0 -- (2026-12-19: no fall waiting, call_timer.lua)
-    serverVars[M.PERK_VAR .. 'callBack'] = 1
+    body.vars['[Bot]BackAt'] = nil -- (no trip running from section 3b)
     e.out = 0
-    R.call(owner, tostring(16000020))
+    R.call(owner, tostring(16000020), true) -- (2026-12-20, review: the player's own call, timed)
     online, players[16000020], body.dead = true, body, true
     local hpBefore = body.getHP
     body.getHP = function() return 0 end -- (a fall is at 0 HP: alliances' noteFall, round 7)
     owner.vars['SQUAD_FELL_' .. e.mate] = 0
     clock = clock + 100
     R.tick(clock)
-    check(homes[1] == 16000020, 'called after its wait, it logged in dead: it rises at its Home Point')
-    check((owner.vars['SQUAD_FELL_' .. e.mate] or 0) == 0, '... and that is no new fall: no second wait')
+    check(homes[1] == 16000020, 'called, it logged in dead: it rises at its Home Point')
+    check((owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0 and (body.vars['[Bot]BackAt'] or 0) > os.time(),
+        '... and travels back from there: one trip, starting as it heads home (2026-12-19)')
     homes = {}
     clock = clock + 100
     R.tick(clock)
-    check(#homes == 0 and (owner.vars['SQUAD_FELL_' .. e.mate] or 0) > 0, 'still down at the next look: a fall, as before')
+    check(#homes == 0, 'still down at the next look: it is not sent home twice')
     body.dead, e.out, body.getHP = false, 1, hpBefore
     BotList, players[16000020], BotHomepoint = realBotList, nil, nil
-    serverVars[M.PERK_VAR .. 'callBack'] = 0
+end
+
+-- ------------------------------------------------------------ 16. (2026-12-20, the owner's live test) how long, once
+-- a call in the field: one line how long it travels (call_timer.lua T.tellOnWay); the member says it in its party once it
+-- is there (T.sayOnWay); a second call tells the player again, the member does not repeat itself
+do
+    local said = {}
+    local realChat = BotChat
+    BotChat = function(id, kind, text) said[#said + 1] = text return true end
+    BotList = function() return { [16000020] = { online = false } } end
+    local offlineVars = {}
+    GetCharVar = function(id, k) return (offlineVars[id] or {})[k] or 0 end
+    SetCharVar = function(id, k, v) offlineVars[id] = offlineVars[id] or {} offlineVars[id][k] = v end
+    body.vars['[Bot]BackAt'] = nil
+    e.out = 0
+    xi.callTimer.forgetTold()
+    told = {}
+    -- (2026-12-20, the #170 soak: the old count looked only at the "is on the way" line) every line the player read
+    local function onWay()
+        return #told, told[#told], table.concat(told, ' | ')
+    end
+
+    R.call(owner, tostring(16000020), true)
+    local n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.' and #said == 0,
+        'a call in the field: one line how long, the party line waits for it to join: ' .. all)
+    check(xi.callTimer.saysOnWay(16000020) == true, '... it is to say it once it is with you')
+    told = {}
+    clock = clock + 1
+    e.out = 0
+    R.call(owner, tostring(16000020), true)
+    n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.' and #said == 0, 'called again: told again, nothing said twice: ' .. all)
+    told = {}
+    clock = clock + 1
+    e.out = 0
+    R.call(owner, tostring(16000020), true, true)
+    n, last, all = onWay()
+    check(n == 1 and last == '[Recruit] Zelda is on the way: about 5 min.',
+        '(#180) the squad\'s own Call (quiet) still tells how long its trip takes, its one line: ' .. all)
+    body.vars['[Bot]BackAt'], e.out = nil, 1
+
+    -- (#170 soak) called while offline in your own area: it walks over, no trip. "is on the way." when it is called, and its
+    -- join a moment later (the recruits' pass) says nothing more: one line, not two
+    local zoneWas, partyWas, leaderWas, inPartyWas = owner.getZoneID, owner.getParty, owner.getPartyLeader, body.getPartyLeader
+    owner.getZoneID = function() return 100 end
+    owner.getParty = function() return { owner } end
+    owner.getAlliance = function() return { owner } end
+    owner.getPartyLeader = function() return nil end
+    body.getPartyLeader = function() return nil end
+    local joined = 0
+    local joinWas = BotJoinParty
+    BotJoinParty = function() joined = joined + 1 return true end
+    xi.callTimer.forgetTold()
+    told, e.out, body.vars['[Bot]BackAt'] = {}, 0, nil
+    clock = clock + 400
+    BotList = function() return { [16000020] = { online = false, zone = 100 } } end
+    R.call(owner, tostring(16000020), true)
+    BotList = function() return { [16000020] = { online = true, zone = 100 } } end
+    players[16000020] = body
+    for _ = 1, 3 do
+        clock = clock + 1
+        R.tick(clock)
+    end
+
+    n, last, all = onWay()
+    check(joined >= 1 and n == 1 and last == '[Recruit] Zelda is on the way.' and #said == 0,
+        string.format('(#170 soak) called while offline in your area: one line, its join says nothing more (%d joins): %s', joined, all))
+    told, joined = {}, 0
+    xi.callTimer.forgetTold() -- (T.TOLD_S later: this file keeps the real os.time)
+    clock = clock + 1
+    R.tick(clock)
+    check(joined >= 1 and #told == 0, string.format("a join long after the call: \"joined your party.\" goes to the log only (#180, a routine line) (%d joins): %s", joined, table.concat(told, " | ")))
+    xi.callTimer.forgetTold()
+    told, e.out, body.vars['[Bot]BackAt'] = {}, 0, nil
+    clock = clock + 400
+    BotList = function() return { [16000020] = { online = false, zone = 100 } } end
+    R.call(owner, tostring(16000020), true, true)
+    check(#told == 0 and e.out == 1, '(#180) the squad\'s own Call (quiet) of one that comes now (your area, no trip): the log only: ' .. table.concat(told, ' | '))
+    BotJoinParty, players[16000020] = joinWas, nil
+    owner.getZoneID, owner.getParty, owner.getAlliance, owner.getPartyLeader, body.getPartyLeader = zoneWas, partyWas, nil, leaderWas, inPartyWas
+    body.vars['[Bot]BackAt'], e.out = nil, 1
+    BotList, BotChat, GetCharVar, SetCharVar = realBotList, realChat, nil, nil
+    xi.callTimer.forgetTold()
 end
 
 preset(nil)
