@@ -4,7 +4,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('xifo_stinkshell')
+-- A command and nothing else, so there is no Module:new here (see drop_subjob.lua).
 
 local NAME       = 'Stinkshell'
 local WORLD_ID   = '[Stink]LS'
@@ -144,5 +144,3 @@ command.onTrigger = function(player, action)
 end
 
 xi.module.registerCommand('stinkshell', command)
-
-return m
