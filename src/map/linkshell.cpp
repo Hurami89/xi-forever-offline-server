@@ -421,7 +421,8 @@ auto LoadLinkshell(uint32 id) -> CLinkshell*
         char EncodedName[LinkshellStringLength] = {};
 
         EncodeStringLinkshell(name.c_str(), EncodedName);
-        PLinkshell->setName(EncodedName);
+        // (XI: Forever Offline, 2026-12-24) the packed name can hold a zero byte in the middle: keep the whole field
+        PLinkshell->setName(std::string(EncodedName, sizeof(EncodedName)));
         PLinkshell->setPostRights(postrights);
 
         LinkshellList[id] = std::move(PLinkshell);
