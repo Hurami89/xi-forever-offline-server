@@ -1091,16 +1091,18 @@ private:
         }
 
         m_PChar->SetLocalVar("SQUAD_WSP_USED", static_cast<uint32>(listed.size()));
-        if (!listed.empty())
+        const auto put = [](std::vector<gambits::TrustSkill_t>& skills, const std::vector<CWeaponSkill*>& from)
         {
-            usable = listed;
-        }
+            skills.clear();
+            for (const auto* PWeaponSkill : from)
+            {
+                skills.emplace_back(gambits::G_REACTION::WS, PWeaponSkill->getID(), PWeaponSkill->getPrimarySkillchain(), PWeaponSkill->getSecondarySkillchain(), PWeaponSkill->getTertiarySkillchain(), xi::TargetType::Enemy);
+            }
+        };
 
-        container.tp_skills.clear();
-        for (const auto* PWeaponSkill : usable)
-        {
-            container.tp_skills.emplace_back(gambits::G_REACTION::WS, PWeaponSkill->getID(), PWeaponSkill->getPrimarySkillchain(), PWeaponSkill->getSecondarySkillchain(), PWeaponSkill->getTertiarySkillchain(), xi::TargetType::Enemy);
-        }
+        // (2026-12-24) the list is for "Best" only: a rule that names a weapon skill finds it among all of them
+        put(container.usable_skills, usable);
+        put(container.tp_skills, listed.empty() ? usable : listed);
     }
 
     CCharEntity*                                                       m_PChar;

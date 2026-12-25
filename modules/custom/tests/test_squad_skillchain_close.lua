@@ -22,7 +22,7 @@ check(open:find('ClosesWith(resonanceOf(PSCEffect), triggerTarget, ruleWeaponSki
       open:find('GetTier() > 0', 1, true) == nil, 'open = one of this member\'s weapon skills closes it, an opening as well as a formed one')
 
 local partner = gc:match('auto CGambitsContainer::PotentialCloserReady(.-)\n}\n') or ''
-check(partner:find('other.ClosesWith(resonance, target, ruleWeaponSkill(gambit))', 1, true) ~= nil, 'a partner by rules: its closing rule\'s weapon skill closes this one')
+check(partner:find('other.ClosesWith(resonance, target, named)', 1, true) ~= nil, 'a partner by rules: its closing rule\'s weapon skill closes this one')
 check(partner:find('!other.ClosesWith(resonance, target, 0)', 1, true) ~= nil, 'a partner by its settings: one of its weapon skills closes this one')
 
 print(string.format('squad_skillchain_close: %d passed, %d failed', passed, failed))
