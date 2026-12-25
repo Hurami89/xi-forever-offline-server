@@ -14,7 +14,8 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('xifo_app_pair')
+-- A command and nothing else, so there is no Module:new here (see stinkshell.lua): a module without overrides is
+-- logged as an error at every server start.
 
 local CH       = xi.msg.channel.SYSTEM_3
 local ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -92,5 +93,3 @@ command.onTrigger = function(player)
 end
 
 xi.module.registerCommand('app', command)
-
-return m
