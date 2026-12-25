@@ -87,7 +87,8 @@ dofile(SERVER .. '/modules/custom/late/dynamis_offline.lua')
 -- wire each override over its base, and xi.dynamis.<name> to the override (as the module system does)
 for target, fn in pairs(overrides) do
     setfenv(fn, setmetatable({ super = base[target] }, { __index = _G }))
-    xi.dynamis[target:match('([^.]+)$')] = fn
+    local global = target:match('^xi%.dynamis%.([^.]+)$')
+    if global then xi.dynamis[global] = fn end
 end
 for _, t in ipairs({ 'entryNpcOnTrade', 'entryNpcOnEventFinishEra', 'onSharedInitialize', 'onMobDeath', 'onStatueDeath', 'onBossDeath',
                      'onNMDeath', 'cleanupDynamis' }) do

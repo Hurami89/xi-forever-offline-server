@@ -288,10 +288,27 @@ xi.dynamis.deathVarByMob[zoneID] =
     [xi.tav.mobs.VANGUARD_EYE_75]   = '[DYNA]VE75Killed',
 }
 
--- xi.dynamis.spawnCheck = xi.dynamis.spawnCheck or {}
--- xi.dynamis.spawnCheck[zoneID] =
--- {
--- }
+-- Each Umbral unlocks one suit. The normal wave machinery handles duplicate
+-- callbacks and clears the spawned flags when the reservation ends.
+xi.dynamis.spawnCheck = xi.dynamis.spawnCheck or {}
+xi.dynamis.spawnCheck[zoneID] = {}
+for _, encounter in ipairs({
+    { 16949259, 16949263, 'Spade'   },
+    { 16949260, 16949264, 'Heart'   },
+    { 16949261, 16949265, 'Diamond' },
+    { 16949262, 16949266, 'Club'    },
+}) do
+    local umbral, boss, suit = unpack(encounter)
+    local killed = '[DYNA]Umbral' .. suit .. 'Killed'
+    xi.dynamis.deathVarByMob[zoneID][umbral] = killed
+    table.insert(xi.dynamis.spawnCheck[zoneID],
+    {
+        requiredVars = { killed },
+        spawn        = { boss },
+        spawnedVar   = '[DYNA]Diabolos' .. suit .. 'Spawned',
+    })
+end
+
 --Specific Statues
 xi.dynamis.aggro = xi.dynamis.aggro or { }
 xi.dynamis.aggro[zoneID] =

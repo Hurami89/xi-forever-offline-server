@@ -156,6 +156,27 @@ local MEGA_BOSS =
     Cirrate_Christelle = true, Apocalyptic_Beast = true, Antaeus = true,                             -- Valkurm, Buburimu, Qufim
 }
 
+-- Keep Phoenix's normal and master handlers (including Club's Shard) for
+-- everything except the first victory. Later deaths must not move the ???.
+local tavVictory = '[DYNA]TavnaziaVictoryShown'
+for _, suit in ipairs({ 'Spade', 'Heart', 'Diamond', 'Club' }) do
+    local name = 'Diabolos_' .. suit
+    MEGA_BOSS[name] = true
+    m:addOverride('xi.zones.Dynamis-Tavnazia.mobs.' .. name .. '.onMobDeath', function(mob, player, optParams)
+        local zone = mob:getZone()
+        local params = forTheRun(optParams)
+        if not params.isKiller or zone:getLocalVar(tavVictory) == 1 then
+            return super(mob, player, optParams)
+        end
+
+        xi.dynamis.onBossDeath(mob, player, params)
+        local qm = GetNPCByID(xi.dynamis.dynaInfoEra[zone:getID()].winQM)
+        if qm and qm:getStatus() == xi.status.NORMAL then
+            zone:setLocalVar(tavVictory, 1)
+        end
+    end)
+end
+
 m:addOverride('xi.dynamis.onBossDeath', function(mob, player, optParams)
     local params = forTheRun(optParams)
     if MEGA_BOSS[mob:getName()] then
