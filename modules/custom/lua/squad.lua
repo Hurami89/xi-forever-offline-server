@@ -1788,7 +1788,8 @@ function SQUAD_CAMPX.mpNeed(player, trust, healerSet)
 end
 
 -- (B10, 2026-11-27) a person in the party (you, your second character; not a bot player, which keeps its own rule) counts
--- as a healer for the Healer MP setting when their main job is White Mage, the same job rule the mates fall back to.
+-- as a healer for the Healer MP setting when their main job is White Mage, the same job rule the mates fall back to,
+-- or when they are given the party role Healer (!squad partyrole me healer, the Gambits editor's Party roles).
 -- Returns the MP (%) they need, or nil (no setting, not a healer). Resting does not make them ready: it is how the MP
 -- comes back, so the puller waits for a resting healer too. `!squad camp wait` is a separate rule and stays as it is.
 function SQUAD_CAMPX.personHealerNeed(player, member)
@@ -1798,10 +1799,13 @@ function SQUAD_CAMPX.personHealerNeed(player, member)
     end
 
     -- (2026-12-17) with plans by the tick Healer, as everywhere (a White Mage by its job until the player ticks)
+    -- (2026-12-24, Discord koaka_koala: a Red Mage ticked Healer in the Gambits editor's Party roles, Healer MP at 30%, and
+    -- the puller went on pulling while they sat at 20%) and without plans too: the rule a mate has (SQUAD_CAMPX.healers).
+    -- Until now a person without plans counted only as a White Mage, whatever was ticked.
     local healer = member:getMainJob() == xi.job.WHM
-    if xi.squad.plansOn(player) then
-        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
-        healer = (okJ and type(J) == 'table' and J.inRole(member, 5)) or (not okJ and healer)
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+    if okJ and type(J) == 'table' and type(J.inRole) == 'function' then
+        healer = J.inRole(member, 5) == true
     end
 
     if not healer or member:getMaxMP() <= 0 then
@@ -9709,7 +9713,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- as well, everyone listed must reach it
             for _, member in pairs(player:getPartyWithTrusts() or {}) do
                 if SQUAD_CAMPX.personHealerNeed(player, member) then
-                    names[#names + 1] = member:getName() .. ' (White Mage)'
+                    names[#names + 1] = member:getName() .. (member:getMainJob() == xi.job.WHM and ' (White Mage)' or ' (Healer)')
                 end
             end
             for _, trust in ipairs(SQUAD_CAMPX.healers(player, SQUAD_CAMPX.mates(player, squadTrusts(player)))) do
