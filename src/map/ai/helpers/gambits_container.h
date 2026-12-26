@@ -582,6 +582,8 @@ public:
 
     // the owner finished casting (CBattleEntity::OnCastFinished; not called for an interrupted cast): a rule's TIMER starts
     void CastFinished(xi::Spell spell);
+    // the area spell a rule walked in for has started: its wait and TIMER count from now
+    void SteppedCastStarted(timer::time_point tick);
     // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
     auto RuleReports() -> std::vector<RuleReport_t>;
     // XI: Forever Offline (alliances, 2026-12-13): could this member take a turn of that kind now (an "in turn" rule of the
@@ -753,6 +755,10 @@ private:
     auto AreaWeaponSkillOk(const TrustSkill_t& skill, const CBattleEntity* target) const -> bool;
     auto OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>; // the last allowed one, or none
     auto PartyHasHealer() -> bool;
+    // XI: Forever Offline (2026-12-26)
+    auto CombatEnemy() const -> CBattleEntity*; // the monster it fights, in the wake pass the fight's
+    timer::time_point m_areaBuffLeftAt{};       // since when Protectra / Shellra are left to a mate with a higher tier
+    std::string       m_steppedRule;            // the rule whose area spell the owner walks in for
     // XI: Forever Offline (2026-12-03): another squad mate of the party, alive and near, knows a higher Protectra / Shellra than spellId
     auto HigherAreaBuffElsewhere(xi::Spell spellId) const -> bool;
     // XI: Forever Offline (2026-12-03): no camp, or PEntity is inside the camp's fight reach (IN_CAMP, the add targets)

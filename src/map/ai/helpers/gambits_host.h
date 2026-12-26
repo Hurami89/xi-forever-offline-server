@@ -112,6 +112,12 @@ public:
         return 0.0f;
     }
 
+    // XI: Forever Offline (2026-12-26) the cast just refused is an area spell the owner now walks in for: said once, to the rule that asked first
+    virtual auto StartedStepIn() -> bool
+    {
+        return false;
+    }
+
     virtual auto WalkingToCast() -> bool
     {
         return false;

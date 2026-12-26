@@ -198,7 +198,8 @@ auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family, const CBattleE
                                   spell->getSkillType() == xi::SkillType::Singing ||
                                   spell->getSkillType() == xi::SkillType::WindInstrument ||
                                   spell->getSkillType() == xi::SkillType::StringInstrument ||
-                                  spell->getSkillType() == xi::SkillType::Geomancy;
+                                  spell->getSkillType() == xi::SkillType::Geomancy ||
+                                  m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Manafont); // (as GetAvailable)
             bool  isNotInRecast = !m_POwner->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(id));
             if (sameFamily && enoughMP && isNotInRecast && (damageTarget == nullptr || ElementalAbsorption(damageTarget, spell->getElement()) < 100))
             {

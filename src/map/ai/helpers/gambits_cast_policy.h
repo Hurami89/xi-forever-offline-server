@@ -39,6 +39,10 @@ namespace gambits::castpolicy
 // Returns the target to cast on, or nothing when the spell must not start now.
 auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CSpell* PSpell, bool squadRules) -> std::optional<EntityId>;
 
+// another companion of the party is casting something that this spell on this target should wait for (the gate Aim uses). A rule
+// for a party member asks it too, so it goes on to the next member instead of ending there.
+auto CoveredByAnother(CCharEntity* PMaster, const CBattleEntity* PTarget, CSpell* PSpell) -> bool;
+
 // a party member whose spells the gate above weighs: a trust, or a character the gambit engine runs
 auto IsCompanionCaster(const CBattleEntity* PMember) -> bool;
 
