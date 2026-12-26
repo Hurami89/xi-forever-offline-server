@@ -2447,6 +2447,64 @@ auto squadPathLength(CLuaBaseEntity* player, const float x1, const float y1, con
     return length;
 }
 
+// Lua: SquadPathPoints(player, x1, y1, z1, x2, y2, z2) -> the way walked along the navmesh from the first point to the second, as a
+// list of { x, y, z } about three yalms apart, both ends included; nil when there is no whole way or it cannot be told.
+// (2026-12-26, Discord Dragus, Crawlers' Nest) the camp's pull pick looks for links along the real way home, round the bends.
+auto squadPathPoints(CLuaBaseEntity* player, const float x1, const float y1, const float z1, const float x2, const float y2, const float z2) -> sol::object
+{
+    constexpr float  Step      = 3.0f;
+    constexpr size_t MaxPoints = 200;
+
+    auto* PEntity = player != nullptr ? player->GetBaseEntity() : nullptr;
+    auto* PZone   = PEntity != nullptr ? PEntity->loc.zone : nullptr;
+    auto* PMesh   = PZone != nullptr ? PZone->navMesh() : nullptr;
+    if (PMesh == nullptr)
+    {
+        return sol::lua_nil;
+    }
+
+    const position_t from{ x1, y1, z1, 0, 0 };
+    const position_t to{ x2, y2, z2, 0, 0 };
+    const pathfind::NavPathBuilder builder{ *PMesh };
+    const auto                     built = builder.findPath(from, to, 0.5f, AvoidLinks{ false });
+    if (!built.has_value() || built->isPartial)
+    {
+        return sol::lua_nil;
+    }
+
+    std::vector<position_t> points{ from };
+    for (const auto& point : built->points)
+    {
+        const position_t last  = points.back();
+        const float      leg   = distance(last, point.position);
+        const int        parts = std::max(1, static_cast<int>(std::ceil(leg / Step)));
+        for (int i = 1; i <= parts && points.size() < MaxPoints; ++i)
+        {
+            const float t = static_cast<float>(i) / static_cast<float>(parts);
+            points.push_back(position_t{ last.x + (point.position.x - last.x) * t, last.y + (point.position.y - last.y) * t,
+                                         last.z + (point.position.z - last.z) * t, 0, 0 });
+        }
+    }
+
+    if (points.size() >= MaxPoints)
+    {
+        return sol::lua_nil;
+    }
+
+    auto list = ::lua.create_table();
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        auto one = ::lua.create_table();
+        one["x"] = points[i].x;
+        one["y"] = points[i].y;
+        one["z"] = points[i].z;
+
+        list[i + 1] = one;
+    }
+
+    return list;
+}
+
 // Lua: SquadPartyFoes(player, x, y, z, radius) -> count, name of the nearest ("" when none), its targid (0 when none)
 // (B1, 2026-11-25) the monsters fighting the player's party within `radius` of the point: a link or a monster's pet still on the
 // party at camp keeps the next pull back (squad.lua campTick). The rule is CTrustController::PartyFoes / squad_threat.h.
@@ -2804,6 +2862,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadCastSpell", squadCastSpell);
         ::lua.set_function("SquadSpellKind", squadSpellKind);
         ::lua.set_function("SquadSpellOnCaster", squadSpellOnCaster); // (2026-11-28) bots: self-only spells on themselves
+        ::lua.set_function("SquadPathPoints", squadPathPoints);       // (2026-12-26) the pull pick: links along the way home
         ::lua.set_function("SquadPathLength", squadPathLength);       // (2026-11-28) the pull pick: a walkable way to it
         ::lua.set_function("SquadRaiseComing", squadRaiseComing); // (2026-12-17) a Raise is being cast on this fallen member
         ::lua.set_function("SquadPartyFoes", squadPartyFoes); // (B1) links and pets still on the party at camp

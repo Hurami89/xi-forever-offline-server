@@ -2054,6 +2054,11 @@ xi.bots.planTarget = function(bot, leader, camp)
         return brought, false
     end
 
+    -- (2026-12-26, Discord Dragus) the pulled monster has come in and its puller is not quite back: it goes before its links
+    if pulled ~= nil and pulled:isEngaged() and fits(pulled, far) then
+        return pulled, false
+    end
+
     local group = xi.bots.groupFoe(bot, leader, function(mob)
         return fits(mob, far)
     end)
@@ -2069,6 +2074,10 @@ xi.bots.planTarget = function(bot, leader, camp)
     end
 
     local nearest = okF and n > 0 and targid > 0 and xi.bots.mobByTargid(leader, targid) or nil
+    if xi.bots.linkWaits(camp, nearest) then
+        nearest = nil -- (the loop below looks for another one)
+    end
+
     if fits(nearest, far) then
         return nearest, false
     end
@@ -2078,7 +2087,7 @@ xi.bots.planTarget = function(bot, leader, camp)
         local here = member:isAlive() and member:getZoneID() == bot:getZoneID() and nearCamp(place, member, far)
         for _, mob in pairs(here and member:getNotorietyList() or {}) do
             local on = mob:getTarget()
-            if on ~= nil and on:getID() == member:getID() and fits(mob, xi.bots.ORDER_LEASH) then
+            if on ~= nil and on:getID() == member:getID() and fits(mob, xi.bots.ORDER_LEASH) and not xi.bots.linkWaits(camp, mob) then
                 return mob, isYours(mob)
             end
         end
@@ -2863,6 +2872,11 @@ local function campTarget(leader, c, st, bot)
         end
     end
 
+    -- (2026-12-26, Discord Dragus) the pulled monster has come in and its puller is not quite back: it goes before its links
+    if pulled ~= nil and pulled:isAlive() and pulled:isEngaged() and ours(pulled) then
+        return pulled
+    end
+
     for _, m in pairs(leader:getPartyWithTrusts() or {}) do
         if m:isEngaged() then
             local t = m:getTarget()
@@ -2892,9 +2906,52 @@ local function campTarget(leader, c, st, bot)
             local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, radius)
             if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
                 local t = xi.bots.mobByTargid(leader, targ)
+                if t and xi.bots.linkWaits(c, t) then
+                    t = xi.bots.foeNotWaiting(leader, c, ours)
+                end
+
                 if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
                     return t
                 end
+            end
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-26, Discord Dragus: the puller came back with its monster and two links; the links stood nearer the camp, got there
+-- first, and the tank took one of them and kept it) while a pull is on its way in, a link that still runs after the puller is left
+-- for the pulled monster to arrive, PULL_LINK_WAIT seconds at most from when the first one is asked about. One on anybody else, or
+-- on a puller too hurt to go on, is fought at once.
+xi.bots.PULL_LINK_WAIT = 8
+xi.bots.linkWaits = function(c, mob)
+    local pulled = c ~= nil and c.state == 'pulling' and c.targetEnt or nil
+    if pulled == nil or mob == nil or not pulled:isAlive() or not pulled:isEngaged() or pulled:getID() == mob:getID() then
+        return false
+    end
+
+    local puller, on = pulled:getTarget(), mob:getTarget()
+    if puller == nil or on == nil or puller:getID() ~= on:getID() or puller:getHPP() < CAMP_PULL_FLEE_HP then
+        return false
+    end
+
+    local now, w = os.time(), c.linkWait
+    if w == nil or w.pull ~= pulled:getID() or w.start ~= c.pullStart then
+        w = { pull = pulled:getID(), start = c.pullStart, since = now }
+        c.linkWait = w
+    end
+
+    return now - w.since < xi.bots.PULL_LINK_WAIT
+end
+
+-- (2026-12-26) the nearest monster on the party is a link that waits: another one on a member that does not
+xi.bots.foeNotWaiting = function(leader, c, fits)
+    for _, member in pairs(leader:getPartyWithTrusts() or {}) do
+        for _, mob in pairs(member:isAlive() and member:getZoneID() == leader:getZoneID() and member:getNotorietyList() or {}) do
+            local on = mob:getTarget()
+            if on ~= nil and on:getID() == member:getID() and fits(mob) and not xi.bots.linkWaits(c, mob) then
+                return mob
             end
         end
     end

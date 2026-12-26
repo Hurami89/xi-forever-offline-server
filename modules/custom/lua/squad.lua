@@ -2525,7 +2525,7 @@ function squadLinkPool(zone)
         for _, m in ipairs(zone:getMobs() or {}) do
             if m:isAlive() and not m:isEngaged() then
                 local pos = m:getPos()
-                pool[#pool + 1] = { id = m:getID(), name = m:getName(), x = pos.x, z = pos.z }
+                pool[#pool + 1] = { id = m:getID(), name = m:getName(), x = pos.x, y = pos.y, z = pos.z }
             end
         end
     end)
@@ -2546,6 +2546,111 @@ function squadLinkCount(pool, mob, pos)
     end
 
     return n
+end
+
+-- (2026-12-22, the owner: two Siege Bats stood close to the camp, the puller took a third one a little farther out and
+-- dragged it home past the two: all three came) the monsters a pulled one passes on its way back to camp that can link
+-- with it: those of its link party (SQUAD_CAMPX.linkIds; unknown: the same kind) within SQUAD_LINK.path yalms of the way.
+-- (2026-12-26, Discord Dragus, the tunnels of Crawlers' Nest) the way is the real one round the bends (SQUAD_CAMPX.wayHome),
+-- and one behind a wall all along it does not count: a monster needs a clear line to link (CMobEntity::CanLink). Without a
+-- way (no navmesh) the straight line is measured, without looking for walls.
+-- One the way brings no closer than it stands to begin with is not passed: that one is "beside" the target.
+-- Returns the count, the first one's name, and how many of them squadLinkCount does not count as beside it already (the 20
+-- yalms of a normal pull; Avoid links only looks as far as the player chose, so it needs the whole count).
+SQUAD_LINK.path = 12
+
+function SQUAD_CAMPX.pathLinks(pool, mob, pos, c, way, zone)
+    local links = SQUAD_CAMPX.linkIds(mob)
+    local name, id = mob:getName(), mob:getID()
+    local vx, vz = c.x - pos.x, c.z - pos.z
+    local len2 = vx * vx + vz * vz
+    local R2, same2, near2 = (SQUAD_LINK.path or 12) ^ 2, (SQUAD_LINK.radius or 20) ^ 2, (SQUAD_LINK.near or 12) ^ 2
+    local n, first, fresh, points = 0, nil, 0, nil
+    for _, o in ipairs(pool) do
+        if o.id ~= id and ((links ~= nil and links[o.id]) or (links == nil and o.name == name)) then
+            local ox, oz = o.x - pos.x, o.z - pos.z
+            local d2 = ox * ox + oz * oz
+            if points == nil then
+                points = way ~= nil and way() or false -- (asked for only when something can link)
+            end
+
+            local passed = false
+            local closer2 = math.max(0, math.sqrt(d2) - 1) ^ 2
+            if points then
+                for _, p in ipairs(points) do
+                    local dx, dz = o.x - p.x, o.z - p.z
+                    local at2 = dx * dx + dz * dz
+                    if at2 <= R2 and at2 < closer2 and SQUAD_CAMPX.sees(zone, o, p) then
+                        passed = true
+                        break
+                    end
+                end
+            else
+                local t = len2 > 0 and math.max(0, math.min(1, (ox * vx + oz * vz) / len2)) or 0
+                local dx, dz = vx * t - ox, vz * t - oz
+                local at2 = dx * dx + dz * dz
+                passed = at2 <= R2 and at2 < closer2
+            end
+
+            if passed then
+                n = n + 1
+                first = first or o.name
+                if not ((o.name == name and d2 <= same2) or d2 <= near2) then
+                    fresh = fresh + 1
+                end
+            end
+        end
+    end
+
+    return n, first, fresh
+end
+
+-- (2026-12-26) no wall between a monster and a point of the way? The engine's own test for a link. Cannot tell: yes
+function SQUAD_CAMPX.sees(zone, o, p)
+    if zone == nil or o.y == nil or p.y == nil or type(zone.lineOfSight) ~= 'function' then
+        return true
+    end
+
+    local ok, clear = pcall(zone.lineOfSight, zone, o, p)
+    return not ok or clear ~= false
+end
+
+-- (2026-12-26) the way a pulled monster takes home to the camp: points about three yalms apart, or nil (no navmesh, no way).
+-- Kept in c.ways while the monster stands within 2 yalms of where it was and the camp has not moved: with nothing to pull the
+-- pick runs every second, and it would search the same ways each time
+function SQUAD_CAMPX.wayHome(player, c, mob, pos)
+    if type(rawget(_G, 'SquadPathPoints')) ~= 'function' then
+        return nil
+    end
+
+    c.ways = c.ways or {}
+    local id = mob:getID()
+    local w = c.ways[id]
+    if w == nil or w.cx ~= c.x or w.cz ~= c.z or (w.x - pos.x) ^ 2 + (w.z - pos.z) ^ 2 > 4 then
+        local ok, points = pcall(SquadPathPoints, player, pos.x, pos.y, pos.z, c.x, c.y, c.z)
+        w = { x = pos.x, z = pos.z, cx = c.x, cz = c.z, points = ok and type(points) == 'table' and #points > 1 and points or nil }
+        c.ways[id] = w
+    end
+
+    return w.points
+end
+
+-- (2026-12-22) the pull log line: the best candidates of the last pick, lowest score first, with what was added to or
+-- kept from each. `seen` is campPick's list of { name, d, score, why }; at most `top` of them.
+function SQUAD_CAMPX.pickWhyText(seen, top)
+    table.sort(seen, function(a, b)
+        return a.score < b.score
+    end)
+
+    local out = {}
+    for i = 1, math.min(top or 3, #seen) do
+        local s = seen[i]
+        local scoreText = s.score == math.huge and 'skipped' or (math.abs(s.score - s.d) < 0.5 and string.format('%.0f', s.d) or
+            string.format('%.0f->%.0f', s.d, s.score))
+        out[#out + 1] = string.format('%s %s (%s)', s.name, scoreText, s.why ~= '' and s.why or 'clean')
+    end
+
+    return table.concat(out, ' | ')
 end
 
 -- the next monster for the puller: in range of camp, the right level, nobody else's, nearest to camp first
@@ -2629,6 +2734,7 @@ local function campPick(player, c)
     local avoid = SQUAD_CAMPX.linkAvoid(player)
     local linkPool = (SQUAD_LINK.on or avoid > 0) and squadLinkPool(zone) or {}
     local skippedLinks = 0
+    local seen = {} -- (2026-12-22) every candidate in range, for the pull log line (SQUAD_CAMPX.pickWhyText)
     c.avoidedLinks, c.noWay = 0, 0
     local dg = { alive = 0, kind = 0, range = 0, others = 0 }
     -- (2026-12-16, Discord blitz, Takabe) pull priority and the Valor page: a bonus in yalms off the score, both off by
@@ -2704,20 +2810,43 @@ local function campPick(player, c)
                     end
                 end
 
-                -- (2026-12-03) Avoid links on: no monster with another one within that many yalms
-                if free and avoid > 0 then
-                    local okN, near = pcall(SQUAD_CAMPX.neighbours, linkPool, mob, pos, avoid)
-                    if okN and near > 0 then
-                        free = false
-                        c.avoidedLinks = c.avoidedLinks + 1
+                local why = free and '' or 'another player near it'
+                -- (2026-12-22) the monsters it would pass on its way home that link with it (SQUAD_CAMPX.pathLinks)
+                local onWay, wayName, onWayFresh = 0, nil, 0
+                if free and (avoid > 0 or SQUAD_LINK.on) then
+                    -- (2026-12-26) along the real way home, searched for only when this one could still be the pick
+                    local way = score < bestD and function() return SQUAD_CAMPX.wayHome(player, c, mob, pos) end or nil
+                    local okP, n, nm, fresh = pcall(SQUAD_CAMPX.pathLinks, linkPool, mob, pos, c, way, zone)
+                    if okP and type(n) == 'number' then
+                        onWay, wayName, onWayFresh = n, nm, fresh
                     end
                 end
 
+                -- (2026-12-03) Avoid links on: no monster with another one within that many yalms; (2026-12-22) nor one
+                -- whose way home passes a monster that links with it
+                if free and avoid > 0 then
+                    local okN, near = pcall(SQUAD_CAMPX.neighbours, linkPool, mob, pos, avoid)
+                    if (okN and near > 0) or onWay > 0 then
+                        free = false
+                        c.avoidedLinks = c.avoidedLinks + 1
+                        why = (okN and near > 0) and string.format('Avoid links: %d within %d', near, avoid) or
+                            string.format('Avoid links: passes %s on the way back', tostring(wayName))
+                    end
+                end
+
+                -- (2026-12-22) one penalty for a link risk, beside it or on the way home: a monster that would bring a link
+                -- either way is never preferred to a nearer one for being "clean" beside itself, and among monsters that all
+                -- risk a link the nearest wins (the shortest pull)
                 if free and SQUAD_LINK.on then
                     local okL, links = pcall(squadLinkCount, linkPool, mob, pos)
-                    if okL and links > SQUAD_LINK.max then
+                    local beside = okL and links > SQUAD_LINK.max
+                    if beside or onWayFresh > 0 then
                         score = score + (SQUAD_LINK.penalty or 25)
                         skippedLinks = skippedLinks + 1
+                        why = beside and string.format('link: %d beside it', links) or ''
+                        if onWayFresh > 0 then
+                            why = why .. (why ~= '' and ', ' or 'link: ') .. string.format('passes %d on the way back', onWayFresh)
+                        end
                     end
                 end
 
@@ -2728,8 +2857,10 @@ local function campPick(player, c)
                 if free and score < bestD and SQUAD_CAMPX.noWalk(player, c, pos, d, zone) then
                     free = false
                     c.noWay = c.noWay + 1
+                    why = 'no way on foot'
                 end
 
+                seen[#seen + 1] = { name = mob:getName(), d = d, score = free and score or math.huge, why = why }
                 if free and score < bestD then
                     best, bestD = mob, score
                 end
@@ -2752,6 +2883,7 @@ local function campPick(player, c)
         print(string.format('[squad] pull: %d target(s) skipped, too many of the same kind close together (they link)', skippedLinks))
     end
 
+    c.pickWhy = (best ~= nil and #seen > 0) and SQUAD_CAMPX.pickWhyText(seen, 3) or nil
     return best
 end
 
@@ -3134,7 +3266,7 @@ function SQUAD_CAMPX.pick(player, c, now)
         local okBase, baseLvl, baseWho = pcall(squadCampBase, player)
         local okText, window = pcall(squadCampWindowText, player)
         local linksNote = (c.avoidedLinks or 0) > 0
-            and string.format(' (%d skipped: another monster within %d yalms, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
+            and string.format(' (%d skipped: a monster within %d yalms or on the way back, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
         -- (2026-12-19, Discord Jaymz) and the ones in range that cannot be walked to from camp (a ledge above it)
         if (c.noWay or 0) > 0 then
             linksNote = linksNote .. string.format(' (%d skipped: no way on foot from camp)', c.noWay)
@@ -3156,6 +3288,13 @@ function SQUAD_CAMPX.pick(player, c, now)
     end
 
     SQUAD_CAMPX.notWaiting(player, c)
+    -- (2026-12-22) why this one: the best few candidates with their distance, score and link reasons. Once per pick, not
+    -- again when the same pick comes back a tick later (a Utsusemi before the run out asks again)
+    if c.pickWhy ~= nil and (c.pickWhy ~= c.pickWhyLogged or now - (c.pickWhyAt or 0) >= 15) then
+        c.pickWhyLogged, c.pickWhyAt = c.pickWhy, now
+        print('[squad] pull pick: ' .. c.pickWhy)
+    end
+
     return target
 end
 
