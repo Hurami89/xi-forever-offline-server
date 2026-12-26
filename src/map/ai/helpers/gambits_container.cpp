@@ -456,8 +456,9 @@ auto SquadRollRadius(const CBattleEntity* PCaster, const CAbility* PAbility) -> 
 
 // XI: Forever Offline (Squad healer range, see gambits_reach.h): the spell or ability a rule will use, when it is known
 // before a target is chosen (a specific spell, or the best of a family), as the reach it gives the rule. A rule made only of
-// spells, or only of job abilities, counts; a spell picked against the target, a ranged attack or a mix gives no reach (the
-// inherited 15). Songs and job abilities with an area only count when the area reach is retail (areaRetail).
+// spells, or only of job abilities, counts, and so does a support spell picked for its target (SQUAD_PICK); a spell picked
+// against the target, a ranged attack or a mix gives no reach (the inherited 15). Songs and job abilities with an area only
+// count when the area reach is retail (areaRetail).
 auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gambit_t& gambit, const bool areaRetail) -> std::optional<reach::SpellReach>
 {
     const Action_t* first       = nullptr;
@@ -508,6 +509,12 @@ auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gam
     else if (first->select == G_SELECT::HIGHEST)
     {
         spellId = spells->GetBestAvailable(static_cast<xi::SpellFamily>(first->select_arg));
+    }
+    else if (first->select == G_SELECT::SQUAD_PICK)
+    {
+        // (2026-12-26) Cure to fit, Remove ailment, Erase: the spell is picked for the target, but every candidate (the Cures, the
+        // -na spells, Erase: squad_smart.lua) has the range of Cure. Without it a White Mage at its own 15 yalms healed nobody
+        spellId = xi::Spell::Cure;
     }
 
     const CSpell* PSpell = spellId.has_value() ? spell::GetSpell(spellId.value()) : nullptr;
