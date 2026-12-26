@@ -243,6 +243,15 @@ public:
             return false;
         }
 
+        // (2026-12-26) still too far away: refused here. CAbilityState tests the range only after it has begun, so the ability counted as
+        // used: the rule's wait started and the rules after it lost their turn
+        if (const auto* PUse = dynamic_cast<CBattleEntity*>(PTarget); PUse != nullptr && PUse != m_PChar && !PAbility->isPetAbility() &&
+            distance(m_PChar->loc.p, PUse->loc.p) > PAbility->getRange() + PUse->modelHitboxSize + m_PChar->modelHitboxSize)
+        {
+            gambits::TraceRefusal(m_PChar, "ja", abilityid, target, "out of reach");
+            return false;
+        }
+
         StandUpIfWaking();
         const uint32 gearSet = GearSetBefore("ja", abilityid); // (gear swaps: the rule's set, see Cast)
         const bool   ok      = m_PController->CPlayerController::Ability(target, abilityid);
@@ -555,6 +564,14 @@ public:
     // for what helps: a cast on a member, a sleep). At a camp neither goes out of the camp's reach
     auto CastWalkReach(const bool helps, const CBattleEntity* PTarget = nullptr) const -> float override
     {
+        // (2026-12-26) no way to this one a moment ago (WalkTo gave up): only within reach until then, so a rule for a member goes on to
+        // the next one
+        if (PTarget != nullptr && m_PChar->GetLocalVar("GAMBIT_CAST_SKIP") == PTarget->id &&
+            static_cast<uint32>(std::time(nullptr)) < m_PChar->GetLocalVar("GAMBIT_CAST_SKIP_UNTIL"))
+        {
+            return 0.0f;
+        }
+
         const uint32 steps = IsBot() ? m_PChar->GetLocalVar("GAMBIT_CAST_STEPS") : 0;
         if (steps <= 1)
         {
@@ -562,6 +579,11 @@ public:
         }
 
         return (steps == 2 || helps) && (PTarget == nullptr || InCamp(PTarget)) ? ShortSteps : 0.0f;
+    }
+
+    auto StartedStepIn() -> bool override
+    {
+        return std::exchange(m_StepInStarted, false);
     }
 
     auto WalkingToCast() -> bool override
@@ -710,6 +732,13 @@ private:
         return m_PChar->PAI->IsEngaged() || (PLeader != nullptr && PLeader->PAI->IsEngaged());
     }
 
+    // (2026-12-26) how far the area spell really spreads for a mate (as the cast itself and CTrustController::StepInRadius): with the
+    // radius in the spell's data it walked closer than it had to, and waited there
+    static auto StepInRadius(const CSpell* PSpell) -> float
+    {
+        return gambits::reach::SquadAreaSpellRadius(true, true, false, false, static_cast<uint16_t>(PSpell->getValidTarget()), PSpell->getRadius());
+    }
+
     // As a squad mate's CTrustController::Cast: a spell that helps everyone around its caster (Protectra, Shellra, the Bar
     // spells; not songs) waits while the leader is out of its reach, or out of a fight a party member near the leader. Meanwhile
     // the bot walks to the leader (bots.lua reads GAMBIT_STEPIN) and, out of a fight, the party closes up (the leader's
@@ -721,7 +750,7 @@ private:
             return false; // (StepInTick casts the spell it waited for)
         }
 
-        const float radius = PSpell->getRadius();
+        const float radius = StepInRadius(PSpell);
         if (!gambits::stepin::IsAreaSelfSpell(PSpell, PTarget, m_PChar))
         {
             return false; // (another spell: a step-in under way goes on)
@@ -746,8 +775,9 @@ private:
         // controller does (CTrustController::StepInTick): a rule with a timer (TIMER 10) does not ask again in time for that
         if (m_StepInSpell == xi::Spell::None)
         {
-            m_StepInSpell = spellid;
-            m_StepInSince = timer::now();
+            m_StepInSpell   = spellid;
+            m_StepInSince   = timer::now();
+            m_StepInStarted = true;
         }
 
         KeepWalkingIn(PLeader);
@@ -762,11 +792,12 @@ public:
 
     // every controller tick: the walk in goes on (bots.lua reads GAMBIT_STEPIN); once it stands right, after the wait (7 s, as a
     // squad mate), or as soon as a fight begins, the spell it waited for is cast from where it stands
-    void StepInTick()
+    // -> the spell has started now
+    auto StepInTick() -> bool
     {
         if (m_StepInSpell == xi::Spell::None)
         {
-            return;
+            return false;
         }
 
         auto*   PLeader = Leader();
@@ -775,15 +806,15 @@ public:
             distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar || m_PChar->isDead())
         {
             ClearStepIn();
-            return;
+            return false;
         }
 
         const auto waited = timer::now() - m_StepInSince;
         const auto wait   = gambits::stepin::WaitFor(InFight());
-        if (!InFight() && !AreaCovers(PLeader, PSpell->getRadius()) && waited <= wait)
+        if (!InFight() && !AreaCovers(PLeader, StepInRadius(PSpell)) && waited <= wait)
         {
             KeepWalkingIn(PLeader);
-            return;
+            return false;
         }
 
         if (!MayAct() || !m_PChar->PAI->CanChangeState())
@@ -793,14 +824,15 @@ public:
                 ClearStepIn(); // (it never got the chance: the rule asks again)
             }
 
-            return;
+            return false;
         }
 
         const xi::Spell spellid = m_StepInSpell;
         ClearStepIn();
         m_StepInCasting = true;
-        Cast(EntityId(m_PChar), spellid);
-        m_StepInCasting = false;
+        const bool started = Cast(EntityId(m_PChar), spellid);
+        m_StepInCasting    = false;
+        return started;
     }
 
 private:
@@ -829,6 +861,7 @@ private:
 
     void ClearStepIn()
     {
+        m_StepInStarted = false;
         if (m_StepInSpell != xi::Spell::None)
         {
             m_StepInSpell = xi::Spell::None;
@@ -998,32 +1031,16 @@ private:
     }
 
     // every spell it learned and may cast with its jobs and levels now. (round 7) Its recast is not asked here: the list
-    // lives 30 s, and CCharEntity::CanUseSpell leaves out a spell on recast, so a Raise II or III cast before the last
-    // look was missing for up to half a minute and the family pick fell back to Raise. The pick itself skips a spell on
-    // recast or short of MP when it casts (CMobSpellContainer::GetBestAvailable)
+    // lives 30 s, and CCharEntity::CanUseSpell leaves out a spell on recast, so one cast before the last look was missing for up to
+    // half a minute and the family pick fell back to a lower tier. The pick itself skips a spell on recast or short of MP when it
+    // casts (CMobSpellContainer::GetBestAvailable). (2026-12-26: with alliances switched off too)
     void RefreshSpells()
     {
         m_Spells.ClearSpells();
         for (uint16 id = 1; id < MAX_SPELL_ID; ++id)
         {
             CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
-            if (PSpell == nullptr)
-            {
-                continue;
-            }
-
-            // (2026-12-15) with alliances switched off the list of before them (CCharEntity::CanUseSpell, recast included)
-            bool usable = false;
-            if (squad::alliance::SwitchedOn())
-            {
-                usable = charutils::hasSpell(m_PChar, id) && spell::CanUseSpell(m_PChar, PSpell);
-            }
-            else
-            {
-                usable = m_PChar->CanUseSpell(PSpell);
-            }
-
-            if (usable)
+            if (PSpell != nullptr && charutils::hasSpell(m_PChar, id) && spell::CanUseSpell(m_PChar, PSpell))
             {
                 m_Spells.AddSpell(static_cast<xi::Spell>(id));
             }
@@ -1114,6 +1131,7 @@ private:
     bool                                                               m_WalkingToCast{ false }; // (the last Cast is being walked to: WalkToCast)
     xi::Spell                                                            m_StepInSpell{ xi::Spell::None }; // (the area spell waiting for the bot to step in, StepInHolds)
     timer::time_point                                                  m_StepInSince{};
+    bool                                                               m_StepInStarted{ false }; // (a walk in has just begun: StartedStepIn)
     bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
     timer::time_point                                                  m_RefreshedAt{};
     std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32> m_Signature{};
@@ -1205,7 +1223,11 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
         if (PChar->GetLocalVar("SQUAD_REST_RULES") != 0 && m_Gambits->WakeTarget == nullptr)
         {
             WatchMaster(tick);
-            host->StepInTick();
+            if (host->StepInTick())
+            {
+                m_Gambits->SteppedCastStarted(tick);
+            }
+
             co_await m_Gambits->Tick(tick, true);
             host->SetWaking(false);
             co_return;
@@ -1224,7 +1246,11 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
         WatchMaster(tick);
     }
 
-    static_cast<CharHost*>(m_Host)->StepInTick(); // (an area spell it walked in for: cast once it stands right)
+    if (static_cast<CharHost*>(m_Host)->StepInTick()) // (an area spell it walked in for: cast once it stands right)
+    {
+        m_Gambits->SteppedCastStarted(tick);
+    }
+
     co_await m_Gambits->Tick(tick, !engaged);
 }
 

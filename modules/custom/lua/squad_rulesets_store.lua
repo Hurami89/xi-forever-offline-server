@@ -182,7 +182,20 @@ function St.serialize(store)
 end
 
 -- A set's revision: a check number of its canonical text (changes whenever anything in the set changes, also by hand)
+-- (2026-12-26) but not set.gear (St.setGear): it is written on its own and a Save of the rules leaves it alone. Counted in, a gear
+-- set chosen for a mode made the editor's next Save "changed on the server"
 function St.rev(set)
+    if type(set) == 'table' and set.gear ~= nil then
+        local rest = {}
+        for key, value in pairs(set) do
+            if key ~= 'gear' then
+                rest[key] = value
+            end
+        end
+
+        set = rest
+    end
+
     local text = St.valueText(set)
     local h = 7
     for i = 1, #text do
@@ -683,8 +696,9 @@ end
 
 -- (2026-12-14, gear swaps) a gear set got another name: every Rule Set of that job that names it (a rule's gs, the set's
 -- gear.fight / idle / rest) names the new one. Rules point at a set by its name (the owner's decision), so the names
--- must follow. job: 'WHM' ...; names are compared without their capitals. -> how many places changed | nil, why
-function St.renameGearSet(job, old, new, path, fs)
+-- must follow. Gear sets are each character's own, so only that character's Rule Sets (2026-12-26). job: 'WHM' ...;
+-- names are compared without their capitals. -> how many places changed | nil, why
+function St.renameGearSet(job, old, new, charId, path, fs)
     fs = fs or St.fs
     path = path or St.PATH
     St.recover(path, fs)
@@ -695,7 +709,7 @@ function St.renameGearSet(job, old, new, path, fs)
 
     local want, changed = string.lower(tostring(old)), 0
     for _, set in ipairs(raw.sets or {}) do
-        if type(set) == 'table' and set.job == job then
+        if type(set) == 'table' and set.job == job and charId ~= nil and set.owner == charId then
             for _, rule in ipairs(type(set.rules) == 'table' and set.rules or {}) do
                 if type(rule) == 'table' and type(rule.gs) == 'string' and string.lower(rule.gs) == want then
                     rule.gs = new

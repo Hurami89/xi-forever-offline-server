@@ -844,7 +844,9 @@ function R.gateMarks(mob, rule, parts)
 
     -- (2026-12-15) a saved rule with 5 to 8 conditions while alliances are switched off: left out, as the release could not
     -- have saved it
-    if #R.condList(rule) > R.maxConds() then
+    -- (2026-12-26) the row as it was saved: "Sneak + Trick Attack, then WS" adds conditions of its own to the rows it becomes
+    -- (R.expandRules), and with two conditions of yours they were counted as too many and left out
+    if #R.condList(source) > R.maxConds() then
         print(string.format('[squad] %s (more than %d conditions) - rule skipped', R.ALLIANCES_OFF_WHY, R.maxConds()))
         return false
     end
@@ -2176,7 +2178,7 @@ end
 
 -- (2026-12-14, gear swaps) a gear set of this job (its id) got another name: the Rule Sets that name it follow
 -- (squad_rulesets_store.lua St.renameGearSet). -> how many places changed | nil, why
-function R.renameGearSet(_, jobId, old, new)
+function R.renameGearSet(player, jobId, old, new)
     local job = nil
     for name, id in pairs(R.JOB_IDS) do
         if id == jobId then
@@ -2189,7 +2191,7 @@ function R.renameGearSet(_, jobId, old, new)
         return nil, 'the Rule Sets could not be reached'
     end
 
-    return St.renameGearSet(job, old, new)
+    return St.renameGearSet(job, old, new, player:getID())
 end
 
 -- (2026-12-14, gear swaps) set.gear: the gear sets for the body's modes, { fight = NAME, idle = NAME, rest = NAME }, each optional

@@ -2959,8 +2959,16 @@ requests.chk = function(player, w)
         return
     end
 
+    -- (2026-12-26) whose merits count, as the build of its rules asks (squad_rulesets.lua R.forMob)
+    local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
+    local holder = player
+    if okA and type(A) == 'table' and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, mob)
+        holder = (okH and who ~= nil) and who or player
+    end
+
     local m = { job = mob:getMainJob(), level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = player }
+                owner = holder }
     local _, dropped = R.usableRules(set, m)
     for _, d in ipairs(dropped) do
         -- the reason is text for the player: shortened to fit one line (data is never shortened)

@@ -184,6 +184,28 @@ local function hasAny(target, names)
     return false
 end
 
+-- something Erase can remove now: the Erasable flag and a duration, as the map server's own check (HasErasableEffect). The flag alone
+-- (before 2026-12-26) also counted a permanent effect, which Erase never removes: it was cast again and again
+local function anyErasable(target)
+    local flag = xi.effectFlag ~= nil and xi.effectFlag.ERASABLE or nil
+    if flag == nil or not target:hasStatusEffectByFlag(flag) then
+        return false
+    end
+
+    local effects = type(target.getStatusEffects) == 'function' and target:getStatusEffects() or nil
+    if type(effects) ~= 'table' then
+        return true -- (no way to ask the effects themselves)
+    end
+
+    for _, effect in pairs(effects) do
+        if effect:hasEffectFlag(flag) and (tonumber(effect:getDuration()) or 1) > 0 then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- the candidates, in the fixed order: one spell per ticked ailment the target has
 function S.cleanse(caster, target, mask)
     local list = {}
@@ -195,7 +217,7 @@ function S.cleanse(caster, target, mask)
         if hasBit(mask, a.bit) then
             local has
             if a.erasable then
-                has = xi.effectFlag ~= nil and xi.effectFlag.ERASABLE ~= nil and target:hasStatusEffectByFlag(xi.effectFlag.ERASABLE)
+                has = anyErasable(target)
             else
                 has = hasAny(target, a.effects)
             end
@@ -261,8 +283,7 @@ end
 function S.erase(caster, target, mask)
     local list = {}
     local id = xi.magic.spell.ERASE
-    local flag = xi.effectFlag ~= nil and xi.effectFlag.ERASABLE or nil
-    if id == nil or flag == nil or not S.validEraseMask(mask) or not target:hasStatusEffectByFlag(flag) then
+    if id == nil or not S.validEraseMask(mask) or not anyErasable(target) then
         return list
     end
 
