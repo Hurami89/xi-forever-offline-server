@@ -345,6 +345,72 @@ do
     check(not turn(p, war, st) and st.pull == nil, 'paused: no pull')
 end
 
+section('a pull lost on the way home is fetched again (2026-12-26, Discord Jaymz "pullers no longer reclaim lost pulls")')
+do
+    -- a puller on its way home, 18 yalms from camp; the monster gave up 12 yalms behind it
+    local function lost(setup)
+        local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+        local p, c = world({ war, whm }, WARP)
+        local st = {}
+        turn(p, war, st)
+        turn(p, war, st)
+        pullable.target, war.x = war, 30
+        turn(p, war, st)
+        assert(st.pull.phase == 'back', 'on its way back')
+        st.pull.casts, st.pull.shots, st.pull.provokes, st.pull.tryAt = 3, 3, 3, os.time() + 99
+        pullable.target, war.x = nil, 18
+        if setup then
+            setup(war, st)
+        end
+
+        DID = {}
+        return p, c, war, st, turn(p, war, st)
+    end
+
+    local p, c, war, st, out = lost()
+    check(out and st.pull.phase == 'go' and did('BotFollow') and not did('BotMoveTo'), 'it turns round on that same turn')
+    check(st.pull.casts == nil and st.pull.shots == nil and st.pull.provokes == nil and st.pull.tryAt == nil, 'with its opener ready again')
+    check(c.state == 'pulling' and c.pulls == 1, 'still the same pull for the camp')
+    pullable.target, war.x = war, 28
+    DID = {}
+    check(turn(p, war, st) and st.pull.phase == 'back' and did('BotMoveTo'), 'it has it again: home')
+    war.x, pullable.x = 3, 5
+    check(not turn(p, war, st) and c.state == 'fighting', 'and the camp fights it')
+
+    p, c, war, st, out = lost(function(w) w.hpp = 39 end)
+    check(out and st.pull.phase == 'back' and did('BotMoveTo'), 'too hurt: it runs on home')
+
+    p, c, war, st, out = lost(function() FOES = { monster(51, 'Orc', 16, nil) } end)
+    check(out and st.pull.phase == 'back' and did('BotMoveTo'), 'another monster on the party: it goes on home with that one')
+
+    p, c, war, st, out = lost(function(_, s) s.pull.again = xi.bots.PULL_AGAIN end)
+    check(out and st.pull.phase == 'back' and did('BotMoveTo'), 'after three times it leaves it')
+
+    p, c, war, st, out = lost(function(_, s) s.stopped = true end)
+    check(st.pull ~= nil and st.pull.phase == 'back', 'told to stop: it does not go out again')
+
+    p, c, war, st = lost()
+    war.hpp, DID = 39, {}
+    check(turn(p, war, st) and st.pull.phase == 'back' and did('BotMoveTo'), 'hurt on its way out again: home')
+
+    p, c, war, st = lost()
+    pullable.isSpawned = function() return false end
+    check(not turn(p, war, st) and st.pull == nil and c.state == 'idle', 'the monster is gone from the area: the pull is over')
+    pullable.isSpawned = nil
+
+    p, c, war, st = lost()
+    pullable.target, DID = character(INVITED, 'Other', 1), {}
+    check(not turn(p, war, st) and st.pull == nil, 'somebody else took it: the pull is over')
+    pullable.target = nil
+
+    p, c, war, st = lost()
+    FOES, DID = {}, {}
+    turn(p, war, st)
+    FOES = { monster(52, 'Orc', 5, nil) }
+    check(not turn(p, war, st) and st.pull == nil and c.state == 'fighting', 'the camp is attacked while it is out again: it comes to help')
+    FOES = {}
+end
+
 section('U4: the Fight radius')
 do
     local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)

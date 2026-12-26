@@ -3130,6 +3130,32 @@ xi.bots.backStill = function(bot, p, t)
     return t - p.backAt >= R.giveUp
 end
 
+-- (2026-12-26, Discord Jaymz "pullers no longer reclaim lost pulls") its monster gave up on the way home: true, and the pull is
+-- on its way out again (its opener too), as a squad mate puller's (trust_controller.cpp DoCampPullTick, phase 2 back to 1). Not
+-- when it is too hurt, or another monster is on the party around it (that one it brings home), and PULL_AGAIN times a pull at most.
+xi.bots.PULL_AGAIN = 3
+xi.bots.pullAgain = function(bot, leader, mob, p)
+    if p.phase ~= 'back' or mob:isEngaged() or bot:getHPP() < CAMP_PULL_FLEE_HP or (p.again or 0) >= xi.bots.PULL_AGAIN then
+        return false
+    end
+
+    local foes = rawget(_G, 'SquadPartyFoes')
+    if type(foes) == 'function' then
+        local at = bot:getPos()
+        local ok, n = pcall(foes, leader, at.x, at.y, at.z, 20)
+        if ok and type(n) == 'number' and n > 0 then
+            return false
+        end
+    end
+
+    p.again, p.phase = (p.again or 0) + 1, 'go'
+    p.drag, p.backFrom, p.stillFrom, p.replanned = nil, nil, nil, nil
+    p.casts, p.shots, p.provokes, p.tryAt, p.closerTill, p.shotAt = nil, nil, nil, nil, nil, nil
+    print(string.format('[bots] pull: %s lost %s on the way back, %.0f yalms behind; it goes for it again (%d of %d)', bot:getName(),
+        mob:getName(), bot:checkDistance(mob), p.again, xi.bots.PULL_AGAIN))
+    return true
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
@@ -3183,8 +3209,10 @@ local function campPullTurn(bot, st, leader, c)
 
     c.state, c.beatAt = 'pulling', t -- (it is still out: xi.squad.campKeep ends a pull that went silent)
     local mob = GetMobByID(p.mob)
-    if not mob or not mob:isAlive() or t - p.since > CAMP_PULL_GIVE_UP then
-        if mob and mob:isAlive() and p.phase == 'go' then
+    -- (2026-12-26) one that gave up may be gone from the area before the puller is back at it: that pull is over
+    local gone = mob ~= nil and p.again ~= nil and mob:isSpawned() == false
+    if not mob or not mob:isAlive() or gone or t - p.since > CAMP_PULL_GIVE_UP then
+        if mob and mob:isAlive() and not gone and p.phase == 'go' then
             chat(bot, 4, 'cant get to it, coming back')
         end
 
@@ -3192,6 +3220,15 @@ local function campPullTurn(bot, st, leader, c)
         campPullOver(leader, nil, 10)
         BotMoveTo(id, c.x, c.y, c.z)
         return false
+    end
+
+    -- (2026-12-26, Discord Jaymz) lost on the way home: it goes for it again on this same turn. Hurt on that way out: home it goes
+    if st.stopped == nil and mob:isSpawned() ~= false then
+        xi.bots.pullAgain(bot, leader, mob, p)
+    end
+
+    if p.again ~= nil and p.phase == 'go' and bot:getHPP() < CAMP_PULL_FLEE_HP then
+        p.phase = 'back'
     end
 
     if p.phase == 'go' then
