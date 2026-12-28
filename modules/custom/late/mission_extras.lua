@@ -185,8 +185,18 @@ m:addOverride('npcUtil.completeMission', function(player, logId, missionId, para
     return result
 end)
 
+-- Zone 0, where bots pass through on their way, has no item messages: npcUtil.giveItem has nothing to say there and fails.
+local function hasItemText(player)
+    local ID = zones[player:getZoneID()]
+    return ID ~= nil and ID.text ~= nil and ID.text.ITEM_OBTAINED ~= nil and ID.text.ITEM_CANNOT_BE_OBTAINED ~= nil
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     super(player, firstLogin, zoning)
+
+    if not hasItemText(player) then
+        return -- the rewards keep waiting for the next area
+    end
 
     local waiting = player:getCharVar(PENDING)
     if waiting > 0 then
