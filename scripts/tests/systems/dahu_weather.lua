@@ -1,30 +1,46 @@
 -----------------------------------
 -- Dahu (Western Altepa Desert) comes with fire or earth weather, an hour after the area starts or it was last there.
+-- It is Wings of the Goddess content: an older world does not have it.
 -----------------------------------
 describe('Dahu', function()
+    local old = xi.pre(xi.expansion.WOTG)
     ---@type CClientEntityPair
     local player
     ---@type CTestEntity
     local dahu
 
+    local function waitForSpawns(seconds)
+        xi.test.world:skipTime(seconds)
+        xi.test.world:tick(xi.tick.SPAWN)
+    end
+
     before_each(function()
         player = xi.test.world:spawnPlayer({ zone = xi.zone.WESTERN_ALTEPA_DESERT })
-        dahu   = player.entities:get(zones[xi.zone.WESTERN_ALTEPA_DESERT].mob.DAHU)
         player:setWeather(xi.weather.NONE)
-        xi.test.world:skipTime(3660)
-        xi.test.world:tick(xi.tick.SPAWN)
+        if not old then
+            dahu = player.entities:get(zones[xi.zone.WESTERN_ALTEPA_DESERT].mob.DAHU)
+            waitForSpawns(3660)
+        end
     end)
+
+    if old then
+        it('is not there before Wings of the Goddess', function()
+            assert(GetMobByID(zones[xi.zone.WESTERN_ALTEPA_DESERT].mob.DAHU) == nil)
+        end)
+
+        return
+    end
 
     it('stays away in other weather', function()
         dahu.assert.no:isSpawned()
         player:setWeather(xi.weather.RAIN)
-        xi.test.world:tick(xi.tick.SPAWN)
+        waitForSpawns(60)
         dahu.assert.no:isSpawned()
     end)
 
-    it('appears in fire weather and leaves with it', function()
+    it('appears in fire weather, leaves with it, and waits for the next', function()
         player:setWeather(xi.weather.HOT_SPELL)
-        xi.test.world:tick(xi.tick.SPAWN)
+        waitForSpawns(60)
         dahu.assert:isSpawned()
 
         player:setWeather(xi.weather.NONE)
@@ -36,12 +52,11 @@ describe('Dahu', function()
         dahu.assert.no:isSpawned()
 
         -- Its respawn time runs out while the weather stays clear.
-        xi.test.world:skipTime(3660)
-        xi.test.world:tick(xi.tick.SPAWN)
+        waitForSpawns(3660)
         dahu.assert.no:isSpawned()
 
         player:setWeather(xi.weather.DUST_STORM)
-        xi.test.world:tick(xi.tick.SPAWN)
+        waitForSpawns(60)
         dahu.assert:isSpawned()
     end)
 end)
