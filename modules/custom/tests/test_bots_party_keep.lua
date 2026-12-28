@@ -152,7 +152,7 @@ local function character(id, name, isBot, online)
     function e:getPos() return self.pos end
     function e:setPos(x, y, z, rot, zone) self.zone = zone or self.zone end
     function e:isDead() return not self.alive end
-    function e:isInMogHouse() return self.mog == true end
+    function e:inMogHouse() return self.mog == true end
     function e:getBattlefield() return self.battlefield end
     function e:hasStatusEffect(effect) return self.effects[effect] == true end
     function e:getCharVar(key) return self.charVars[key] or 0 end

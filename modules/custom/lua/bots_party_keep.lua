@@ -353,7 +353,7 @@ K.pass = function(player, t)
     end
 
     if p.due ~= nil then
-        local okM, inMog = pcall(player.isInMogHouse, player)
+        local okM, inMog = pcall(player.inMogHouse, player)
         local okB, field = pcall(player.getBattlefield, player)
         local f = form()
         if

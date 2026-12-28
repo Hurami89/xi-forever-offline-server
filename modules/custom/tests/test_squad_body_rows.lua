@@ -236,7 +236,7 @@ do
     BotList = function() return bots end
     local keeper = newOwner(23, 'Keeper')
     keeper.vars[R.BODY_VAR] = 2
-    keeper.isInMogHouse = function() return false end
+    keeper.inMogHouse = function() return false end
     keeper.getPartyWithTrusts = function() return {} end
     keeper.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
     keeper.getZoneID = function() return 100 end

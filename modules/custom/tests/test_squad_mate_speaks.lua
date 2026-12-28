@@ -75,7 +75,7 @@ function you:setLocalVar(k, v) locals[k] = v end
 function you:getZoneID() return 100 end
 function you:getZoneName() return 'West Ronfaure' end
 function you:getGMLevel() return 0 end
-function you:isInMogHouse() return false end
+function you:inMogHouse() return false end
 function you:inMogHouse() return false end
 function you:isAlive() return true end
 function you:isEngaged() return false end

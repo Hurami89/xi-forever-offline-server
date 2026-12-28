@@ -501,7 +501,7 @@ end
 -- a recruit never arrives inside a Mog House
 local function canArrive(owner)
     local ok, inside = pcall(function()
-        return owner:isInMogHouse()
+        return owner:inMogHouse()
     end)
 
     return not (ok and inside)

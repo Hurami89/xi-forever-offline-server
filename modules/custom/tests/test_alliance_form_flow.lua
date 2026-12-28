@@ -472,6 +472,10 @@ local function character(id, name, isBot, online)
         return out
     end
 
+    function e:inMogHouse()
+        return self.inMog == true
+    end
+
     function e:checkSoloPartyAlliance()
         if self.party == nil then
             return 0
@@ -2295,10 +2299,6 @@ do
     local back3 = character(43, 'Quitthree', false)
     back3:setCharVar(F.FORMED_VAR, 1)
     back3.timer = function() end
-    function back3:isInMogHouse()
-        return self.inMog == true
-    end
-
     back3.inMog = true
     quit.recruitsBack(pt2c, back3)
     check(F.places(pt2c[1], back3) == true and back3:getCharVar(F.FORMED_VAR) == 1 and F.restoreDue[back3.id] ~= nil,
@@ -2316,6 +2316,9 @@ do
     end
 
     xi.bots.partyKeep = { waitRunning = function(_, id) return id == pt1c[2].id end }
+    local inside, formedInside = F.start(back3)
+    check(formedInside == false and inside[1]:find('Leave the Mog House first', 1, true) ~= nil and #inside == 1 and F.runs[back3.id] == nil,
+        '(Mog House) form is refused inside, in one line, and nobody is called')
     back3.inMog = false
     ticks(1)
     check(F.runs[back3.id] ~= nil and F.restoreDue[back3.id] == nil and roster[pt1c[1].id].online == true,

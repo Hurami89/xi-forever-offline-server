@@ -231,7 +231,7 @@ do
         for k in pairs(mates) do mates[k] = nil end
         logins, logouts, left = {}, {}, {}
         local who = newPlayer(id, name)
-        who.isInMogHouse = function() return false end
+        who.inMogHouse = function() return false end
         who.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
         who.getZoneID = function() return 100 end
         who.getParty = function() return players end

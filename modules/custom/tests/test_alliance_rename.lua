@@ -82,7 +82,7 @@ local function entity(id, name, job)
     function e:isAlive() return true end
     function e:isDead() return false end
     function e:isEngaged() return false end
-    function e:isInMogHouse() return false end
+    function e:inMogHouse() return false end
     function e:hasStatusEffect() return false end
     function e:hasSpell() return false end
     function e:hasRecast() return false end

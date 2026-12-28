@@ -2959,7 +2959,7 @@ F.tick = function(t)
         local controller = GetPlayerByID(cid)
         if controller ~= nil and now >= due then
             local okM, inMog = pcall(function()
-                return controller:isInMogHouse()
+                return controller:inMogHouse()
             end)
 
             local okB, field = pcall(function()
@@ -3699,6 +3699,8 @@ F.start = function(controller, restoring)
         return { 'A Trust is out. Dismiss it before forming an alliance.' }, false
     elseif controller:hasStatusEffect(xi.effect.LEVEL_SYNC) then
         return { 'Alliance fights run without Level Sync: end it first.' }, false
+    elseif controller:inMogHouse() then
+        return { 'Leave the Mog House first: nobody can come to you there.' }, false
     elseif F.poolBusy(controller) then
         return { F.POOL_LINE }, false
     end

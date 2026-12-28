@@ -346,7 +346,7 @@ P.refusal = function(player)
         return ok and yes == true
     end
 
-    if is(player, 'isInMogHouse') or is(player, 'inMogHouse') then
+    if is(player, 'inMogHouse') then
         return 'Leave the Mog House first: nobody can come to you there.'
     elseif is(player, 'isDead') then
         return 'Not while you are down.'

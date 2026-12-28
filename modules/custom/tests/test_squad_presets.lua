@@ -64,7 +64,7 @@ local function world(mates)
     function p:setLocalVar(k, v) self.lv[k] = v end
     function p:hasStatusEffect() return false end
     function p:isEngaged() return self.fighting == true end
-    function p:isInMogHouse() return self.mh == true end
+    function p:inMogHouse() return self.mh == true end
     function p:timer(ms, fn) TIMERS[#TIMERS + 1] = { ms, fn } end
     function p:hasJobUnlocked() return true end
     function p:hasJob() return true end

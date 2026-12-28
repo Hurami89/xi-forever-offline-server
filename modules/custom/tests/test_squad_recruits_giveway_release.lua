@@ -56,7 +56,7 @@ local function scene(setting, how)
         getGMLevel = function() return how == 'gm' and 5 or 0 end,
         getCharVar = function(_, k) return pv[k] or 0 end, setCharVar = function(_, k, v) pv[k] = v end,
         printToPlayer = function(_, text) told[#told + 1] = text end,
-        getPartyWithTrusts = function() return {} end, isInMogHouse = function() return false end,
+        getPartyWithTrusts = function() return {} end, inMogHouse = function() return false end,
         getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end, getZoneID = function() return 100 end,
     }
     local card = GetSquad(22)[1]

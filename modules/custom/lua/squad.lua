@@ -10332,6 +10332,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         if arg1 == nil or string.lower(arg1) == 'all' then
+            -- (2026-12-28) said once, not once for each squadmate
+            if player:inMogHouse() then
+                say(player, 'A squadmate cannot be called inside a Mog House.')
+                return
+            end
+
             -- One at a time, a moment apart. Several characters appearing in the very same instant can leave the last ones undressed.
             -- (2026-11-27, seven mates to keep) only as many as the party has room for, in your order; the mates already
             -- with you are skipped, and the ones left at home are named once (it used to say "Your party is full." for each).
