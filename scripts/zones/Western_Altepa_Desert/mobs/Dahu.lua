@@ -7,6 +7,8 @@
 local entity = {}
 
 entity.onMobInitialize = function(mob)
+    mob:setRespawnTime(3600) -- A mob that starts without a respawn time is never on the respawn list, so the weather alone would not bring it.
+
     mob:setMobMod(xi.mobMod.ADD_EFFECT, 1)
 
     mob:addListener('WEATHER_CHANGE', 'DAHU_WEATHER_CHANGE', function(mobArg, weather, element)
