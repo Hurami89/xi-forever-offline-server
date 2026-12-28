@@ -34,5 +34,14 @@ describe('Dahu', function()
         end
 
         dahu.assert.no:isSpawned()
+
+        -- Its respawn time runs out while the weather stays clear.
+        xi.test.world:skipTime(3660)
+        xi.test.world:tick(xi.tick.SPAWN)
+        dahu.assert.no:isSpawned()
+
+        player:setWeather(xi.weather.DUST_STORM)
+        xi.test.world:tick(xi.tick.SPAWN)
+        dahu.assert:isSpawned()
     end)
 end)

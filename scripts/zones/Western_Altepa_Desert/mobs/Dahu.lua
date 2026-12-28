@@ -29,6 +29,19 @@ entity.onMobInitialize = function(mob)
     end)
 end
 
+entity.onMobSpawnCheck = function(mob)
+    -- Its respawn time can run out in other weather: only fire or earth weather brings it.
+    local weatherElement = xi.data.element.getWeatherElement(mob:getZone():getWeather())
+    if
+        weatherElement == xi.element.FIRE or
+        weatherElement == xi.element.EARTH
+    then
+        return 0
+    end
+
+    return 1
+end
+
 entity.onMobSpawn = function(mob)
     mob:addImmunity(xi.immunity.LIGHT_SLEEP)
     mob:addImmunity(xi.immunity.DARK_SLEEP)
