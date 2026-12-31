@@ -60,6 +60,12 @@ enum Gate : uint32_t
     Kiting      = 8,
 };
 
+// (2026-12-31) on each member: the active tank it heals, the HP percent the plan names for that tank and this healer (0: its own rule
+// decides) and whether the plan says Regen. Written by modules/custom/lua/alliance_support.lua alone (V.publish)
+inline constexpr const char* VarHealTank  = "ALLY_HEAL_TANK";
+inline constexpr const char* VarHealHpp   = "ALLY_HEAL_HPP";
+inline constexpr const char* VarHealRegen = "ALLY_HEAL_REGEN";
+
 // the scope of a party target: whom "Party", "Tank", "Fallen party member" ... may mean
 enum class Scope : uint8_t
 {

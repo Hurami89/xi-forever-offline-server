@@ -139,6 +139,9 @@ local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke =
 -- (2026-12-30, cap thren1) v = threnweak: the Threnody of the enemy's weakest element, on that enemy, without a NAME
 ACTIONS.v = 'threnweak'
 ACTION_CODE.threnweak = 'v'
+-- (2026-12-31, cap plansup1) m = plansongs, o = planrolls: the songs / rolls the plan names for the member's party, on itself, without a NAME
+ACTIONS.m, ACTIONS.o = 'plansongs', 'planrolls'
+ACTION_CODE.plansongs, ACTION_CODE.planrolls = 'm', 'o'
 local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true, keepbuffs = true, weaken = true, curagafit = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
@@ -222,6 +225,8 @@ end
 --   ENEMY_FAMILY  "GOBLIN"                     <-> { family = 'GOBLIN' }
 --   PARTY_COUNT   "AT_LEAST.2" / "AT_LEAST.2.ASLEEP"   <-> { cmp = 'AT_LEAST', count = 2, status = 'ASLEEP' }
 --   ENEMY_COUNT   "AT_LEAST.3" / "AT_LEAST.3.30" / "AT_LEAST.3.30.10"  <-> { cmp, count, hp_above = 30, radius = 10 }
+--   MAIN_JOB_IN / SUB_JOB_IN  "J2080" <-> { jobs = { 'PLD', 'NIN' } }  (2026-12-31, cap jobcond1) "J" and the jobs' bits (1 << job
+--                 id, WAR 1 ... RUN 22) in capital hexadecimal without leading zeros: 2 to 7 characters whatever is ticked
 -- decodeCount returns nil for any other condition (the value is then left as it is), and the raw text for a value it
 -- cannot read (the Rule Set check then refuses it with a clear reason).
 function G.decodeCount(name, raw)
@@ -236,6 +241,10 @@ function G.decodeCount(name, raw)
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { ecosystem = raw } or raw
     elseif name == 'IMMUNE_TO' or name == 'NOT_IMMUNE_TO' then -- (2026-12-03) "SLOW" <-> { immunity = 'SLOW' }
         return string.match(raw, '^[A-Z][A-Z0-9_]*$') and { immunity = raw } or raw
+    elseif name == 'MAIN_JOB_IN' or name == 'SUB_JOB_IN' then -- (2026-12-31) "J2080" <-> { jobs = { 'PLD', 'NIN' } }
+        local hex = string.match(raw, '^J([1-9A-F][0-9A-F]*)$')
+        local R = hex ~= nil and #hex <= 6 and rulesets() or nil
+        return R ~= nil and type(R.jobsOfMask) == 'function' and R.jobsOfMask(tonumber(hex, 16)) or raw
     elseif name == 'PARTY_COUNT' then
         local cmp, n, status = string.match(raw, '^([A-Z_]+)%.(%d+)%.?([A-Z0-9_]*)$')
         if cmp == nil then
@@ -297,6 +306,12 @@ function G.encodeCount(v)
         end
 
         return word(v.immunity) and v.immunity or nil
+    end
+
+    if v.jobs ~= nil then -- (2026-12-31) MAIN_JOB_IN / SUB_JOB_IN; nil for jobs in a form the set's check refuses
+        local R = rulesets()
+        local mask = R ~= nil and type(R.jobsMask) == 'function' and R.jobsMask(v) or nil
+        return mask and string.format('J%X', mask) or nil
     end
 
     if v.ecosystem ~= nil then
@@ -655,7 +670,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x, k, u, d, l, q, y or v'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x, k, u, d, l, q, y, v, m or o'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -963,8 +978,8 @@ function G.encodeRule(rule, index)
             end
 
             return string.format('%s.%d', v.mod, v.below)
-        elseif type(v) == 'table' and (v.family ~= nil or v.ecosystem ~= nil or v.immunity ~= nil or v.cmp ~= nil or v.count ~= nil) then
-            return G.encodeCount(v) -- (version 11) ENEMY_FAMILY / PARTY_COUNT / ENEMY_COUNT; nil = not carried
+        elseif type(v) == 'table' and (v.family ~= nil or v.ecosystem ~= nil or v.immunity ~= nil or v.jobs ~= nil or v.cmp ~= nil or v.count ~= nil) then
+            return G.encodeCount(v) -- (version 11) ENEMY_FAMILY / PARTY_COUNT / ENEMY_COUNT; (2026-12-31) MAIN_JOB_IN / SUB_JOB_IN; nil = not carried
         elseif type(v) == 'table' and word(v.effect) and whole(v.tier) and v.tier >= 1 then
             -- (version 8) { effect = 'MARCH', tier = 2 } -> "MARCH.2" (STATUS / NOT_STATUS); any other key: not carried
             for key in pairs(v) do
@@ -2193,6 +2208,18 @@ function G.capsMore2()
         words[#words + 1] = 'scpartner1'
     end
 
+    -- (2026-12-31, Discord blitz) jobcond1: the conditions MAIN_JOB_IN / SUB_JOB_IN (value "J" and the jobs' bits: G.decodeCount),
+    -- with the map server that has them. Not in the lists of cat / catm: the editor that knows the word adds them itself
+    if R ~= nil and type(R.jobCondReady) == 'function' and R.jobCondReady() and ai ~= nil and ai.c ~= nil and ai.c.MAIN_JOB_IN ~= nil then
+        words[#words + 1] = 'jobcond1'
+    end
+
+    -- (2026-12-31, Discord blitz) plansup1: the target ACTIVE_TANK, the conditions PLAN_HP_LT (r:1:100) and PLAN_REGEN (n), the actions
+    -- "plansongs" and "planrolls" (kinds m and o). Not in the lists of cat / catm either: the editor adds them itself
+    if R ~= nil and type(R.planReady) == 'function' and R.planReady() and ai ~= nil and ai.t ~= nil and ai.t.ACTIVE_TANK ~= nil then
+        words[#words + 1] = 'plansup1'
+    end
+
     -- (2026-12-31, the owner) namesubj1: one named member of the squad as a condition's subject ("MPP_LT.N-KUPIPI",
     -- ".N-YOU" = the player; squad_rulesets.lua R.memberOf), with the map server that has it
     if R ~= nil and type(R.memberSubjectReady) == 'function' and R.memberSubjectReady() and R.subjectReady() then
@@ -2795,6 +2822,8 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (R.ALLY_STOCK_NAMES ~= nil and R.ALLY_STOCK_NAMES[name] and not (withAlly2 and R.allyStockReady ~= nil and R.allyStockReady()))
             or (R.ALLY_HATE_NAMES ~= nil and R.ALLY_HATE_NAMES[name] and not (withAllyHate and R.allyHateReady ~= nil and R.allyHateReady()))
             or (R.MAIN_TANK_NAMES ~= nil and R.MAIN_TANK_NAMES[name] and not (withMainTank and R.mainTankReady ~= nil and R.mainTankReady()))
+            -- (2026-12-31) never listed: the word plansup1 says they are here
+            or (R.PLAN_COND_NAMES ~= nil and R.PLAN_COND_NAMES[name])
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
             -- (2026-12-16) "Ability ready": with an editor of the name conditions (0.4.40+) and this map server
             or (name == 'JA_READY' and not (withName and R.jaReadyReady ~= nil and R.jaReadyReady()))
@@ -2846,6 +2875,8 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
         end
+        -- (2026-12-31) 'jobs' (MAIN_JOB_IN / SUB_JOB_IN) is never listed: an older editor does not know that kind of value. The
+        -- word jobcond1 says they are here
     end
 
     table.sort(lists.c)

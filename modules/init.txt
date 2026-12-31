@@ -368,6 +368,8 @@ custom/lua/alliance_calls.lua
 custom/lua/alliance_stand.lua
 custom/lua/alliance_plans.lua
 custom/lua/alliance_members.lua
+# (2026-12-31, Discord blitz) what the plan says about healing the tank and each party's songs and rolls (Plan > Support)
+custom/lua/alliance_support.lua
 # the session record (!squad record on): one file per session in server/log/alliance-record (alliance_record.lua)
 custom/lua/alliance_record.lua
 custom/lua/alliance_entry.lua

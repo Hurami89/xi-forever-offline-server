@@ -38,12 +38,14 @@ local ah = readAll(SERVER .. '/src/map/ai/helpers/squad_alliance.h')
 -- 91 and 18
 local ALLY_CONDS = { RULE_SCOPE = 150, TACTIC_IN = 151, TACTIC_NOT = 152, IN_TURN = 153, FREE_TWO_HOUR = 154, ENEMY_WATCH = 155,
                      ENEMY_EFFECTS = 156, ENEMY_KILL_NEXT = 157, NOT_FOUGHT = 158, READYING_MS_AOE = 159, CASTING_MA_AOE = 160,
-                     HATE_LT_TANK = 161, MAIN_TANK_NOT_ON = 162 }
+                     HATE_LT_TANK = 161, MAIN_TANK_NOT_ON = 162,
+                     PLAN_HP_LT = 163, PLAN_REGEN = 164 }
 for name, number in pairs(ALLY_CONDS) do
     check(ai.c[name] == number, 'gambits.lua ai.c.' .. name)
     check(gh:match(name .. '%s*=%s*(%d+),') == tostring(number), 'gambits_container.h G_CONDITION::' .. name)
 end
 check(ai.t.MAIN_TANK == 40 and ai.t.OFF_TANK == 41, 'gambits.lua: the targets MAIN_TANK and OFF_TANK')
+check(ai.t.ACTIVE_TANK == 42 and gh:match('ACTIVE_TANK%s*=%s*(%d+),') == '42', 'the target ACTIVE_TANK (2026-12-31), the same number')
 check(gh:match('MAIN_TANK%s*=%s*(%d+),') == '40' and gh:match('OFF_TANK%s*=%s*(%d+),') == '41', 'gambits_container.h: the same numbers')
 -- the alliance work's ids are in its blocks, and nothing else is (an upstream id may be anything outside them)
 for name, number in pairs(ai.c) do
@@ -53,7 +55,7 @@ for name, number in pairs(ai.c) do
 end
 for name, number in pairs(ai.t) do
     if type(number) == 'number' then
-        check((number >= 40 and number <= 49) == (name == 'MAIN_TANK' or name == 'OFF_TANK'), string.format('target %s = %d: the block', name, number))
+        check((number >= 40 and number <= 49) == (name == 'MAIN_TANK' or name == 'OFF_TANK' or name == 'ACTIVE_TANK'), string.format('target %s = %d: the block', name, number))
         check(number < 64, string.format('target %s = %d: below 64 (AddGambit reads the bits above as role filters)', name, number))
     end
 end
@@ -103,7 +105,7 @@ check(has(gc, 'case G_CONDITION::HATE_LT_TANK:') and has(gc, 'squad::alliance::H
 check(has(gc, 'case G_CONDITION::NOT_FOUGHT:') and has(gc, 'squad::alliance::NotFought(SomebodyFights(triggerTarget), KillTarget(ReadAlly()) == triggerTarget)'),
       'NOT_FOUGHT is SomebodyFights (a monster somebody attacks is never slept) and not the kill target')
 check(has(gc, 'squad::alliance::IsAreaMove(PSkill->getAoe())'), 'READYING_MS_AOE reads the area of the loaded mob skill data')
-check(has(gc, 'if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally))'),
+check(has(gc, 'if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally, gambit.gear_set != 0))'),
       'SpellBlocked: an area sleep on an add that would reach the fight is held (the safety the old sleep duty had)')
 check(has(gc, 'potentialTargets = KeepAsleepAdd(reachYalms, ally);'), '"keep asleep <t>": the target of a sleep row on adds')
 -- (2026-12-14) the hidden target overrides are named in the rule's status ("used 3 s ago on Fafnir (kill order)")

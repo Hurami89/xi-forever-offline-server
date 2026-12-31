@@ -3045,6 +3045,10 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadThrenodyEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadRoleSubjectEngine", []() -> int32 { return 1; });
         ::lua.set_function("SquadScPartnerEngine", []() -> int32 { return 1; });
+        // (2026-12-31, Discord blitz) the conditions MAIN_JOB_IN / SUB_JOB_IN: one of the ticked jobs (gambits_container.h)
+        ::lua.set_function("SquadJobCondEngine", []() -> int32 { return 1; });
+        // (2026-12-31, Discord blitz) the target ACTIVE_TANK and the conditions PLAN_HP_LT / PLAN_REGEN (gambits_container.h)
+        ::lua.set_function("SquadPlanSupportEngine", []() -> int32 { return 1; });
         // (2026-12-17) a member that rests runs its rules too (gambit_char_controller.cpp; bots.lua xi.bots.restRules)
         ::lua.set_function("SquadRestRulesEngine", []() -> int32 { return 1; });
         // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the

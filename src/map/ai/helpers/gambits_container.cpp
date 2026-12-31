@@ -306,7 +306,8 @@ static_assert(gambits::support::TargetSelf == static_cast<uint16_t>(G_TARGET::SE
               gambits::support::TargetPartyFallen == static_cast<uint16_t>(G_TARGET::PARTY_FALLEN) &&
               gambits::support::TargetEnemyAdd == static_cast<uint16_t>(G_TARGET::ENEMY_ADD) &&
               gambits::support::TargetMainTank == static_cast<uint16_t>(G_TARGET::MAIN_TANK) &&
-              gambits::support::TargetOffTank == static_cast<uint16_t>(G_TARGET::OFF_TANK));
+              gambits::support::TargetOffTank == static_cast<uint16_t>(G_TARGET::OFF_TANK) &&
+              gambits::support::TargetActiveTank == static_cast<uint16_t>(G_TARGET::ACTIVE_TANK));
 // (alliances) squad_reaction.h IsReactionCondition names these by number
 static_assert(squad::reaction::IsReactionCondition(static_cast<uint16_t>(G_CONDITION::ENEMY_WATCH)) &&
               squad::reaction::IsReactionCondition(static_cast<uint16_t>(G_CONDITION::READYING_MS_AOE)) &&
@@ -2000,7 +2001,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 });
             // clang-format on
         }
-        else if (targetType == G_TARGET::MAIN_TANK || targetType == G_TARGET::OFF_TANK)
+        else if (targetType == G_TARGET::MAIN_TANK || targetType == G_TARGET::OFF_TANK || targetType == G_TARGET::ACTIVE_TANK)
         {
             // XI: Forever Offline (alliances, 2026-12-13): from the tanks role (ALLY_TANK on the members: the lowest place
             // alive is the main tank, the others are off tanks in their order). With no tanks role: Main tank = the members
@@ -2008,6 +2009,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             // (2026-12-17) on the monster the player holds himself with the role Tank, he is the Main tank, and they are all off tanks
             const uint32 mainPlace  = MainTankPlace();
             const uint32 activeTank = ActiveTank(POwner->GetBattleTarget());
+            // (2026-12-31) Active tank: the one this member was told, 0 = nobody (the main tank then)
+            const uint32 healTank = targetType == G_TARGET::ACTIVE_TANK ? POwner->GetLocalVar(al::VarHealTank) : 0;
             forMembers([&](CBattleEntity* PMember)
                        {
                            if (!isValidMember(target, PMember))
@@ -2021,6 +2024,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                                if (targetType == G_TARGET::OFF_TANK)
                                {
                                    return al::IsOffTank(activeTank, PMember->id, mainPlace, place);
+                               }
+
+                               if (healTank != 0)
+                               {
+                                   return PMember->id == healTank;
                                }
 
                                return IsMainTank(PMember, mainPlace, activeTank);
@@ -2156,6 +2164,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         {
             std::ranges::stable_partition(potentialTargets, [](const CBattleEntity* PMember)
                                           { return PMember != nullptr && PMember->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Doom); });
+        }
+
+        // (2026-12-31, Discord blitz: 10 of 180 sleeps were Sleepga) an area sleep takes the add whose area covers the most, and
+        // passes over one whose area would reach the fight; before, the rule stopped at the nearest add. Not for "keep asleep <t>"
+        if (gambit.target_selector == G_TARGET::ENEMY_ADD && !byKeepAsleep && potentialTargets.size() > 1 && !gambit.actions.empty() &&
+            gambit.actions.front().reaction == G_REACTION::MA)
+        {
+            OrderForAreaSleep(potentialTargets, RuleSpellSample(gambit.actions.front()), ally, gambit.gear_set != 0);
         }
 
         // For each potential target, check if the predicates resolves
@@ -3505,6 +3521,18 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(triggerTarget->GetHPP() >= predicate.condition_arg);
                 continue;
             }
+            case G_CONDITION::PLAN_HP_LT:
+            {
+                // XI: Forever Offline (2026-12-31): the plan's number for this healer and the active tank, else the rule's own
+                const uint32 told = POwner->GetLocalVar(squad::alliance::VarHealHpp);
+                predicateResults.push_back(triggerTarget->GetHPP() < (told != 0 ? told : predicate.condition_arg));
+                continue;
+            }
+            case G_CONDITION::PLAN_REGEN:
+            {
+                predicateResults.push_back(POwner->GetLocalVar(squad::alliance::VarHealRegen) != 0);
+                continue;
+            }
             case G_CONDITION::MPP_LT:
             {
                 predicateResults.push_back(triggerTarget->GetMPP() < predicate.condition_arg);
@@ -3589,6 +3617,15 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const auto* PAbility = predicate.condition_arg != 0 ? ability::GetAbility(static_cast<xi::JobAbility>(predicate.condition_arg)) : nullptr;
                 predicateResults.push_back(PAbility != nullptr && POwner->PRecastContainer != nullptr &&
                                            !m_Host->IsAbilityOnRecast(const_cast<CAbility*>(PAbility)));
+                continue;
+            }
+            case G_CONDITION::MAIN_JOB_IN:
+            case G_CONDITION::SUB_JOB_IN:
+            {
+                // XI: Forever Offline (2026-12-31) one of the ticked jobs (a bit per job id). Members only; no support job: false
+                const bool member = triggerTarget->objtype == TYPE_PC || triggerTarget->objtype == TYPE_TRUST;
+                const auto job    = static_cast<uint32>(predicate.condition == G_CONDITION::MAIN_JOB_IN ? triggerTarget->GetMJob() : triggerTarget->GetSJob());
+                predicateResults.push_back(member && job > 0 && job < 32 && (predicate.condition_arg & (1U << job)) != 0);
                 continue;
             }
             case G_CONDITION::HAS_MP:
@@ -7638,7 +7675,7 @@ auto CGambitsContainer::SpellBlocked(const Gambit_t& gambit, CSpell* PSpell, CBa
     }
 
     // (2026-12-14) an area sleep on an add that would also reach the fight (AreaSleepBlocked)
-    if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally))
+    if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally, gambit.gear_set != 0))
     {
         return note::Reason::Asleep;
     }
@@ -8151,9 +8188,8 @@ void CGambitsContainer::ClaimTurn(const Gambit_t& gambit, CBattleEntity* target)
 // reach the kill target, the monster the member or its player fights, or any monster somebody of the alliance fights: it would
 // put the fight to sleep. Only where sleep safety applies (an alliance, a kill order, the sleep duty): a player's own rule in a
 // single party is as before.
-auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally) const -> bool
+auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, const bool swaps) const -> bool
 {
-    namespace al = squad::alliance;
     if (PSpell == nullptr || target == nullptr || target->objtype != TYPE_MOB || !IsRealAreaSpell(PSpell) || !IsSleepSpell(PSpell))
     {
         return false;
@@ -8164,10 +8200,97 @@ auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* ta
         return false;
     }
 
-    // (a Bard's string instrument widens an area song up to twice its radius, magic_aoe.lua: the worst case is checked)
-    const bool  song    = PSpell->getSpellGroup() == xi::SpellGroup::Song && POwner->GetMJob() == xi::Job::BRD;
-    const float radius  = PSpell->getRadius() * (song ? 2.0f : 1.0f);
-    const auto  kind    = SleepKindOf(PSpell);
+    return AreaSleepHitsFight(PSpell, target, ally, AreaSleepRadius(PSpell, swaps));
+}
+
+// How far an area sleep spreads from its target. A Bard's string instrument widens an area song up to twice (magic_aoe.lua
+// calculateSongRadius, which is asked). A rule that names a gear set may bring another instrument: the worst case is taken.
+auto CGambitsContainer::AreaSleepRadius(CSpell* PSpell, const bool swaps) const -> float
+{
+    if (PSpell->getSpellGroup() != xi::SpellGroup::Song || POwner->GetMJob() != xi::Job::BRD)
+    {
+        return PSpell->getRadius();
+    }
+
+    if (swaps)
+    {
+        return PSpell->getRadius() * 2.0f;
+    }
+
+    return std::max(PSpell->getRadius(), luautils::callGlobal<float>("xi.combat.magicAoE.calculateSongRadius", static_cast<CBattleEntity*>(POwner), PSpell));
+}
+
+// How many monsters an area sleep on this add would put to sleep: the add itself and the awake ones around it that nobody
+// fights, without those this kind of sleep never lands on.
+auto CGambitsContainer::AreaSleepCovers(CSpell* PSpell, CBattleEntity* target, const float radius) -> uint32
+{
+    const auto kind  = SleepKindOf(PSpell);
+    uint32     count = 0;
+    for (auto* PFoe : Foes(target->loc.p, radius + 5.0f))
+    {
+        if (PFoe == nullptr || PFoe->isDead() || (PFoe != target && (IsAsleep(PFoe) || SomebodyFights(PFoe))) ||
+            distance(target->loc.p, PFoe->loc.p) > radius + PFoe->modelHitboxSize || SleepNeverLands(PFoe, kind))
+        {
+            continue;
+        }
+
+        ++count;
+    }
+
+    return count;
+}
+
+// The adds as an area sleep takes them: the one that covers the most first, the nearest first among equals (their order so far).
+// One whose area would reach a fight comes after all the others, and is left out where sleep safety applies (AreaSleepBlocked)
+// as long as another add is left; with none left the rule says why it waits, and the next rule may use a single sleep.
+void CGambitsContainer::OrderForAreaSleep(std::vector<CBattleEntity*>& adds, CSpell* PSpell, const AllyState& ally, const bool swaps)
+{
+    if (PSpell == nullptr || !IsRealAreaSpell(PSpell) || !IsSleepSpell(PSpell))
+    {
+        return;
+    }
+
+    struct Option
+    {
+        CBattleEntity* PFoe;
+        bool           hitsFight;
+        uint32         covers;
+    };
+
+    const float         radius = AreaSleepRadius(PSpell, swaps);
+    std::vector<Option> options;
+    options.reserve(adds.size());
+    for (auto* PFoe : adds)
+    {
+        if (PFoe != nullptr)
+        {
+            options.push_back({ PFoe, AreaSleepHitsFight(PSpell, PFoe, ally, radius), AreaSleepCovers(PSpell, PFoe, radius) });
+        }
+    }
+
+    std::ranges::stable_sort(options, [](const Option& a, const Option& b)
+                             {
+                                 return a.hitsFight != b.hitsFight ? !a.hitsFight : a.covers > b.covers;
+                             });
+
+    const bool guarded = ally.party != 0 || ally.kill != 0 || ally.sleep != 0;
+    if (guarded && !options.empty() && !options.front().hitsFight)
+    {
+        std::erase_if(options, [](const Option& option) { return option.hitsFight; });
+    }
+
+    adds.clear();
+    for (const auto& option : options)
+    {
+        adds.push_back(option.PFoe);
+    }
+}
+
+// Whether the area of a sleep on this add would reach the kill target or any monster of a fight that can fall asleep.
+auto CGambitsContainer::AreaSleepHitsFight(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, const float radius) const -> bool
+{
+    namespace al = squad::alliance;
+    const auto kind = SleepKindOf(PSpell);
     // Guard every active fight unless this kind of sleep cannot land there.
     const auto closeTo = [&](CBattleEntity* POther)
     {

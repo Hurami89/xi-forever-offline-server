@@ -85,6 +85,9 @@ enum class G_TARGET : uint16
     // AddGambit reads the bits above it as role filters.
     MAIN_TANK = 40,
     OFF_TANK  = 41,
+    // XI: Forever Offline (2026-12-31, Discord blitz): the tank the monster is really on, as modules/custom/lua/alliance_support.lua
+    // told this member (its local var ALLY_HEAL_TANK); when it was told nobody, as MAIN_TANK
+    ACTIVE_TANK = 42,
 };
 
 enum class G_LOGIC : uint16
@@ -258,6 +261,10 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (2026-12-16, Discord mark devlin: "a condition to delay the weapon skill until SATA is ready") the
     // opposite of JA_ON_COOLDOWN: that ability's recast is not running (the same check, IsAbilityOnRecast); condition_arg = its id
     JA_READY = 91,
+    // XI: Forever Offline (2026-12-31, Discord blitz: "lowest HP among the NIN and DRK tanks") the subject's main / support job is
+    // one of these; condition_arg = a bit per job (1 << job id). Players and squad mates only: false for a monster or a pet.
+    MAIN_JOB_IN = 92,
+    SUB_JOB_IN  = 93,
     // XI: Forever Offline (alliances). Conditions 150 to 179 are reserved for the alliance work; upstream keeps counting up
     // from 91. The numbers travel only inside the server (Lua ai.c -> addGambit); Rule Sets, share codes and the editor
     // protocol carry the names.
@@ -297,6 +304,12 @@ enum class G_CONDITION : uint16
     // MAIN_TANK means fights this member's enemy (as for ENEMY_FAMILY), or the member is the main tank itself. The Stock
     // Alliance sets' Provoke, Flash and Shield Bash rows carry it. False with no enemy.
     MAIN_TANK_NOT_ON = 162,
+    // XI: Forever Offline (2026-12-31, Discord blitz; alliance_support.lua V.publish) what the plan in use says about healing the
+    // active tank, for this healer (its local vars ALLY_HEAL_HPP and ALLY_HEAL_REGEN):
+    //   PLAN_HP_LT  the target's HP percent is below the plan's number; below condition_arg when the plan has none (0)
+    //   PLAN_REGEN  the plan's row for that tank says Regen
+    PLAN_HP_LT = 163,
+    PLAN_REGEN = 164,
     // XI: Forever Offline (2026-12-27, the optional jobs; from 180: clear of the alliance block and of upstream's own count)
     // The subject's pet (a Geomancer's luopan) stands farther than N yalms from the enemy the subject fights; false without
     // a pet or an enemy. The subject has no rune against the element its enemy last cast; false until it has cast one.
@@ -723,7 +736,13 @@ private:
     auto WeaponSkillHeld(const CWeaponSkill* PWeaponSkill, CBattleEntity* target) -> bool;
     auto CanReachMember(const CSpell* PSpell, const CBattleEntity* target) const -> bool;
     auto SpellBlocked(const Gambit_t& gambit, CSpell* PSpell, CBattleEntity* target, const AllyState& ally) -> std::optional<note::Reason>;
-    auto AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally) const -> bool; // an area sleep on an add
+    auto AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, bool swaps) const -> bool; // an area sleep on an add
+    // (2026-12-31) its area would reach a fight / how many awake adds nobody fights it covers / how far it spreads (swaps: the
+    // rule names a gear set, which may bring another instrument) / the adds in the order an area sleep takes them
+    auto AreaSleepHitsFight(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, float radius) const -> bool;
+    auto AreaSleepCovers(CSpell* PSpell, CBattleEntity* target, float radius) -> uint32;
+    auto AreaSleepRadius(CSpell* PSpell, bool swaps) const -> float;
+    void OrderForAreaSleep(std::vector<CBattleEntity*>& adds, CSpell* PSpell, const AllyState& ally, bool swaps);
     auto KeepAsleepAdd(float reach, const AllyState& ally) -> std::vector<CBattleEntity*>;                   // "keep asleep <t>": that add, or none
     auto MainTankPlace() const -> uint32; // the lowest ALLY_TANK alive in the alliance, 0 = none
     // whom the target MAIN_TANK means, and those members in the whole alliance (the condition HATE_LT_TANK)

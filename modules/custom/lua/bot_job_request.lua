@@ -741,9 +741,21 @@ local function recordRequest(player, bot, main, sub)
     return true, 'queued', { string.format('%s will change to %s the next time it is in a town (its squad record says %s now).', bot:getName(), want, want) }, now
 end
 
--- player asks bot for main/sub. Returns ok, code, { lines }, jobs. code: 'done' | 'queued' | a refusal code. jobs:
--- { main, sub } it has (or will have) after the request, for the member's answer; for 'locked' also { job, why }
-function api.request(player, bot, main, sub)
+-- (2026-12-31, Discord JustiaTIA: "restore previous bot jobs") the plan in use of the player remembers the job he asked a bot
+-- player for (alliance_members.lua S.botAsked, plan.botJobs) and asks it again when the bot is with him again. main nil: he gave
+-- the job back, so nothing is remembered
+local function remember(player, bot, main, sub)
+    local settings = type(rawget(xi, 'alliance')) == 'table' and rawget(xi.alliance, 'memberSettings') or nil
+    if player ~= nil and type(settings) == 'table' and type(settings.botAsked) == 'function' then
+        local ok, err = pcall(settings.botAsked, player, bot, main, sub)
+        if not ok then
+            print(string.format('[BotJob] the plan could not note the job of %s: %s', bot:getName(), tostring(err)))
+        end
+    end
+end
+
+-- again: the plan asks for the job it remembers (never a trip to town for it: in the field it waits for the next town)
+local function requestNow(player, bot, main, sub, again)
     if ownerChoosesJobs(bot) then
         return recordRequest(player, bot, main, sub)
     end
@@ -767,7 +779,7 @@ function api.request(player, bot, main, sub)
             { main = main, sub = useSub }
     end
 
-    if api.needsTrip(player, bot) then
+    if not again and api.needsTrip(player, bot) then
         pending[bot:getID()] = { kind = 'change', playerId = player:getID(), playerName = player:getName(), main = main, sub = useSub, at = os.time(), trip = true }
         local want = string.format('%s%s', NAMES[main], useSub ~= 0 and string.format('/%s', NAMES[useSub]) or '')
         print(string.format('[BotJob] %s: going to town to change to %s for %s (back in %d s)', bot:getName(), want, player:getName(), api.tripSeconds()))
@@ -789,6 +801,18 @@ function api.request(player, bot, main, sub)
     return ok, ok and 'done' or 'failed', lines, { main = bot:getMainJob(), sub = bot:getSubJob() }
 end
 
+-- player asks bot for main/sub. Returns ok, code, { lines }, jobs. code: 'done' | 'queued' | a refusal code. jobs:
+-- { main, sub } it has (or will have) after the request, for the member's answer; for 'locked' also { job, why }
+function api.request(player, bot, main, sub, again)
+    local ok, code, lines, jobsNow = requestNow(player, bot, main, sub, again)
+    -- (the job it has already is a wish too: the bot may go to another one later)
+    if not again and (ok or code == 'already') and not ownerChoosesJobs(bot) then
+        remember(player, bot, main, jobsNow ~= nil and jobsNow.sub or sub or bot:getSubJob())
+    end
+
+    return ok, code, lines, jobsNow
+end
+
 -- (kept for callers of the first version) change now, same rules
 function api.change(player, bot, main, sub)
     local ok, _, lines = api.request(player, bot, main, sub)
@@ -802,6 +826,10 @@ end
 
 -- back to the jobs it had. Returns ok, code ('done' | 'queued' | 'notheld' | busy codes), text
 function api.release(bot, player)
+    if not ownerChoosesJobs(bot) then
+        remember(player, bot, nil)
+    end
+
     if not api.isHeld(bot) then
         return false, 'notheld', string.format('%s is not holding a job for you.', bot:getName())
     end
@@ -835,6 +863,10 @@ end
 -- drop a queued change; true if there was one
 function api.cancel(bot)
     local had = pending[bot:getID()] ~= nil
+    if had and pending[bot:getID()].kind == 'change' and GetPlayerByID ~= nil then
+        remember(GetPlayerByID(pending[bot:getID()].playerId), bot, nil)
+    end
+
     pending[bot:getID()] = nil
     return had
 end
@@ -848,6 +880,7 @@ api.onQueuedDone = nil
 
 -- queued changes: carried out once the bot stands where it may change (checked every few seconds)
 local nextSweep = 0
+local nextRecall = 0 -- (every 20 s: the jobs the plans in use remember; alliance_members.lua S.askBotsAgain)
 local nextHoldScan = 0 -- (every 60 s: holds of bots in their holder's party are refreshed; review 2026-12-01)
 local function sweep()
     local t = os.time()
@@ -856,6 +889,17 @@ local function sweep()
     end
 
     nextSweep = t + 2
+    if t >= nextRecall then
+        nextRecall = t + 20
+        local settings = type(rawget(xi, 'alliance')) == 'table' and rawget(xi.alliance, 'memberSettings') or nil
+        if type(settings) == 'table' and type(settings.askBotsAgain) == 'function' then
+            local okA, errA = pcall(settings.askBotsAgain)
+            if not okA then
+                print(string.format('[BotJob] the jobs the plans remember: %s', tostring(errA)))
+            end
+        end
+    end
+
     if t >= (nextHoldScan or 0) and type(BotList) == 'function' then
         nextHoldScan = t + 60
         local okL, list = pcall(BotList)

@@ -520,6 +520,14 @@ function M.settingsKey(leader, bot)
         parts[#parts + 1] = tostring(xi.squad.settingNow(leader, bot, key) or '-')
     end
 
+    -- (2026-12-31) the plan's songs and rolls of its party, for a Bard or a Corsair (alliance_support.lua: its rules "Songs / Rolls
+    -- from the plan" are written out when they go in)
+    local ally = rawget(xi, 'alliance')
+    local support = type(ally) == 'table' and rawget(ally, 'support') or nil
+    if type(support) == 'table' and type(support.key) == 'function' then
+        parts[#parts + 1] = support.key(leader, bot)
+    end
+
     if soloWhiteMage(bot, leader) then
         parts[#parts + 1] = 'solo'
     end

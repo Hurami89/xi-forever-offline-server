@@ -76,6 +76,8 @@
 --   tactics      { [name] = { about, on = { calls }, pin = true | nil } }                                     (pin: S4)
 --   camp         the camp's pulling settings, as the char vars hold them (plans.CAMP_VARS: range, fight, avoidlinks, lo,
 --                hi, from, rest, wait, pullat, healermp, othersmp, readyhp) and want (the kinds to pull, comma list)
+--   support      { heal = { row }, music = { [party] = { song1-4, roll1-4 } } }: healing the tank, songs and rolls (alliance_support.lua)
+--   botJobs      { [name] = { job, sub } }: the jobs the player asked bot players for, asked again when they are back (own plans only)
 --   rulesets     the Rule Sets a share carries (a share only); rsOn   as version 1
 -- A version 1 plan (saved before 2026-12-16) reads as it is, with gambits made from rs; the old '#working' entry (a whole plan)
 -- becomes the plan it was loaded as when it is the same, else General (or a plan of its own when there is a General).
@@ -1885,8 +1887,27 @@ plans.clean = function(raw, keepMore)
         plan.camprow = raw.camprow
     end
 
+    -- (2026-12-31) what it says about healing the tank and the parties' songs and rolls; it names nobody, so a share has it too
+    local support = rawget(xi.alliance, 'support')
+    support = type(support) == 'table' and type(support.clean) == 'function' and support or nil
+    plan.support = support ~= nil and support.clean(raw.support) or nil
     plan.macros = lineList(raw.macros, plans.MAX_LIST, 120, false)
     plan.cautions = lineList(raw.cautions, plans.MAX_LIST, 40, true)
+
+    -- (2026-12-31) the jobs the player asked bot players for, by name (alliance_members.lua S.botAsked). Own plans only: a share
+    -- names nobody
+    local botJobs, noted = {}, 0
+    for name, one in pairs(keepMore and type(raw.botJobs) == 'table' and raw.botJobs or {}) do
+        local who = plans.who(name)
+        local job = type(one) == 'table' and type(one.job) == 'string' and string.upper(one.job) or nil
+        local sub = type(one) == 'table' and type(one.sub) == 'string' and string.upper(one.sub) or nil
+        if who and string.sub(who, 1, 1) ~= '#' and jobIndex[job] and noted < 30 then
+            noted = noted + 1
+            botJobs[who] = { job = job, sub = jobIndex[sub] and sub ~= job and sub or nil }
+        end
+    end
+
+    plan.botJobs = noted > 0 and botJobs or nil
 
     if keepMore then
         local budget = { left = 300 }
@@ -1894,7 +1915,8 @@ plans.clean = function(raw, keepMore)
             -- (a name or a cleanse order that was not taken above is not one: it is not kept as something unknown; nor is
             -- careful, the setting removed 2026-12-14: a plan saved before still carries it, and it is dropped here)
             local known = type(key) ~= 'string' or plan[key] ~= nil or key == 'name' or key == 'cleanse' or key == 'rsOn' or key == 'rulesets' or
-                key == 'careful' or key == 'general' or key == 'camp' or key == 'version' or key == 'own' or key == 'joinWas' or key == 'attackWords'
+                key == 'careful' or key == 'general' or key == 'camp' or key == 'version' or key == 'own' or key == 'joinWas' or key == 'attackWords' or
+                key == 'botJobs' or (key == 'support' and support ~= nil)
             if not known and string.match(key, '^[%a_][%w_]*$') and #key <= 24 then
                 plan[key] = plainCopy(v, 1, budget)
             end
@@ -4672,6 +4694,17 @@ plans.check = function(player)
     if #notOut > 0 then
         add(string.format('%d member%s of party 1 %s not out: %s', #notOut, #notOut == 1 and '' or 's', #notOut == 1 and 'is' or 'are',
             table.concat(notOut, ', ')), 'members', #notOut == 1 and notOut[1] or 'pt1')
+    end
+
+    -- (2026-12-31) songs and rolls of the plan that nobody in that party will do (alliance_support.lua)
+    local support = rawget(xi.alliance, 'support')
+    local okN, notes = pcall(function() return type(support) == 'table' and support.notes(player) or {} end)
+    for _, note in ipairs(okN and notes or {}) do
+        if note[1] == 0 then
+            add(string.format('tank healing: %s', note[2]), 'support')
+        else
+            add(string.format('pt%d songs and rolls: %s', note[1], note[2]), 'support', note[3] ~= '-' and note[3] or string.format('pt%d', note[1]))
+        end
     end
 
     -- (2026-12-16, glue: propose, do not act) a plan with a second party whose After a Raise for everyone is at once, and no
@@ -7628,6 +7661,16 @@ plans.UI[''] = function(player)
     plans.part('tactics')
     plans.sayTactics(player, plan, c)
 
+    -- (2026-12-31, cap word allysupport1) Plan > Support: alhl, alhn, almu, almx, almp and alsw lines (alliance_support.lua V.say)
+    plans.part('support')
+    local support = rawget(xi.alliance, 'support')
+    if type(support) == 'table' and type(support.say) == 'function' then
+        local okSay, why = pcall(support.say, player, plan, function(line) tell(player, line) end)
+        if not okSay then
+            print(string.format('[alliance] plans: the Support part for %s: %s', player:getName(), tostring(why)))
+        end
+    end
+
     plans.part('places')
     local zone = plan.zones[player:getZoneID()] or { marks = {}, layouts = {} }
     for _, pair in ipairs({ { 'layouts', 'all' }, { 'marks', 'alk' } }) do
@@ -7789,7 +7832,7 @@ plans.command = function(player, words)
     local run = plans.COMMANDS[what] or commands[what]
     if run == nil then
         tell(player, '!squad plan | load <name> [members] | new <name> [empty | copy [<other>]] | save <name> (Save as) | rename | delete <name> | preset <n>')
-        tell(player, '!squad plan check | tactic | default | member | role | macros | slot | export [name] | import <file>  (a plan keeps itself)')
+        tell(player, '!squad plan check | tactic | default | member | role | heal | music | macros | slot | export [name] | import <file>  (a plan keeps itself)')
         return
     end
 

@@ -60,6 +60,17 @@ do
     check(J.swapJobSettings(p, 7, BLM, WAR) == true and p.vars.SQUAD_RANGE_7 == 2 and p.vars.SQUAD_AUTOATK_7 == 0,
         'WAR again: its own Range, and Attack by job kept as its choice (0 saved)')
 
+    -- (2026-12-31, blitz / puresin) the wait before it joins a fight, with its marker
+    check(has.SQUAD_DELAY_ and has.SQUAD_DELAYSET_ and not J.PER_JOB_KEEP.SQUAD_DELAY_, 'the delay is kept per job')
+    local w = player({ SQUAD_DELAY_7 = 6, SQUAD_DELAYSET_7 = 1 })
+    J.swapJobSettings(w, 7, BLM, WAR)
+    check(w.vars.SQUAD_DELAY_7 == 0 and w.vars.SQUAD_DELAYSET_7 == 0, 'a WAR never used waits as its job does, not the BLM\'s 6 s')
+    w.vars.SQUAD_DELAYSET_7 = 1 -- (the WAR's own choice: 0 s)
+    J.swapJobSettings(w, 7, WAR, BLM)
+    check(w.vars.SQUAD_DELAY_7 == 6 and w.vars.SQUAD_DELAYSET_7 == 1, 'back to BLM: 6 s')
+    J.swapJobSettings(w, 7, BLM, WAR)
+    check(w.vars.SQUAD_DELAY_7 == 0 and w.vars.SQUAD_DELAYSET_7 == 1, 'WAR: its chosen 0 s, still marked as chosen')
+
     -- a mate on the defaults: the first change writes no value that is already 0
     local q = player({})
     J.swapJobSettings(q, 9, WHM, BLM)

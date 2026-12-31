@@ -233,7 +233,7 @@ function J.analyse(mob, rules)
 
     local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
     if okR and type(R) == 'table' and type(R.expandRules) == 'function' then
-        rules = R.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+        rules = R.expandRules(rules, mob) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
     end
 
     local uses, songs, songIds, limited = {}, { fam = {}, spell = {} }, familyIds(), false
@@ -818,8 +818,10 @@ end
 -- (SQUAD_RESTFIGHT_): the four rows of the Squads menu (Range, Attack, Position, Rest) are all kept per job now
 -- (2026-12-30, Discord blitz "food per job") also the food it was told to eat (SQUAD_FOOD_) and its food mode at level 3
 -- (SQUAD_FOODM_, squad_meals.lua)
+-- (2026-12-31, Discord blitz / puresin) and the wait before it joins a fight (!squad delay: SQUAD_DELAY_ with its marker
+-- SQUAD_DELAYSET_); a job never used waits as its job does (squad.lua SQUAD_DELAY.secs)
 J.PER_JOB_VARS = { 'SQUAD_AI_', 'SQUAD_PROLE_', 'SQUAD_RANGE_', 'SQUAD_POS_', 'SQUAD_AUTOATK_', 'SQUAD_RESTFIGHT_',
-                   'SQUAD_FOOD_', 'SQUAD_FOODM_' }
+                   'SQUAD_FOOD_', 'SQUAD_FOODM_', 'SQUAD_DELAY_', 'SQUAD_DELAYSET_' }
 
 -- (2026-12-30, Discord JustiaTIA: a BLM with Attack off that became a WAR for the first time stood still; mark devlin: a
 -- new job kept resting for MP; the owner decided) a job without saved values no longer keeps what the mate had (the choice

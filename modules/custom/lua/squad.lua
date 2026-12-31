@@ -9304,6 +9304,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'squadpanel:cap4|pullpet')
         end
 
+        -- (2026-12-31, Discord blitz) allysupport1 = Plan > Support: the plan's tank healing, songs and rolls (alliance_support.lua)
+        if type(rawget(xi, 'alliance')) == 'table' and type(rawget(xi.alliance, 'support')) == 'table' then
+            say(player, 'squadpanel:cap4|allysupport1')
+        end
+
         -- (2026-12-31, Discord squad-suggestions) gsstaff1 = a gear set's "Use the matching elemental staff"
         -- (squad_gearset_ui.lua U.STAFF_CAP; servermenu 1.95). Only with the gear sets themselves (gearsets1 above)
         if xi.squad.gearSave ~= nil and rawget(_G, 'SquadGearSetEngine') ~= nil then
@@ -13279,7 +13284,7 @@ SQUAD_TWO_HOURS = { MIGHTY_STRIKES = true, HUNDRED_FISTS = true, BENEDICTION = t
 local function applyRules(mob, rules, isSub)
     local okEx, expander = pcall(require, 'modules/custom/lua/squad_rulesets')
     if okEx and type(expander) == 'table' and type(expander.expandRules) == 'function' then
-        rules = expander.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+        rules = expander.expandRules(rules, mob) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
     end
 
     for _, rule in ipairs(rules) do

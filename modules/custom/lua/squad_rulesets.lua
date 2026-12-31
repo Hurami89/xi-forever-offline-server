@@ -86,6 +86,10 @@ local ACTION_KINDS = { sata = true, -- (2026-12-12) { 'sata', NAME }: Sneak + Tr
 -- resists least, sung on that enemy; a Bard that cannot sing that one takes the next weakest (the engine's
 -- THRENODY_MOB_WEAKNESS, squad_threnody_pick.h). Needs R.threnodyReady's map server.
 ACTION_KINDS.threnweak = false
+-- (2026-12-31, Discord blitz) plansongs = { 'plansongs' }, planrolls = { 'planrolls' }: the two songs / rolls the plan in use names for
+-- the member's party (Plan > Support), target SELF. R.expandRules writes them out as ordinary rules. R.planReady
+ACTION_KINDS.plansongs = false
+ACTION_KINDS.planrolls = false
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -390,10 +394,12 @@ end
 -- does not have (no Thief, its level) is left out later, like any rule; the weapon skill goes without it. Trick Attack stands
 -- first because the LAST one asked for is prepared first (one request at a time): so Sneak Attack goes first and Trick Attack
 -- follows. Trick Attack is left out while a skillchain is on the enemy: there is time for one of the two before the close.
-function R.expandRules(rules)
+-- (2026-12-31) mob: the member they are for. A rule "Songs from the plan" / "Rolls from the plan" becomes one rule for each song or
+-- roll the plan names for its party, for the party member that lacks it; none when the plan names none (R.planRows)
+function R.expandRules(rules, mob)
     local any = false
     for _, rule in ipairs(type(rules) == 'table' and rules or {}) do
-        any = any or (type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'sata')
+        any = any or (type(rule) == 'table' and type(rule.action) == 'table' and (rule.action[1] == 'sata' or R.PLAN_KINDS[rule.action[1]] ~= nil))
     end
 
     if not any then
@@ -402,7 +408,11 @@ function R.expandRules(rules)
 
     local out = {}
     for _, rule in ipairs(rules) do
-        if type(rule) ~= 'table' or type(rule.action) ~= 'table' or rule.action[1] ~= 'sata' then
+        if type(rule) == 'table' and type(rule.action) == 'table' and R.PLAN_KINDS[rule.action[1]] ~= nil then
+            for _, copy in ipairs(rule.on ~= false and R.planRows(rule, mob) or {}) do
+                out[#out + 1] = copy
+            end
+        elseif type(rule) ~= 'table' or type(rule.action) ~= 'table' or rule.action[1] ~= 'sata' then
             out[#out + 1] = rule
         elseif rule.on ~= false then
             local function row(action, more)
@@ -441,6 +451,54 @@ function R.expandRules(rules)
             row({ 'ja', 'SNEAK_ATTACK' }, { { 'TP_GTE', 1000 }, { 'NOT_STATUS', 'SNEAK_ATTACK' } })
             row({ 'ws', rule.action[2] }, {})
         end
+    end
+
+    return out
+end
+
+-- (2026-12-31) the rules a "Songs from the plan" / "Rolls from the plan" rule stands for now, for this member. Its own conditions stay,
+-- about the member itself (the rule's target is Self); what is added is about the party member the song or roll is for
+R.PLAN_KINDS = { plansongs = 10, planrolls = 17 } -- (the job: Bard, Corsair)
+function R.planRows(rule, mob)
+    local ally = rawget(xi, 'alliance')
+    local support = type(ally) == 'table' and rawget(ally, 'support') or nil
+    local okE, rows = pcall(function() return support ~= nil and support.expand(rule.action[1], mob) or {} end)
+    if not okE then
+        print(string.format('[squad] %s from the plan: %s', rule.action[1] == 'plansongs' and 'Songs' or 'Rolls', tostring(rows)))
+        return {}
+    end
+
+    local out = {}
+    for _, one in ipairs(rows) do
+        local copy = {}
+        for k, v in pairs(rule) do
+            copy[k] = v
+        end
+
+        local conds = {}
+        for _, c in ipairs(R.condList(rule)) do
+            local mine = {}
+            for k, v in pairs(c) do
+                mine[k] = v
+            end
+
+            local of = R.subjectFor(rule, c)
+            if (of == nil or of == 'TARGET') and not R.SUBJECTLESS[c[1]] then
+                of = 'SELF'
+            end
+
+            mine.of = of
+            conds[#conds + 1] = mine
+        end
+
+        conds[#conds + 1] = one[1]
+        copy._row, copy.target, copy.scope = rule, 'PARTY', nil
+        copy.cond, copy.cond2, copy.conds, copy.action = nil, nil, conds, one[2]
+        if one[2][1] == 'ja' then
+            copy.gss = nil
+        end
+
+        out[#out + 1] = copy
     end
 
     return out
@@ -573,6 +631,8 @@ end
 --   'ecosystem'            { ecosystem = NAME } (xi.ecosystem)        IS_ECOSYSTEM
 --   'ja'                   a job ability name (xi.jobAbility)         JA_ON_COOLDOWN (the mate cannot use it yet: its recast is running),
 --                                                                     JA_READY (2026-12-16: its recast is not running)
+--   'jobs'                 { jobs = { 'PLD', 'NIN' } }: one or more jobs, each once, in the order of the job ids (R.JOB_ORDER);
+--                          the engine gets a bit per job (R.jobsMask)   MAIN_JOB_IN / SUB_JOB_IN
 -- A condition not listed here is not offered for Rule Sets (yet), so it fails clearly instead of being guessed at.
 -- (2026-11-20, Gambits WAR/PLD/RDM batch) HAS_MP, HAS_MP_MPP_LT/GTE (false for a target without MP), JA_ON_COOLDOWN (fixed
 -- in gambits_container.cpp) and the target PARTY_LOWEST_HPP need the map server built with that batch: R.ENGINE_NAMES are
@@ -629,6 +689,10 @@ R.CONDITIONS =
     DISPELLABLE = 'none',
     -- (2026-12-03, Discord Zariyah / Kupo Nut) the party role Healer (!squad partyrole healer, else White Mage); R.healerReady
     IN_ROLE_HEALER = 'none', NOT_IN_ROLE_HEALER = 'none',
+    -- (2026-12-31, Discord blitz) the subject's main / support job is one of these: "Party member: in role Tank, main job PLD or
+    -- NIN, support job DRK, HP below 70% -> Cure". Players and squad mates only: false for a monster, a pet, or a member
+    -- without a support job. R.jobCondReady
+    MAIN_JOB_IN = 'jobs', SUB_JOB_IN = 'jobs',
     -- (2026-12-03, Discord Jaymz / Tetsu; S4) the subject (a monster) is / is not immune to { immunity = NAME } (xi.immunity:
     -- SLOW, BLIND, SILENCE, SLEEP...), or takes no physical / magic damage: "Its enemy: is not immune to Slow -> Slow".
     -- R.healerReady
@@ -684,6 +748,9 @@ R.CONDITIONS =
     -- (2026-12-17, the owner: no hidden block; R.mainTankReady) the main tank is not on this monster: nobody the target MAIN_TANK means
     -- fights the enemy, or the member is the main tank itself. The Stock Alliance sets' Provoke, Flash and Shield Bash rows
     MAIN_TANK_NOT_ON = 'none',
+    -- (2026-12-31, Discord blitz; R.planReady) what the plan in use says about healing the active tank (Plan > Support), for the target
+    -- ACTIVE_TANK alone: its HP is below the plan's number for this healer (the argument when the plan has none); Regen is on
+    PLAN_HP_LT = { 1, 100 }, PLAN_REGEN = 'none',
     -- (2026-12-27, the optional jobs; R.optJobsReady) the subject's pet - a Geomancer's luopan - stands farther than N yalms
     -- from the enemy the subject fights: { 'PET_FAR_FROM_ENEMY', 15 } ("Self: luopan farther than 15 -> Full Circle"); false
     -- without a pet or an enemy. The subject has no rune against the element its enemy last cast; false until it cast one.
@@ -705,10 +772,11 @@ R.CONDITIONS =
 R.ALLY_COND_NAMES = { ENEMY_WATCH = true, ENEMY_EFFECTS = true, ENEMY_KILL_NEXT = true }
 -- (2026-12-14) the conditions the alliance rows of the Stock sets read (R.CONDITIONS), with the map server that has them
 R.ALLY_STOCK_NAMES = { NOT_FOUGHT = true, READYING_MS_AOE = true, CASTING_MA_AOE = true }
-R.ALLY_TARGETS = { MAIN_TANK = true, OFF_TANK = true }
+-- (2026-12-31) ACTIVE_TANK: the tank the monster is really on (alliance_support.lua V.tankFor); R.planReady
+R.ALLY_TARGETS = { MAIN_TANK = true, OFF_TANK = true, ACTIVE_TANK = true }
 R.SCOPES = { PARTY1 = 1, PARTY2 = 2, PARTY3 = 3, ALLIANCE = 4 }
 R.SCOPE_TARGETS = { PARTY = true, PARTY_LOWEST_HPP = true, TANK = true, MELEE = true, RANGED = true, CASTER = true, HEALER = true,
-                    TOP_ENMITY = true, PARTY_FALLEN = true, MAIN_TANK = true, OFF_TANK = true }
+                    TOP_ENMITY = true, PARTY_FALLEN = true, MAIN_TANK = true, OFF_TANK = true, ACTIVE_TANK = true }
 R.MAX_TACTICS = 32
 R.MAX_TACTIC_NAME = 16
 R.MAX_EFFECTS = 3
@@ -739,6 +807,7 @@ function R.allianceRow(rule)
         rule.turn ~= nil or
         rule.free2hr ~= nil or
         R.ALLY_TARGETS[rule.target or ''] or
+        (type(rule.action) == 'table' and R.PLAN_KINDS[rule.action[1] or ''] ~= nil) or
         #R.condList(rule) > R.MAX_CONDS_OFF
     then
         return true
@@ -750,7 +819,8 @@ function R.allianceRow(rule)
             R.ALLY_COND_NAMES[name] or
             R.ALLY_STOCK_NAMES[name] or
             R.ALLY_HATE_NAMES[name] or
-            R.MAIN_TANK_NAMES[name]
+            R.MAIN_TANK_NAMES[name] or
+            R.PLAN_COND_NAMES[name]
         then
             return true
         end
@@ -814,6 +884,16 @@ end
 R.MAIN_TANK_NAMES = { MAIN_TANK_NOT_ON = true }
 function R.mainTankReady()
     return type(rawget(_G, 'SquadMainTankNotOnEngine')) == 'function' and R.alliancesOn()
+end
+
+-- (2026-12-31, Discord blitz) what asks the plan in use (Plan > Support): the target ACTIVE_TANK, the conditions PLAN_HP_LT and
+-- PLAN_REGEN, the actions plansongs and planrolls. True with the map server that has them (squad.cpp SquadPlanSupportEngine),
+-- alliance_support.lua, and alliances switched on
+R.PLAN_COND_NAMES = { PLAN_HP_LT = true, PLAN_REGEN = true }
+function R.planReady()
+    local ally = rawget(xi, 'alliance')
+    return type(rawget(_G, 'SquadPlanSupportEngine')) == 'function' and type(ally) == 'table' and type(rawget(ally, 'support')) == 'table' and
+        R.tierReady() and R.allianceReady()
 end
 
 -- true when xi_map reads R.ALLY_STOCK_NAMES (squad.cpp registers SquadAllianceStockEngine)
@@ -883,7 +963,8 @@ function R.packCondition(spec, id)
     if
         (R.ALLY_STOCK_NAMES[name or ''] and not R.allyStockReady()) or
         (R.ALLY_HATE_NAMES[name or ''] and not R.allyHateReady()) or
-        (R.MAIN_TANK_NAMES[name or ''] and not R.mainTankReady())
+        (R.MAIN_TANK_NAMES[name or ''] and not R.mainTankReady()) or
+        (R.PLAN_COND_NAMES[name or ''] and not R.planReady())
     then
         print(string.format('[squad] %s: %s - rule skipped', name, R.allianceMissing('needs the updated map server')))
         return nil, true
@@ -899,6 +980,17 @@ function R.packCondition(spec, id)
         end
 
         return { id, partner }, true
+    end
+
+    -- (2026-12-31, Discord blitz) MAIN_JOB_IN / SUB_JOB_IN: a bit per job
+    if R.JOB_COND_NAMES[name or ''] then
+        local mask = R.jobCondReady() and R.jobsMask(spec[2]) or nil
+        if mask == nil or id == nil then
+            print(string.format('[squad] %s has a wrong value or needs the updated map server - rule skipped', name))
+            return nil, true
+        end
+
+        return { id, mask }, true
     end
 
     if not R.ALLY_COND_NAMES[name or ''] then
@@ -958,7 +1050,7 @@ function R.gateMarks(mob, rule, parts)
     end
 
     -- (2026-12-15) MAIN_TANK / OFF_TANK while alliances are switched off: left out (the engine refuses them too)
-    if R.ALLY_TARGETS[rule.target or ''] and not R.allianceReady() then
+    if (R.ALLY_TARGETS[rule.target or ''] and not R.allianceReady()) or (rule.target == 'ACTIVE_TANK' and not R.planReady()) then
         print(string.format('[squad] the target %s: %s - rule skipped', rule.target, R.allianceMissing('needs the updated map server')))
         return false
     end
@@ -1123,6 +1215,70 @@ end
 -- (2026-12-16) true when xi_map has JA_READY (squad.cpp registers SquadJaReadyEngine)
 function R.jaReadyReady()
     return type(rawget(_G, 'SquadJaReadyEngine')) == 'function'
+end
+
+-- (2026-12-31, Discord blitz) true when xi_map has MAIN_JOB_IN / SUB_JOB_IN (squad.cpp registers SquadJobCondEngine)
+R.JOB_COND_NAMES = { MAIN_JOB_IN = true, SUB_JOB_IN = true }
+function R.jobCondReady()
+    return type(rawget(_G, 'SquadJobCondEngine')) == 'function'
+end
+
+-- the jobs by id: the order they are kept in, and their bit in the engine's argument (1 << id)
+R.JOB_ORDER = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU',
+                'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
+
+-- { jobs = { 'PLD', 'NIN' } } -> 8320 (1 << 7 | 1 << 13), or nil and why. One form only for the same jobs (each once, by id), so
+-- a set that goes to the editor and back is the same set
+function R.jobsMask(arg)
+    if type(arg) ~= 'table' or type(arg.jobs) ~= 'table' or next(arg, next(arg)) ~= nil then
+        return nil, 'needs { jobs = { ... } } with job names like NIN'
+    end
+
+    local ids, count, last, mask = {}, 0, 0, 0
+    for id, name in ipairs(R.JOB_ORDER) do
+        ids[name] = id
+    end
+
+    for _ in pairs(arg.jobs) do
+        count = count + 1
+    end
+
+    if count == 0 then
+        return nil, 'needs at least one job'
+    elseif count ~= #arg.jobs then
+        return nil, 'needs { jobs = { ... } } with job names like NIN'
+    end
+
+    for _, name in ipairs(arg.jobs) do
+        local id = type(name) == 'string' and ids[name] or nil
+        if id == nil then
+            return nil, 'unknown job ' .. tostring(name)
+        elseif id == last or math.floor(mask / 2 ^ id) % 2 == 1 then
+            return nil, 'has the job ' .. name .. ' twice'
+        elseif id < last then
+            return nil, 'has its jobs in another order than ' .. table.concat(R.JOB_ORDER, ' ')
+        end
+
+        mask, last = mask + 2 ^ id, id
+    end
+
+    return mask
+end
+
+-- 8320 -> { jobs = { 'PLD', 'NIN' } }, or nil when it is no such number (none, or a bit that is no job)
+function R.jobsOfMask(mask)
+    if type(mask) ~= 'number' or mask ~= math.floor(mask) or mask < 2 or mask >= 2 ^ (#R.JOB_ORDER + 1) or mask % 2 ~= 0 then
+        return nil
+    end
+
+    local jobs = {}
+    for id, name in ipairs(R.JOB_ORDER) do
+        if math.floor(mask / 2 ^ id) % 2 == 1 then
+            jobs[#jobs + 1] = name
+        end
+    end
+
+    return { jobs = jobs }
 end
 
 R.HATENAME_NAMES = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
@@ -1671,6 +1827,14 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-12-16)'
     end
 
+    if R.PLAN_COND_NAMES[name] and not R.planReady() then
+        return R.allianceMissing(name .. ' needs the updated map server (xi_map, 2026-12-31)')
+    end
+
+    if R.JOB_COND_NAMES[name] and not R.jobCondReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-31)'
+    end
+
     if R.OPT_JOB_NAMES[name] and not R.optJobsReady() then
         return name .. ' needs the updated map server (xi_map, 2026-12-27)'
     end
@@ -1880,6 +2044,11 @@ local function conditionProblem(cond)
 
         if known('immunity', arg.immunity) == false or (type(xi) == 'table' and type(rawget(xi, 'immunity')) == 'table' and arg.immunity == 'NONE') then
             return 'unknown immunity ' .. arg.immunity
+        end
+    elseif spec == 'jobs' then -- (2026-12-31)
+        local mask, why = R.jobsMask(arg)
+        if mask == nil then
+            return name .. ' ' .. why
         end
     elseif spec == 'twohour' then -- (2026-12-10) none given = ANY
         if arg ~= nil and arg ~= '' and (type(arg) ~= 'string' or R.TWO_HOUR_TYPES[arg] == nil) then
@@ -2137,6 +2306,15 @@ ruleProblemsOf = function(rule)
         out[#out + 1] = R.fallenProblem(rule)
     elseif R.ALLY_TARGETS[rule.target] and not R.allianceReady() then
         out[#out + 1] = R.allianceMissing(string.format('the target %s needs the updated map server (xi_map, alliances)', rule.target))
+    elseif rule.target == 'ACTIVE_TANK' and not R.planReady() then
+        out[#out + 1] = 'the target ACTIVE_TANK needs the updated map server (xi_map, 2026-12-31)'
+    end
+
+    -- (2026-12-31) the plan's healing numbers are about the active tank, so a condition that reads them is about nobody else
+    for _, c in ipairs(R.condList(rule)) do
+        if type(c) == 'table' and R.PLAN_COND_NAMES[c[1] or ''] and (rule.target ~= 'ACTIVE_TANK' or (c.of ~= nil and c.of ~= 'TARGET')) then
+            out[#out + 1] = c[1] .. ' goes with the target ACTIVE_TANK, and is about that tank'
+        end
     end
 
     local allyWhy = R.allianceProblem(rule)
@@ -2308,6 +2486,12 @@ ruleProblemsOf = function(rule)
         out[#out + 1] = 'Rune to fit is for the mate itself (target SELF)'
     elseif action[1] == 'enweak' and not R.healerReady() then
         out[#out + 1] = 'the Enspell against the weakness needs the updated map server (xi_map, 2026-12-03)'
+    elseif R.PLAN_KINDS[action[1]] ~= nil then -- (2026-12-31)
+        if not R.planReady() then
+            out[#out + 1] = R.allianceMissing('songs and rolls from the plan need the updated map server (xi_map, 2026-12-31)')
+        elseif rule.target ~= 'SELF' then
+            out[#out + 1] = 'songs and rolls from the plan are for the target SELF (they reach the party)'
+        end
     elseif action[1] == 'threnweak' then -- (2026-12-30)
         if not R.threnodyReady() then
             out[#out + 1] = 'the Threnody against the weakness needs the updated map server (xi_map, 2026-12-30)'
@@ -2390,6 +2574,9 @@ end
 -- (2026-12-30) "Best Threnody for its weakness" is a song: both gear sets go with it
 R.GEAR_START_ACTIONS.threnweak = true
 R.GEAR_SET_ACTIONS.threnweak = true
+R.GEAR_START_ACTIONS.plansongs = true -- (2026-12-31: songs from the plan are songs, its rolls job abilities)
+R.GEAR_SET_ACTIONS.plansongs = true
+R.GEAR_SET_ACTIONS.planrolls = true
 
 -- is this a gear set's name as squad_gearsets.lua keeps it?
 function R.gearSetName(name)
@@ -3010,6 +3197,13 @@ function R.unusableReason(rule, m)
             return string.format('%s is not a pet command of its main job', tostring(name))
         elseif not R.petReady() then
             return 'pet commands need the updated map server (xi_map)'
+        end
+    elseif R.PLAN_KINDS[kind] ~= nil then
+        -- (2026-12-31) which songs and rolls it can do is left to the engine, as for any song rule
+        if m.job ~= R.PLAN_KINDS[kind] and m.subJob ~= R.PLAN_KINDS[kind] then
+            return kind == 'plansongs' and 'songs from the plan need a Bard' or 'rolls from the plan need a Corsair'
+        elseif not R.planReady() then
+            return 'songs and rolls from the plan need the updated map server (xi_map)'
         end
     elseif kind == 'sata' and not R.sataReady() then
         return 'Sneak + Trick Attack with a weapon skill needs the updated map server (xi_map)'

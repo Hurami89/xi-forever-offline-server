@@ -831,6 +831,11 @@ local function one(c, who, ctx)
         -- (2026-12-06) the same enemy, of another ecosystem; no enemy = false, as in the engine
         local foe = (xi.objType ~= nil and who:getObjType() == xi.objType.MOB) and who or ctx.mob
         return foe ~= nil and foe.getEcosystem ~= nil and foe:getEcosystem() ~= value
+    elseif C.MAIN_JOB_IN ~= nil and (kind == C.MAIN_JOB_IN or kind == C.SUB_JOB_IN) then
+        -- (2026-12-31, Discord blitz) one of the ticked jobs (a bit per job id); players and squad mates only, as in the engine
+        local member = xi.objType ~= nil and (who:getObjType() == xi.objType.PC or who:getObjType() == xi.objType.TRUST)
+        local job = member and (kind == C.MAIN_JOB_IN and who:getMainJob() or who:getSubJob()) or 0
+        return (job or 0) > 0 and math.floor(value / 2 ^ job) % 2 == 1
     elseif C.WAKE ~= nil and kind == C.WAKE then
         return true -- (only a marker)
     elseif C.OUT_OF_COMBAT ~= nil and kind == C.OUT_OF_COMBAT then
@@ -846,7 +851,7 @@ local JUDGED = { ALWAYS = true, HPP_LT = true, HPP_GTE = true, MPP_LT = true, MP
                  RANDOM = true, PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, HP_MISSING = true, STATUS_FLAG = true,
                  IS_ECOSYSTEM = true, NOT_SC_AVAILABLE = true, HAS_MP = true, HAS_MP_MPP_LT = true, HAS_MP_MPP_GTE = true,
                  MOD_LT = true, ERASABLE = true, ENEMY_ECOSYSTEM = true, WAKE = true, OUT_OF_COMBAT = true,
-                 NOT_ENEMY_ECOSYSTEM = true }
+                 NOT_ENEMY_ECOSYSTEM = true, MAIN_JOB_IN = true, SUB_JOB_IN = true }
 
 -- set: a Rule Set (squad_rulesets.lua). Returns { { rule = n, cond = 'TIMER' }, ... } in rule order (empty: all judged)
 function P.unjudged(set, condList)

@@ -209,10 +209,20 @@ end
 -- once a second (alliance.lua A.tickRecord), also between the members' turns: the engine is told, or told nothing without plans
 S.publish = function(controller)
     local one = (A.all(controller) or {})[1]
-    if one ~= nil and xi.bots.planned(one, controller) then
+    local planned = one ~= nil and xi.bots.planned(one, controller)
+    if planned then
         S.now(controller)
     else
         S.tellEngine(controller, 0, 0)
+    end
+
+    -- (2026-12-31) and each member: its active tank, and what the plan says about healing that one (alliance_support.lua)
+    local support = rawget(A, 'support')
+    if type(support) == 'table' and type(support.publish) == 'function' then
+        local ok, err = pcall(support.publish, controller, planned)
+        if not ok then
+            print(string.format('[alliance] support: %s', tostring(err)))
+        end
     end
 end
 
