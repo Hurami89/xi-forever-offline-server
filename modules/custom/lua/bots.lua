@@ -783,11 +783,10 @@ end
 --    no resting, as before.
 xi.bots.REST_FIGHT = { band = 20, cooldown = 15, resit = 3, away = 10, reach = 25, heldMagic = 2 }
 
--- (2026-12-17, the owner: "if rest is on, and they aren't executing a gambit, they should rest") with a plan's row "Rest between
--- fights" for this member, and a map server whose gambit engine runs the rules of a member that sits (SquadRestRulesEngine,
--- gambit_char_controller.cpp: a rule that can act stands it up, one that cannot leaves it seated): it rests whenever it is not
--- full and nothing else is to do, and its rules come first. The engine asks SQUAD_REST_RULES. Without plans, or on an older map
--- server: false, and the numbers of before decide (low HP or MP), as a seated member's cures would wait until it is full.
+-- with a plan's row "Rest between fights" for this member, and a map server whose gambit engine runs the rules of a member that
+-- sits (SquadRestRulesEngine, gambit_char_controller.cpp): it sits below that row's % and stays down until it is full. A rule it is
+-- busy with is not cut off; seated, only its "Wake to act" rules stand it up, and all its support rules once its MP is full.
+-- SQUAD_REST_RULES tells the engine. Without plans, or on an older map server: false, and xi.bots.REST_LINE decides.
 -- -> true or false, and the row: 0 off, else the % of HP or MP below which it rests; nil without plans
 -- (2026-12-21, the owner: the player's setting decides, no hidden lines) without plans the player's own % (!squad idlerest <10-100>:
 -- SQUAD_IDLEREST_PCT) is that row; with none set it is xi.bots.REST_LINE, one number for HP and MP, at camp or not, every job
@@ -854,7 +853,7 @@ xi.bots.fightPause = function(bot, st, leader, target)
         end
     end
 
-    xi.bots.restRules(bot, leader) -- (its cures and Raises come before its rest in the fight too)
+    xi.bots.restRules(bot, leader) -- (keeps the engine's mark of a member whose player uses plans)
     local RF = xi.bots.REST_FIGHT
     local threshold = bot:getLocalVar('SQUAD_RESTFIGHT')
     -- (2026-12-16, plans: F5) before it: the plan's Defaults row "Rest in fights" (or an order, a tactic) for this member, the
@@ -2704,7 +2703,7 @@ xi.bots.raiseWalk = function(bot, st)
     end
 
     if st.resting or bot:getAnimation() == xi.animation.HEALING then
-        st.resting = nil
+        st.resting, st.sitAgain = nil, st.resting
         BotHeal(id, false)
     end
 
@@ -2797,7 +2796,7 @@ xi.bots.castWalk = function(bot, st, leader)
     end
 
     if st.resting or bot:getAnimation() == xi.animation.HEALING then
-        st.resting = nil
+        st.resting, st.sitAgain = nil, st.resting
         BotHeal(id, false)
     end
 
@@ -3447,6 +3446,12 @@ xi.bots.pullAgain = function(bot, leader, mob, p)
     return true
 end
 
+-- Apply the camp leash to a stalled return as well as a failed drag.
+-- The puller can defend itself farther out without ordering the camp to follow.
+xi.bots.campHandoffInRange = function(c, mob)
+    return nearCamp(c, mob, math.max(35, (c.fight or CAMP_FIGHT) * CAMP_LEASH))
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
@@ -3688,9 +3693,7 @@ local function campPullTurn(bot, st, leader, c)
             at.x, at.y, at.z, math.sqrt((at.x - c.x) ^ 2 + (at.z - c.z) ^ 2), mob:getName()))
         chat(bot, 4, 'stuck, fighting it here')
         st.pullMob, st.pullHere, st.pull = p.mob, p.mob, nil
-        -- A stuck puller still defends itself, but does not send the camp
-        -- after an enemy on a different floor.
-        campPullOver(leader, campFloor(c, mob:getPos()) and mob or nil, 5)
+        campPullOver(leader, xi.bots.campHandoffInRange(c, mob) and mob or nil, 5)
         return false
     end
 
@@ -3719,7 +3722,7 @@ local function campPullTurn(bot, st, leader, c)
         -- A failed or exhausted drag used to promote even a distant monster to the camp focus.
         -- Keep the same reach as SQUAD_CAMPX.leashFoes. A caster preventing another pull must
         -- remain eligible for handoff. Give a straggler one home grace period before releasing it.
-        if not nearCamp(c, mob, math.max(35, (c.fight or CAMP_FIGHT) * CAMP_LEASH)) then
+        if not xi.bots.campHandoffInRange(c, mob) then
             if p.waitHome == nil or p.waitTry ~= p.again then
                 p.waitHome, p.waitTry = t, p.again -- (a new wait each time it went out for it again)
             end
@@ -4775,13 +4778,21 @@ think = function(bot, token)
                 end
 
                 hurt = idleRest and (bot:getHPP() < restRow or (bot:getMaxMP() > 0 and bot:getMPP() < restRow))
-                if st.resting and not xi.bots.isCasting(bot) and st.mode == 'follow' and not camp and xi.bots.steppingIn(bot) then
-                    st.resting = nil
-                    BotHeal(id, false)
-                end
             end
 
-            local busy = pact or xi.bots.idleRestBusy(bot, leader, st, rulesFirst)
+            local stepsIn = st.mode == 'follow' and not camp and xi.bots.steppingIn(bot)
+            if st.resting and stepsIn and not xi.bots.isCasting(bot) then
+                st.resting, st.sitAgain = nil, true
+                BotHeal(id, false)
+            end
+
+            -- stood up from its rest to walk to a cast: it rests on until it is full, also above its line
+            if moved or full or st.resting then
+                st.sitAgain = nil
+            end
+
+            hurt = hurt or (idleRest and st.sitAgain == true)
+            local busy = pact or stepsIn or xi.bots.idleRestBusy(bot, leader, st, rulesFirst)
             local wantRest = not camp and not onRequest and not busy and
                 (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
                 and bot:checkDistance(leader) < (xi.v2.party.alliancesOn() and xi.bots.REST_NEAR or 10) -- (off: the release's 10)
@@ -4901,26 +4912,19 @@ think = function(bot, token)
                 BotStop(id)
             end
 
-            -- between fights: cures and buffs. While resting only a real emergency (someone under 50% HP) gets it up;
-            -- a buff or top-up cure used to stand it up for good, so a white mage healed once and then stood
-            -- there with no MP (Impending Descent, 2026-11-17)
-            -- (2026-12-17: with a plan's row its gambit engine does its cures and buffs from its seat, xi.bots.restRules; here only
-            -- its rules are kept up to date, for another Rule Set chosen while it sits)
-            local emergency = false
+            -- between fights: cures and buffs. While it rests its gambit engine runs only its "Wake to act" rules, and all its
+            -- support rules once its MP is full (gambit_char_controller.cpp): everybody comes back by resting, which a cure in
+            -- between only slows down. Here its rules are kept up to date, for another Rule Set chosen while it sits
             if st.resting and rulesFirst then
                 partyPlay.engineDrives(bot, leader)
-            elseif st.resting then
-                for _, m in pairs(bot:getParty() or {}) do
-                    if m:isAlive() and m:getZoneID() == bot:getZoneID() and m:getHPP() < 50 and bot:checkDistance(m) < 20 then
-                        emergency = true
-                    end
-                end
             end
+
+            local spareMp = bot:getMaxMP() > 0 and bot:getMPP() >= 100
 
             -- (2026-11-22) a bot that sits only to keep you company (you /heal, it is full) still does its job: before it
             -- sat with you it stood there and cured you, and it must not stop now. Once a cure has cost it MP it is no
-            -- longer full, so from then on it rests for itself and only an emergency gets it up.
-            if partyPlay and (not st.resting or emergency or (leaderRests and full)) then
+            -- longer full, so from then on it rests for itself.
+            if partyPlay and (not st.resting or spareMp or (leaderRests and full)) then
                 partyPlay.act(bot, st, leader, nil)
             end
 
@@ -7784,6 +7788,11 @@ local function abilityRequest(player, read)
 
     if #bots == 0 then
         return false
+    end
+
+    if read.id == 124 then -- Quick Draw has no action of its own.
+        answer(named or bots[1], 4, 'Quick Draw is a menu. Ask for a shot by name, like Fire Shot or Light Shot.')
+        return true
     end
 
     local oneHour = read.key == '2HR'

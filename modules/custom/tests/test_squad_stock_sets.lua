@@ -803,8 +803,19 @@ do
     local three = R.expandRules({ rule, other })
     check(#three == 4 and three[1].action[2] == 'TRICK_ATTACK' and three[2].action[2] == 'SNEAK_ATTACK' and three[3].action[1] == 'ws' and three[4] == other,
           'written out in its place: Trick, Sneak, weapon skill, then the next rule')
-    check(#three[1].conds == 4 and three[1].conds[4][1] == 'NOT_SC_AVAILABLE' and #three[2].conds == 3 and #three[3].conds == 1
+    check(#three[1].conds == 3 and #three[2].conds == 3 and #three[3].conds == 1
           and three[1].retry == nil and three[3].retry == 5 and rule.conds == nil and #rule.cond == 2, 'each with its own conditions; the saved rule is untouched')
+    -- (2026-12-30) a rule that closes a skillchain: Trick Attack too (it asked for no skillchain as well, so it never went)
+    local closing = R.expandRules({ { target = 'SELF', conds = { { 'TP_GTE', 1000 }, { 'SC_AVAILABLE', of = 'ENEMY' } }, action = { 'sata', 'BEST' } } })
+    for i, row in ipairs(closing) do
+        local open, none = false, false
+        for _, c in ipairs(row.conds) do
+            open, none = open or c[1] == 'SC_AVAILABLE', none or c[1] == 'NOT_SC_AVAILABLE'
+        end
+
+        check(open and not none, 'a closing rule, row ' .. i .. ': the open skillchain and nothing against it')
+    end
+
     check(#R.expandRules({ { on = false, target = 'SELF', cond = { 'ALWAYS' }, action = { 'sata', 'BEST' } } }) == 0, 'a rule that is off adds nothing')
     local ored = R.expandRules({ { target = 'SELF', conds = { { 'TP_GTE', 2000 }, { 'HPP_LT', 50, orPrev = true } }, action = { 'sata', 'BEST' } } })
     check(ored[2].conds[2].orPrev == true and ored[2].conds[3][1] == 'TP_GTE' and ored[2].conds[3].orPrev == nil, 'after an "or" group the added conditions are joined by "and"')

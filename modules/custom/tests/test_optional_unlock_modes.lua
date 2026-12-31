@@ -54,6 +54,14 @@ local function player(mode, plus)
     p.getFreeSlotsCount = function() return 5 end
     p.confirmTrade      = function(self) self.taken = true end
     p.printToPlayer     = function(self, text) self.said[#self.said + 1] = text end
+    p.vars              = {}
+    p.getCharVar        = function(self, name) return self.vars[name] or 0 end
+    p.setCharVar        = function(self, name, value) self.vars[name] = value end
+    p.hasItem           = function(self, id) return self.items[id] == true end
+    p.addItem           = function(self, id)
+        self.items[id] = true
+        return true
+    end
     return p
 end
 
@@ -72,8 +80,49 @@ for _, withModes in ipairs({ true, false }) do
             check(#U.lines(p) == (may and 4 or 0), c[3] .. ': the lines of !af')
             check((U.onTrade(p, nil, hand(row)) == true) == may, c[3] .. ': Guslam and ' .. row.title)
             check(p:hasJob(row.job) == may and p.taken == may, c[3] .. ': becomes a ' .. row.title .. ', and pays only then')
+            -- what Guslam adds: the bell a Geomancer needs, the great sword of the Rune Fencer's own quest (2026-12-29)
+            local gift = ({ [21] = xi.item.MATRE_BELL, [22] = xi.item.SOWILO_CLAYMORE })[row.job]
+            check(row.gift == gift, row.title .. ': the gift in the table')
+            check((next(p.items) ~= nil) == (may and gift ~= nil) and (gift == nil or p:hasItem(gift) == may), c[3] .. ': the gift with ' .. row.title)
+            if row.job == 22 then
+                check((p:getCharVar(U.CLAYMORE_VAR) == 1) == may, c[3] .. ': the claymore is noted as given')
+                check(U.claymoreOnce(p) == false, c[3] .. ': no second claymore at the next login')
+            end
         end
     end
+end
+
+-- A Rune Fencer from before the gift gets the claymore at a login, once
+xi.hardcore = modes
+do
+    local CLAYMORE = xi.item.SOWILO_CLAYMORE
+    local old = player(0)
+    old.jobs[22] = true
+    check(U.claymoreOnce(old) == true and old:hasItem(CLAYMORE), 'an earlier Rune Fencer gets the claymore')
+    check(#old.said == 1 and old.said[1]:find('Sowilo Claymore', 1, true) ~= nil, 'and is told so')
+    old.items[CLAYMORE] = nil
+    check(U.claymoreOnce(old) == false and not old:hasItem(CLAYMORE), 'thrown away: it stays gone')
+
+    local full = player(0)
+    full.jobs[22] = true
+    full.getFreeSlotsCount = function() return 0 end
+    check(U.claymoreOnce(full) == false and not full:hasItem(CLAYMORE) and full:getCharVar(U.CLAYMORE_VAR) == 0, 'full bags: nothing yet')
+    full.getFreeSlotsCount = function() return 1 end
+    check(U.claymoreOnce(full) == true and full:hasItem(CLAYMORE), 'room made: the claymore at the next login')
+
+    local has = player(0)
+    has.jobs[22], has.items[CLAYMORE] = true, true
+    check(U.claymoreOnce(has) == false and has:getCharVar(U.CLAYMORE_VAR) == 1 and #has.said == 0, 'already holds one: noted, no second')
+
+    check(U.claymoreOnce(player(0)) == false, 'not a Rune Fencer: no claymore')
+    local era = player(6, false)
+    era.jobs[22] = true
+    check(U.claymoreOnce(era) == false and next(era.items) == nil, 'a plain Era character: no claymore')
+    xi.settings.main.ENABLE_GEO_RUN = 0
+    local off = player(0)
+    off.jobs[22] = true
+    check(U.claymoreOnce(off) == false and next(off.items) == nil, 'switch off: no claymore')
+    xi.settings.main.ENABLE_GEO_RUN = 1
 end
 
 xi.hardcore = modes

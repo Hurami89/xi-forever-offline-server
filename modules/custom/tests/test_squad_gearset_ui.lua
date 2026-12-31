@@ -116,7 +116,19 @@ run('save', rno, pieces({ { 5, 0 } }))
 check('"No change" on a slot takes the piece out of the set', G.find(player, WHM, 'Refresh').items[5] == nil and line('squadpanel:gsv|2|s|32|0|0|0') ~= nil, line('squadpanel:gsv|'))
 run('delete', rno)
 -- rename, copy, delete
+local renamedJobs = {}
+xi.v2.gearswap.changed = function(_, _, runs, names)
+    if names then
+        for _, job in ipairs({ WHM, 7 }) do
+            if not runs or runs(31, job) then
+                renamedJobs[job] = names.new
+            end
+        end
+    end
+end
 run('rename', '1', 'Big', 'Cure')
+check('only active mates of the renamed job follow', renamedJobs[WHM] == 'Big Cure' and not renamedJobs[7])
+xi.v2.gearswap.changed = nil
 check('rename: the set, and the Rule Sets of the job follow', G.find(player, WHM, 'Big Cure') ~= nil and G.find(player, WHM, 'Cure') == nil
     and RENAMED and RENAMED[1] == WHM and RENAMED[2] == 'Cure' and RENAMED[3] == 'Big Cure')
 RENAMED = nil
@@ -152,6 +164,82 @@ local longest = 0
 for _, l in ipairs(LINES) do longest = math.max(longest, #l) end
 check('a full set under the longest name: no line over 150 bytes (' .. longest .. ')', longest <= 150 and G.find(player, WHM, 'Sixteen letters.') ~= nil)
 
+-- (2026-12-29) wear: a mate or the whole squad
+do
+    local PLD, W = 7, {}
+    deps.jobNames[PLD] = 'PLD'
+    local function body(job) return { getMainJob = function() return job end } end
+    local bodies = { [31] = body(WHM), [32] = body(PLD), [33] = body(WHM), [35] = body(PLD) }
+    deps.mateBody = function(_, id) return bodies[id] end
+    local squad = { mate,
+        { id = 32, slot = 3, name = 'Berit', mjob = PLD, race = 1, equip = {} },
+        { id = 33, slot = 4, name = 'Cilla', mjob = WHM, race = 1, equip = {} },
+        { id = 34, slot = 5, name = 'Doris', mjob = WHM, race = 1, equip = {} },  -- at home
+        { id = 35, slot = 6, name = 'Elsa', mjob = WHM, race = 1, equip = {} } }  -- its body is still a Paladin
+    local refuse = nil
+    xi.v2.gearswap.WEAR_VAR = 'SQUAD_GSWEAR_'
+    xi.v2.gearswap.wear = function(b, set)
+        if b == refuse then return false, 'not in a fight' end
+        W[#W + 1] = { b, set and set.name or 'off' }
+        return true
+    end
+    local function wear(all, mates, ...) LINES, W = {}, {}; U.wear(player, mates, all, { 'wear', ... }, deps) end
+    local function said() return table.concat(LINES, ' / ') end
+    G.save(player, WHM, 'BCNM 40', { [4] = 12500, [5] = 12600 })
+    G.save(player, PLD, 'bcnm 40', { [0] = 17000 })
+
+    ITEMS[17000].level = 51
+    wear(true, squad, 'bcnm', '40')
+    check('all: each mate its own job\'s set of that name; one at home is not named', #W == 3 and W[1][1] == bodies[31] and W[2][1] == bodies[32]
+        and not said():find('Doris', 1, true), said())
+    check('a piece above its level is counted out loud', said():find('Berit (0 of 1 pieces fit)', 1, true) ~= nil, said())
+    check('a body that waits for its job change is left alone', said():find('Not changed: Elsa (its job change is not done yet)', 1, true) ~= nil, said())
+    check('no panel lines', not said():find('squadpanel:', 1, true))
+    G.save(player, WHM, 'Healer only', {})
+    wear(true, squad, 'Healer_only')
+    check('a job without that set: said, nothing changed; "_" is a space', #W == 2 and said():find('No gear set "Healer only": Berit (PLD)', 1, true) ~= nil, said())
+    refuse = bodies[33]
+    wear(true, squad, 'off')
+    check('off for all, and who could not', #W == 2 and W[1][2] == 'off' and said():find('Normal gear again: Alla, Berit', 1, true) and said():find('Cilla (not in a fight)', 1, true), said())
+    refuse = nil
+
+    LINES, W = {}, {}
+    U.command(player, mate, { 'wear', 'BCNM', '40' }, deps, squad)
+    check('one mate, through the command', #W == 1 and W[1][2] == 'BCNM 40' and #LINES == 1 and LINES[1] == 'Wearing "BCNM 40": Alla', said())
+    local no = G.find(player, WHM, 'BCNM 40').no
+    wear(false, { mate }, tostring(no))
+    check('one mate: the set\'s number does too', #W == 1 and W[1][2] == 'BCNM 40')
+    wear(true, squad, tostring(no))
+    check('all: a number is no name (it means another set in every job)', #W == 0)
+    wear(false, { mate }, 'Nothing')
+    check('a name that is not there', #W == 0 and said() == 'No gear set "Nothing": Alla (WHM)', said())
+    wear(true, squad)
+    check('no name: how to use it', #W == 0 and said():find('Use: !squad gearset', 1, true) ~= nil)
+    wear(false, { squad[4] }, 'off')
+    check('one that is at home', said() == 'Doris is not out.', said())
+    U.wear(player, {}, true, { 'wear', 'x' }, deps)
+
+    VARS['SQUAD_GSWEAR_31'], VARS['SQUAD_GSWEAR_33'], VARS['SQUAD_GSWEAR_32'] = WHM * 100 + no, WHM * 100 + no, PLD * 100 + no
+    LINES = {}
+    U.command(player, mate, { 'delete', tostring(no) }, deps, squad)
+    check('a set is deleted: nobody of that job keeps its number, another job\'s stays',
+        VARS['SQUAD_GSWEAR_31'] == 0 and VARS['SQUAD_GSWEAR_33'] == 0 and VARS['SQUAD_GSWEAR_32'] == PLD * 100 + no)
+
+    local many = {}
+    for i = 1, 17 do
+        bodies[100 + i] = body(WHM)
+        many[i] = { id = 100 + i, slot = i, name = 'Abcdefghijklmno', mjob = WHM, race = 1, equip = {} }
+    end
+    G.save(player, WHM, 'Sixteen wearable', { [0] = 17000 })
+    ITEMS[17000].level = 51
+    local most = 0
+    wear(true, many, 'Sixteen', 'wearable')
+    for _, l in ipairs(LINES) do most = math.max(most, #l) end
+    wear(true, many, 'Not', 'there', 'at', 'all')
+    for _, l in ipairs(LINES) do most = math.max(most, #l) end
+    check('a full squad with the longest names: lines a chat can hold (' .. most .. ')', most <= 200)
+end
+
 -- the map server without the functions
 GetSquadGearSets = nil
 G.forget()
@@ -160,7 +248,7 @@ check('an older map server: said, nothing listed', note():find('needs the update
 
 local function slurp(p) local f = assert(io.open(p, 'rb')); local s = f:read('*a'); f:close(); return s end
 local squad = slurp('modules/custom/lua/squad.lua')
-check('!squad gearset and its capability word', squad:find("require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave)", 1, true)
+check('!squad gearset and its capability word', squad:find("require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave, squad)", 1, true)
     and squad:find("',gearsets1'", 1, true))
 
 print(string.format('test_squad_gearset_ui: %d passed, %d failed', passed, failed))

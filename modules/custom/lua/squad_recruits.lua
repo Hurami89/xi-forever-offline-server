@@ -1231,10 +1231,14 @@ end
 -- its spells: the ones a bot of its jobs and levels knows (bots_party.lua P.learn: every one, or with "spells from
 -- scrolls" on the ones under the scroll level), and the scrolls the squad has learned (squad_unlock 60000 + spell id)
 local function learnSpells(bot, owner)
-    pcall(function()
+    if not owner then
+        return
+    end
+
+    local checked, scrolls = pcall(function()
         local P = require('modules/custom/lua/bots_party')
         if type(P) == 'table' and type(P.learn) == 'function' then
-            P.learn(bot)
+            return P.learn(bot, owner)
         end
     end)
 
@@ -1265,7 +1269,7 @@ local function learnSpells(bot, owner)
     -- level before v0.4.27 (P.learn then went by the world's switch). Once per character, what it should not know goes:
     -- a spell on a scroll, of level 18 or more for its jobs, that the squad has not learned.
     pcall(function()
-        if bot:getCharVar(R.PRUNE_VAR) >= 1 then
+        if not checked or type(scrolls) ~= 'boolean' or bot:getCharVar(R.PRUNE_VAR) >= 1 then
             return
         end
 
@@ -1275,7 +1279,7 @@ local function learnSpells(bot, owner)
             return
         end
 
-        if not P.scrollsOn(bot) then
+        if not scrolls then
             bot:setCharVar(R.PRUNE_VAR, 1) -- (its player's rule gives every spell of its level: nothing to take away)
             return
         end

@@ -609,6 +609,10 @@ end
 -- (2026-12-06 review) which job and level each ability needs (squad_ja_jobs_data.lua, from abilities.sql): only a bot whose
 -- main job (or support job, where allowed) has it is asked; BotAbility only says the request was sent
 function Q.canUseAbility(bot, id)
+    if id == 124 then -- Quick Draw is a menu, including in chained orders.
+        return false
+    end
+
     local okD, jaData = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
     local e = okD and type(jaData) == 'table' and jaData.abilities and jaData.abilities[id] or nil
     if e == nil then

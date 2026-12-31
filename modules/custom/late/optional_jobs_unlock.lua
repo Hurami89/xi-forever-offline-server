@@ -7,7 +7,7 @@
 --   Dancer        4 Giant Bird Feathers
 --   Scholar      12 Sheets of Parchment
 --   Geomancer     1 Petrified Log          (the real quest asks for one too) - and he hands over a Matre Bell
---   Rune Fencer   1 Mythril Ingot
+--   Rune Fencer   1 Mythril Ingot           - and he hands over a Sowilo Claymore (2026-12-29)
 -- Only while the job's switch is on. Nothing is said in a cutscene: Guslam's words come as chat lines.
 --
 -- Spells. The spells only these jobs cast (helices, storms and Klimaform; every Indi and Geo spell and the Geomancer's
@@ -32,7 +32,7 @@ xi.optionalUnlock.JOBS =
     { job = xi.job.DNC, title = 'Dancer',      trade = { { xi.item.GIANT_BIRD_FEATHER, 4 } },  words = '4 Giant Bird Feathers' },
     { job = xi.job.SCH, title = 'Scholar',     trade = { { xi.item.SHEET_OF_PARCHMENT, 12 } }, words = '12 Sheets of Parchment' },
     { job = xi.job.GEO, title = 'Geomancer',   trade = { { xi.item.PETRIFIED_LOG, 1 } },       words = 'a Petrified Log', gift = xi.item.MATRE_BELL },
-    { job = xi.job.RUN, title = 'Rune Fencer', trade = { { xi.item.MYTHRIL_INGOT, 1 } },       words = 'a Mythril Ingot' },
+    { job = xi.job.RUN, title = 'Rune Fencer', trade = { { xi.item.MYTHRIL_INGOT, 1 } },       words = 'a Mythril Ingot', gift = xi.item.SOWILO_CLAYMORE },
 }
 
 local function say(player, text)
@@ -128,8 +128,8 @@ xi.optionalUnlock.onTrade = function(player, npc, trade)
             else
                 player:confirmTrade()
                 player:unlockJob(row.job)
-                if row.gift ~= nil then
-                    npcUtil.giveItem(player, row.gift)
+                if row.gift ~= nil and npcUtil.giveItem(player, row.gift) and row.job == xi.job.RUN then
+                    player:setCharVar(xi.optionalUnlock.CLAYMORE_VAR, 1)
                 end
 
                 say(player, string.format('Guslam : That will do. You may now become a %s.', row.title))
@@ -203,9 +203,39 @@ xi.optionalUnlock.bellAgain = function(player)
     return false
 end
 
+-- (2026-12-29, Syfin: "As you get the bell for geo would be a nice touch to get this weapon when unlocking RUN") The
+-- real quest ends with a Sowilo Claymore, a level 1 great sword only a Rune Fencer wields; Guslam now gives it with the
+-- job. Whoever became a Rune Fencer before that gets it at a login, ONCE: unlike the bell nobody needs it, so one that
+-- was thrown away stays gone.
+xi.optionalUnlock.CLAYMORE_VAR = 'OptionalRunClaymore'
+xi.optionalUnlock.claymoreOnce = function(player)
+    if
+        not optionalJobs.open(xi.job.RUN) or
+        not player:hasJob(xi.job.RUN) or
+        xi.optionalUnlock.closedTo(player) or
+        player:getCharVar(xi.optionalUnlock.CLAYMORE_VAR) ~= 0
+    then
+        return false
+    end
+
+    if player:hasItem(xi.item.SOWILO_CLAYMORE) then
+        player:setCharVar(xi.optionalUnlock.CLAYMORE_VAR, 1)
+        return false
+    end
+
+    if player:getFreeSlotsCount() > 0 and player:addItem(xi.item.SOWILO_CLAYMORE) then
+        player:setCharVar(xi.optionalUnlock.CLAYMORE_VAR, 1)
+        say(player, 'A Sowilo Claymore lies in your bag: Guslam now gives one to every new Rune Fencer.')
+        return true
+    end
+
+    return false
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     teachSafely(player, true)
     pcall(xi.optionalUnlock.bellAgain, player)
+    pcall(xi.optionalUnlock.claymoreOnce, player)
 
     return super(player, firstLogin, zoning)
 end)

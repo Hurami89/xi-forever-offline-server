@@ -61,21 +61,34 @@ describe('Optional jobs: artifact armour sources', function()
 
             local player = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = j.job, level = 60 })
             if on(j.setting) then
+                -- (2026-12-30) one talk: the artifact weapon (level 40) and the task
+                player.entities:gotoAndTrigger('Guslam', { eventId = 155 })
                 if A.JOBS[j.job].weapon ~= nil then
-                    -- the first word gives the artifact weapon (level 40), the next the task
-                    player.entities:gotoAndTrigger('Guslam')
                     assert(player:hasItem(A.itemOf(A.JOBS[j.job].weapon, player)), 'no artifact weapon')
                     assert(player:getCharVar(var(j, 'Weapon')) == 1, 'the weapon is not marked')
                 end
 
-                player.entities:gotoAndTrigger('Guslam', { eventId = 155 })
                 assert(player:getCharVar(var(j, 'Stage')) == 1, 'the quest is not taken: stage ' .. player:getCharVar(var(j, 'Stage')))
+                player.entities:gotoAndTrigger('Guslam', { eventId = 43 })
             else
                 pcall(function()
                     player.entities:gotoAndTrigger('Guslam')
                 end)
                 assert(player:getCharVar(var(j, 'Stage')) == 0, 'the quest was taken with the switch off')
             end
+        end)
+
+        it(j.name .. ': below level 50 Guslam gives the weapon and no task', function()
+            if not on(j.setting) or A.JOBS[j.job].weapon == nil then
+                return
+            end
+
+            local player = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = j.job, level = 45 })
+            pcall(function()
+                player.entities:gotoAndTrigger('Guslam')
+            end)
+            assert(player:hasItem(A.itemOf(A.JOBS[j.job].weapon, player)), 'no artifact weapon at 45')
+            assert(player:getCharVar(var(j, 'Stage')) == 0, 'the task at level 45')
         end)
 
         it(j.name .. ': the Old Gauntlets come from its coffer', function()
@@ -508,6 +521,113 @@ describe('Optional jobs: the Geomancer\'s relic weapon', function()
     end)
 end)
 
+-- (2026-12-30, Kreeps) A Rune Fencer with a Scholar and a Geomancer mate out: Guslam had three offers of one rank and
+-- took them in turn, and the mates' two started nothing. The player's own comes first now, a mate's after it, one task
+-- at a time (they share the Old Gauntlets).
+describe('Optional jobs: Guslam with called mates on other optional jobs', function()
+    local kept, mates, owner
+
+    local function asMates(player, list)
+        for _, member in ipairs(list) do
+            player.actions:inviteToParty(member)
+            member.actions:acceptPartyInvite()
+        end
+
+        xi.test.world:tick()
+        -- (af_party.lua asks xi.v2.member.heldBy whose character body a party member is)
+        xi.v2 = rawget(xi, 'v2') or {}
+        xi.v2.member = xi.v2.member or {}
+        kept, mates, owner = xi.v2.member.heldBy, {}, player:getID()
+        for _, member in ipairs(list) do
+            mates[member:getID()] = true
+        end
+
+        xi.v2.member.heldBy = function(member)
+            if mates[member:getID()] then
+                return owner
+            end
+
+            return kept and kept(member) or 0
+        end
+    end
+
+    after_each(function()
+        if mates ~= nil then
+            xi.v2.member.heldBy = kept
+            kept, mates, owner = nil, nil, nil
+        end
+    end)
+
+    it('the player\'s own task first, then one for a mate, one at a time', function()
+        if not (on('ENABLE_SCH_DNC') and on('ENABLE_GEO_RUN')) then
+            return
+        end
+
+        local RUN, GEO, SCH = JOBS[4], JOBS[3], JOBS[2]
+        local player = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.RUN, level = 64 })
+        local geo    = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.GEO, level = 60 })
+        local sch    = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.SCH, level = 60 })
+        asMates(player, { geo, sch })
+
+        local function stages()
+            return player:getCharVar(var(RUN, 'Stage')), player:getCharVar(var(GEO, 'Stage')), player:getCharVar(var(SCH, 'Stage'))
+        end
+
+        -- the first talk: both weapons, and the player's own task
+        player.entities:gotoAndTrigger('Guslam', { eventId = 155 })
+        local own, g, s = stages()
+        assert(own == 1 and g == 0 and s == 0, string.format('first talk: RUN %d GEO %d SCH %d', own, g, s))
+        assert(player:hasItem(xi.item.BEORC_SWORD) and player:hasItem(xi.item.DOWSERS_WAND), 'the own weapon and the mate\'s')
+
+        -- while it is under way Guslam reminds, and offers nothing for the mates
+        for _ = 1, 3 do
+            player.entities:gotoAndTrigger('Guslam', { eventId = 43 })
+        end
+
+        own, g, s = stages()
+        assert(own == 1 and g == 0 and s == 0, string.format('under way: RUN %d GEO %d SCH %d', own, g, s))
+        assert(not A.handsInTheWay(player, xi.job.RUN) and A.handsInTheWay(player, xi.job.GEO), 'what is in the way')
+
+        -- the own hands done: one mate's task starts, and only one
+        player:setCharVar(var(RUN, 'Stage'), 2)
+        player.entities:gotoAndTrigger('Guslam', { eventId = 155 })
+        own, g, s = stages()
+        assert(own == 2 and g + s == 1, string.format('a mate\'s task: RUN %d GEO %d SCH %d', own, g, s))
+        player.entities:gotoAndTrigger('Guslam', { eventId = 43 })
+        local _, g2, s2 = stages()
+        assert(g2 == g and s2 == s, 'a second mate\'s task at the same time')
+
+        -- that one done: the other mate's
+        player:setCharVar(var(g == 1 and GEO or SCH, 'Stage'), 2)
+        player.entities:gotoAndTrigger('Guslam', { eventId = 155 })
+        _, g, s = stages()
+        assert(g + s == 3, string.format('the other mate\'s task: GEO %d SCH %d', g, s))
+    end)
+
+    it('a mate\'s task alone starts too, and !af says when another is in the way', function()
+        if not on('ENABLE_GEO_RUN') then
+            return
+        end
+
+        local GEO, RUN = JOBS[3], JOBS[4]
+        local player = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.WAR, level = 60 })
+        local geo    = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.GEO, level = 60 })
+        asMates(player, { geo })
+        player.entities:gotoAndTrigger('Guslam', { eventId = 155 })
+        assert(player:getCharVar(var(GEO, 'Stage')) == 1, 'the Geomancer mate\'s task did not start')
+
+        -- the same character as a Rune Fencer: the mate's task is in the way of its own
+        local run = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.RUN, level = 60 })
+        run:setCharVar(var(GEO, 'Stage'), 1)
+        local lines = table.concat(xi.optionalAf.lines(run) or {}, ' ')
+        assert(lines:find('finish the other hands task', 1, true), '!af: ' .. lines)
+        run:setCharVar(var(GEO, 'Stage'), 2)
+        lines = table.concat(xi.optionalAf.lines(run) or {}, ' ')
+        assert(lines:find('Hands: talk to Guslam', 1, true), '!af with it done: ' .. lines)
+        assert(run:getCharVar(var(RUN, 'Stage')) == 0, 'the Rune Fencer\'s own task')
+    end)
+end)
+
 describe('Optional jobs: the Rune Fencer\'s relic weapon, the Geomancer\'s bell, the Geomancer\'s merits', function()
     it('Epeolatry is a level 75 great sword for a Rune Fencer here', function()
         local run = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.RUN, level = 74 })
@@ -536,7 +656,8 @@ describe('Optional jobs: the Rune Fencer\'s relic weapon, the Geomancer\'s bell,
         assert(not low:hasItem(21461), 'a bell at level 69')
 
         local geo = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.GEO, level = 70 })
-        geo.entities:gotoAndTrigger('Guslam') -- (the artifact weapon first)
+        geo.entities:gotoAndTrigger('Guslam') -- (the artifact weapon, the bell and the task at one talk)
+        assert(geo:hasItem(21461) and geo:hasItem(xi.item.DOWSERS_WAND), 'weapon and bell at the first talk')
         geo.entities:gotoAndTrigger('Guslam')
         assert(geo:hasItem(21461), 'no Filiae Bell at level 70')
         assert(geo:getCharVar('HQuest[OptionalHandsGeomancer]Bell') == 1, 'the bell is not marked')

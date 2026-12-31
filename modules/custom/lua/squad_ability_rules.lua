@@ -26,12 +26,14 @@ A.DATA_MODULE       = 'modules/custom/lua/squad_ja_jobs_data'
 A.TABLE_VERSION     = 3    -- version 3 has the merit ids; older tables are refused
 A.FIRST_PET_ABILITY = 512  -- ABILITY_HEALING_RUBY (ability.h): from here on the abilities are the pets' own
 A.PET_COMMANDS      = 55   -- ABILITY_PET_COMMANDS: a menu entry, not an ability
+A.QUICK_DRAW        = 124  -- the Corsair menu. The actions are Fire Shot through Dark Shot (125-132).
 
--- (2026-11-29, Art-Machine: "Frequent R0 suddenly") Job abilities a squad mate never uses, whatever its job: their
--- scripts are written for a player's equipment. Call Beast and Bestial Loyalty look for a jug pet in the ammo slot
+-- Job abilities a squad mate never uses. Quick Draw is a menu.
+-- (2026-11-29, Art-Machine: "Frequent R0 suddenly") Call Beast and Bestial Loyalty look for a jug pet in the ammo slot
 -- (beastmaster.lua getValidJugPetID), which a squad mate does not have; on a server without the C++ fix in
 -- getWeaponSubSkillType that took the map server down. A squad Beastmaster gets its pet from Squads (petTick).
 A.NOT_FOR_MATES = {
+    [A.QUICK_DRAW] = 'is a menu. Choose a named shot such as Fire Shot',
     [85]  = 'needs a jug pet in the ammo slot, which a squad mate does not have (Squads calls its Beastmaster\'s pet)', -- CALL_BEAST
     [387] = 'needs a jug pet in the ammo slot, which a squad mate does not have (Squads calls its Beastmaster\'s pet)', -- BESTIAL_LOYALTY
 }
@@ -262,7 +264,7 @@ end
 function A.allowGambit(mob, abilityId)
     local owner = A.ownerOf(mob)
     if owner == nil then
-        return true
+        return abilityId ~= A.QUICK_DRAW -- a bot's own profile cannot execute a menu either
     end
 
     -- (2026-12-18, Discord blitz "New squadmate merit abilities...") owner = whose merits count (A.meritHolder): a body

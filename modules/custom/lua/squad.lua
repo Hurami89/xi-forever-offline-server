@@ -553,6 +553,7 @@ local function usage(player)
     say(player, '!squad lockstyle <slot> <item> [equip slot] | set | off [equip slot]   - how a mate looks, whatever it wears')
     say(player, '!squad give <Cipher> saves it to your collection and uses the item. V2 squadmates cannot wear Cipher looks.')
     say(player, '!squad gear <slot>   (gear is saved per job; equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back)')
+    say(player, '!squad gearset <slot | all> wear <name>   - put on the saved gear set of that name (each mate its own job\'s)   |   !squad gearset <slot | all> wear off')
     say(player, '!squad rename <slot> <name>   |   !squad delete <slot>')
     say(player, '!squad call [slot or all]   |   !squad dismiss [slot]   |   !squad food   (what they have eaten)')
     say(player, '!squad ls   |   !squad ls <slot | all> on | off   - put squad mates on your linkshell: they talk there, out with you or not')
@@ -1491,7 +1492,7 @@ local CAMP_WANT_ABOVE   = 25        -- a kind of monster you picked: pulled up t
 local CAMP_LIST_MAX     = 80        -- kinds of monster listed in the menu
 
 -- the kinds of monster around the camp (within the pull range), for the menu: { name, lo, hi, count, fits }
-local function campKinds(player, c)
+function xi.squad.campKinds(player, c)
     local zone = player:getZone()
     if zone == nil or c == nil then
         return {}
@@ -1525,6 +1526,11 @@ local function campKinds(player, c)
             end
 
             local name, ml = mob:getName(), mob:getMainLvl()
+            -- Uninitialized spawns have no level. Keep known levels during respawn.
+            if ml <= 0 then
+                return
+            end
+
             local k = byName[name]
             if k == nil then
                 k = { name = name, lo = ml, hi = ml, count = 0 }
@@ -1668,7 +1674,7 @@ end
 -- A global: this file is at Lua's limit for locals.
 function squadCampWaitsFor(player, member)
     local hp = percentOf(member, 'getHP', 'getMaxHP')
-    local mp = member:getMaxMP() > 0 and percentOf(member, 'getMP', 'getMaxMP') or 100
+    local mp = SQUAD_CAMPX.usesMP(member) and percentOf(member, 'getMP', 'getMaxMP') or 100
     local resting = member:getAnimation() == xi.animation.HEALING
     local needHp = SQUAD_CAMPX.readyHp(player)
     if BotIsBot and BotIsBot(member:getID()) then
@@ -1863,6 +1869,23 @@ function SQUAD_CAMPX.healers(player, trusts)
     return out
 end
 
+-- (2026-12-28, Discord Jaymz: the camp waited for the MP of a Thief / Ninja, all of it +25 from its legs) Does the camp count this
+-- member's MP? A healer's, and anyone's whose main or support job casts (bots_hunt_fight.lua H.usesMP, as bots rest by).
+function SQUAD_CAMPX.usesMP(member, healerSet)
+    if member:getMaxMP() <= 0 then
+        return false
+    elseif healerSet ~= nil and healerSet[member:getID()] then
+        return true
+    end
+
+    local ok, hunt = pcall(require, 'modules/custom/lua/bots_hunt')
+    if not ok or type(hunt) ~= 'table' or hunt.usesMP == nil then
+        return true
+    end
+
+    return hunt.usesMP(member)
+end
+
 -- F6: the MP (%) a mate needs before the next pull. Unset (0): Others MP for everyone, as before. Set: the healers need
 -- that much instead (higher or lower), everyone else keeps Others MP (SQUAD_CAMPX.othersMp, 30 unless set).
 function SQUAD_CAMPX.mpNeed(player, trust, healerSet)
@@ -1987,7 +2010,7 @@ function SQUAD_CAMPX.notReady(player, trusts)
         local need = SQUAD_CAMPX.mpNeed(player, trust, healers)
         local needHp = SQUAD_CAMPX.readyHp(player)
         if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
-            (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < need) then
+            (SQUAD_CAMPX.usesMP(trust, healers) and percentOf(trust, 'getMP', 'getMaxMP') < need) then
             return string.format('%s HP %d%% MP %d%% (needs %d%% HP, %d%% MP)', SQUAD_CAMPX.nameOf(trust), percentOf(trust, 'getHP', 'getMaxHP'),
                 percentOf(trust, 'getMP', 'getMaxMP'), needHp, need)
         end
@@ -2883,6 +2906,10 @@ local function campPick(player, c)
 
             -- the kinds you picked in the menu (any level up to a little above yours), or the usual level window
             local ml = mob:getMainLvl()
+            if ml <= 0 then
+                return false
+            end
+
             if #wants > 0 then
                 if ml > lvl + CAMP_WANT_ABOVE then
                     return false
@@ -3310,7 +3337,7 @@ function SQUAD_CAMPX.ready(player, c, puller, trusts, now)
     c.waitIds = {}
     for _, member in ipairs(mates) do
         if percentOf(member, 'getHP', 'getMaxHP') < SQUAD_CAMPX.readyHp(player) or
-            (member:getMaxMP() > 0 and percentOf(member, 'getMP', 'getMaxMP') < SQUAD_CAMPX.mpNeed(player, member, healerSet)) then
+            (SQUAD_CAMPX.usesMP(member, healerSet) and percentOf(member, 'getMP', 'getMaxMP') < SQUAD_CAMPX.mpNeed(player, member, healerSet)) then
             c.waitIds[member:getID()] = true
         end
     end
@@ -3361,7 +3388,7 @@ function SQUAD_CAMPX.ready(player, c, puller, trusts, now)
         local needMp = SQUAD_CAMPX.mpNeed(player, trust, healerSet)
         local needHp = SQUAD_CAMPX.readyHp(player)
         if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
-            (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < needMp) then
+            (SQUAD_CAMPX.usesMP(trust, healerSet) and percentOf(trust, 'getMP', 'getMaxMP') < needMp) then
             local name = SQUAD_CAMPX.nameOf(trust)
             local text
             if not trust:isAlive() then
@@ -5640,7 +5667,7 @@ function squadAutoEquip(player, mate, sync)
 
             if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info, c.id)) then
                 use(c.id)
-                return c.id, c.info
+                return c.id, c.info, c.score
             end
         end
 
@@ -5761,7 +5788,7 @@ function squadAutoEquip(player, mate, sync)
         end
         return info.subskill or 0
     end
-    local rangeId, rangeInfo
+    local rangeId, rangeInfo, rangeScore
     if locked(2) then
         rangeId = saved[2]
         rangeInfo = infoOf(rangeId)
@@ -5784,7 +5811,7 @@ function squadAutoEquip(player, mate, sync)
             rangeId, rangeInfo = best(2, function(i) return (i.skill or 0) == ammoSkill end)
             pick[2] = rangeId
         else
-            rangeId, rangeInfo = best(2)
+            rangeId, rangeInfo, rangeScore = best(2)
             pick[2] = rangeId
         end
 
@@ -5802,9 +5829,40 @@ function squadAutoEquip(player, mate, sync)
             -- EquipArmor removes the ranged weapon if a bullet goes on beside a crossbow
             -- or a bolt beside a gun. Only bows share arrows across weapon subtypes.
             local kind = ammoType(rangeInfo, rangeId)
-            pick[3] = best(3, function(i, id)
+            local projectile, _, ammoScore = best(3, function(i, id)
                 return (i.skill or 0) == rs and (rs == 25 or ammoType(i, id) == kind)
-            end) or 0
+            end)
+            pick[3] = projectile or 0
+
+            -- Every job can use Light Crossbow to pull. Choosing Ranged first
+            -- used to shut out even a higher-rated piece in Ammo. Compare the
+            -- complete pair only when both slots are free and rated.
+            if
+                scored and rangeScore and not sync and xi.item and rangeId == xi.item.LIGHT_CROSSBOW and
+                job ~= xi.job.RNG and job ~= xi.job.COR and
+                player:getCharVar(string.format('SQUAD_AUTOATK_%d', mate.id)) ~= 4 and
+                player:getCharVar(string.format('SQUAD_PULLOPEN_%d', mate.id)) ~= SQUAD_CAMPX.OPENERS.ranged
+            then
+                local camp = camps[player:getID()]
+                if not camp or SQUAD_CAMPX.pullerId(camp, player) ~= mate.id then
+                    local pairScore = rangeScore + (ammoScore or 0)
+                    for _, c in ipairs(cand) do
+                        if c.score <= pairScore then
+                            break
+                        end
+
+                        -- The level tie-breaker alone does not make pet food or a jug useful.
+                        if
+                            hasBit(c.info.slot, xi.slot.AMMO) and (c.info.skill or 0) == 0 and
+                            c.score > (c.info.level or 0) * 0.005 + 0.0001 and not used[c.id]
+                        then
+                            pick[2], pick[3] = 0, c.id
+                            use(c.id)
+                            break
+                        end
+                    end
+                end
+            end
         elseif pick[2] ~= nil then
             -- (2026-12-06, R19) Ranged changed to something that shoots nothing (a throwing weapon): arrows or bolts left
             -- in Ammo would have no bow to go with, so they come off
@@ -9341,7 +9399,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             pcall(function() say(player, require('modules/custom/lua/squad_camp_prio').panelLine(player)) end)
             -- (2026-12-30, the owner) campface|<1/0>: the camp's tank turns the monster away from the party (squad_camp_face.lua)
             pcall(function() say(player, require('modules/custom/lua/squad_camp_face').panelLine(player)) end)
-            for _, k in ipairs(campKinds(player, c)) do
+            for _, k in ipairs(xi.squad.campKinds(player, c)) do
                 say(player, string.format('squadpanel:campmob|%s|%d|%d|%d|%d', k.name, k.lo, k.hi, k.count, k.fits and 1 or 0))
             end
         end
@@ -11089,6 +11147,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    -- (2026-12-29) !squad gearset all wear <name | off>: every mate that is out wears its job's gear set of that name
+    if action == 'gearset' and string.lower(arg1 or '') == 'all' then
+        require('modules/custom/lua/squad_gearset_ui').wear(player, squad, true,
+            string.lower(arg2 or '') == 'wear' and { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 } or {}, xi.squad.gearSave)
+        return
+    end
+
     local mate = findMate(squad, tonumber(arg1) or 0)
     -- (unified gambits, 2026-12-05) a bot player of your party that the gambit engine runs takes these settings by its name, as a
     -- squad mate does (stored under its character id; its rules are built again by itself: bots_party.lua)
@@ -11548,7 +11613,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     elseif action == 'gearset' then
         -- (2026-12-14, gear swaps stage 4) the Gear sets tab: the player's named gear sets of the mate's job
         -- (squad_gearset_ui.lua; servermenu 1.81, capability gearsets1)
-        require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave)
+        require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave, squad)
         return
     elseif action == 'gear' then
         local worn = mate.equip[mate.mjob] or {}
@@ -13356,8 +13421,13 @@ local function applyRules(mob, rules, isSub)
                 end
 
                 if rule.wake == true and ai.c.WAKE ~= nil and okRs and Rs.subjectReady and Rs.subjectReady() then
+                    local inFight = true
+                    for _, part in ipairs(parts) do
+                        inFight = inFight and (type(part) ~= 'table' or part[1] ~= ai.c.OUT_OF_COMBAT)
+                    end
+
                     parts[#parts + 1] = { ai.c.WAKE, 0 }
-                    if not broken then
+                    if not broken and inFight then
                         -- (F18) how many rules may run while it rests in a fight: the Squads menu warns when there are none
                         mob:setLocalVar('SQUAD_WAKE_RULES', mob:getLocalVar('SQUAD_WAKE_RULES') + 1)
                     end
@@ -14701,7 +14771,7 @@ function SQUAD_CAMPX.pullOrder(player)
         local hp, mp = percentOf(member, 'getHP', 'getMaxHP'), percentOf(member, 'getMP', 'getMaxMP')
         if short == nil and hp < SQUAD_CAMPX.readyHp(player) then
             short = string.format('%s is at %d%% HP', SQUAD_CAMPX.nameOf(member), hp)
-        elseif short == nil and member:getMaxMP() > 0 and mp < SQUAD_CAMPX.mpNeed(player, member, healerSet) then
+        elseif short == nil and SQUAD_CAMPX.usesMP(member, healerSet) and mp < SQUAD_CAMPX.mpNeed(player, member, healerSet) then
             short = string.format('%s is at %d%% MP', SQUAD_CAMPX.nameOf(member), mp)
         end
     end

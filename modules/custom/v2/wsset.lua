@@ -95,6 +95,12 @@ function WS.before(bot, _)
         return
     end
 
+    -- (2026-12-29) a gear set its player put on by hand stays as it is, also for a weapon skill (gearswap.lua S.wear)
+    local swap = rawget(xi.v2, 'gearswap')
+    if type(swap) == 'table' and type(swap.wornBy) == 'function' and swap.wornBy(bot) ~= nil then
+        return
+    end
+
     local back = {}
     for slot = WS.FIRST_SLOT, WS.LAST_SLOT do
         local want = set[slot]

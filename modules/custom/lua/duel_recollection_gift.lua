@@ -28,6 +28,7 @@
 -- (2026-12-15) "had already" counts the trove too (XITrove): a tablet stored there must not bring a second Rare copy.
 -- (2026-12-29) Pom Pop (8114, the Courier Recollection) the same way, for whoever had finished Gobbiebag Part VI.
 -- Moogle Tennis (8115, the Rally Recollection) follows the same rule for Gobbiebag Part VII.
+-- (2026-12-30) Blitzball (8116, the Blitz Recollection) too, for Gobbiebag Part VIII.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -54,6 +55,11 @@ local GIFTS =
     { item = 8115, marker = '[CB]TennisGift', text = 'the Rally Recollection: Moogle Tennis (Gobbiebag Part VII).',
       only = function(player)
           local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VII
+          return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
+      end },
+    { item = 8116, marker = '[CB]BlitzGift', text = 'the Blitz Recollection: Blitzball (Gobbiebag Part VIII).',
+      only = function(player)
+          local id = xi.quest and xi.quest.id and xi.quest.id.jeuno and xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VIII
           return id ~= nil and player:hasCompletedQuest(xi.questLog.JEUNO, id)
       end },
 }

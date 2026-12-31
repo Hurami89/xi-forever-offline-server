@@ -59,7 +59,9 @@ xi.optionalAf.lines = function(player)
     if stage == A.STAGE_DONE then
         lines[#lines + 1] = 'Hands: you have them from Borghertz.'
     elseif stage == A.STAGE_NONE then
+        -- (2026-12-30) the hands tasks share the Old Gauntlets: one at a time, a mate's included
         lines[#lines + 1] = player:getMainLvl() < 50 and 'Hands: reach level 50, then talk to Guslam in Upper Jeuno.'
+            or A.handsInTheWay(player, job) and 'Hands: finish the other hands task you have taken first, then talk to Guslam in Upper Jeuno.'
             or 'Hands: talk to Guslam in Upper Jeuno.'
     elseif not player:hasKeyItem(xi.keyItem.OLD_GAUNTLETS) then
         lines[#lines + 1] = string.format('Hands: find the Old Gauntlets in a treasure coffer in %s (trade it the coffer key).', zone)

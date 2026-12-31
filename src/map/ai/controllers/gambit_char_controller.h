@@ -80,4 +80,6 @@ private:
     timer::time_point                           m_PausedUntil{};
     position_t                                  m_MasterStillPos{};   // where its player last stood still
     timer::time_point                           m_MasterStillSince{}; // ...and since when
+    timer::time_point                           m_UpForRuleUntil{};   // up from its rest for a "Wake to act" rule, not to do more
+    bool                                        m_Seated{};           // it sat at the last tick
 };

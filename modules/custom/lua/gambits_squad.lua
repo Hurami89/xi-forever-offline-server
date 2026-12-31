@@ -189,6 +189,10 @@ end
 
 -- (version 6) a job ability this server has loaded (abilities of disabled content are not loaded at all, ability.cpp)
 local function abilityLoaded(id)
+    if id == 124 then -- Quick Draw opens a menu. Only offer the named shots.
+        return false
+    end
+
     local get = rawget(_G, 'GetAbility')
     if type(get) ~= 'function' then
         return true -- (no way to tell: as before)

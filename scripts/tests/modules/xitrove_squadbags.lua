@@ -438,6 +438,34 @@ describe('Module: squad bags (the squad scripts)', function()
             not string.find(joined, 'squadfood:b|', 1, true), 'level 2: ' .. joined)
     end)
 
+    it('offers the Power Gi only after a successful Overnight Delivery', function()
+        local p, accid = spawn()
+        local squad = squadOf(p, 'Vega')
+        local mate = squad[1]
+        mate.mjob = xi.job.MNK
+        mate.jobs = { [xi.job.MNK] = { level = 13 } }
+        local rewards = require('modules/custom/lua/squad_rewards')
+        local gi = xi.item.POWER_GI
+        local cape = xi.item.WHITE_CAPE
+        local log, quest = xi.questLog.WINDURST, xi.quest.id.windurst.OVERNIGHT_DELIVERY
+        p:addGil(10000 - p:getGil())
+        p:addQuest(log, quest)
+        p:delQuest(log, quest)
+        assert(not rewards.buy(p, mate, gi) and p:getGil() == 10000)
+        p:completeQuest(log, quest)
+        local rows = rewards.uiLines(p, squad, 1)
+        assert(has(rows, string.format('%d.6500.0.1.32', gi)))
+        assert(has(rows, string.format('%d~Overnight Delivery', gi)))
+        assert(not has(rows, string.format('%d~Distant Loyalties', cape)))
+        assert(rewards.buy(p, mate, gi))
+        assert(not rewards.buy(p, mate, gi))
+        assert(p:getGil() == 3500 and bagOf(accid, mate.id)[gi] == 1)
+        p:completeQuest(xi.questLog.SANDORIA, xi.quest.id.sandoria.DISTANT_LOYALTIES)
+        rows = rewards.uiLines(p, squad, 1)
+        assert(has(rows, string.format('%d~Distant Loyalties', cape)))
+        assert(has(rows, string.format('%d.16000.0.0.32768', cape)))
+    end)
+
     -- (step 6b, D23) a copy of a one-time quest reward (Rare + Ex) bought into the real bag (squad_rewards.lua R.uiLines)
     it('Rewards: a Rare/Ex quest reward is bought into the real bag after its tier quest, once, for level x 500 gil', function()
         local p, accid = spawn()

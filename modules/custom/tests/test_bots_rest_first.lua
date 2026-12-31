@@ -1,7 +1,7 @@
--- (2026-12-17, the owner: "if rest is on, and they aren't executing a gambit, they should rest") Rest between fights with a plan's row:
--- the part of bots.lua that sits a member down, cut out of the file and run a second at a time on stand-ins. A member below its row's
--- % of HP or MP sits until it is full; a rule that acts stands it up, and it sits again a few seconds later; a rule that cannot act
--- leaves it seated; the same at camp. Without plans, or on a map server without the rules of a seated member: the numbers of before.
+-- Rest between fights: the part of bots.lua that sits a member down, cut out of the file and run a second at a time on stand-ins. A
+-- member below its row's % of HP or MP sits until it is full. Only a rule marked "Wake to act" stands it up before its MP is full;
+-- then it sits again a few seconds later; the same at camp. Without plans, or on a map server without the rules of a seated member:
+-- the numbers of before.
 --   luajit test_bots_rest_first.lua <server root>
 local ROOT = assert(arg[1], 'usage: test_bots_rest_first.lua <server root>')
 local passed, failed = 0, 0
@@ -68,14 +68,19 @@ local function world(hp, mp, row, engine, pets)
     end
     W.think = turn(pets or {}, partyPlay, 8,
         function() return { x = 0, y = 0, z = 0 } end, function() return false end)
-    -- n seconds; rule(): true when a rule can act this second
+    -- what the engine lets a seated member run (gambits_support.h SeatedRunsSupport, IsWakeGambit)
+    local function mayRun()
+        return bot.anim ~= 33 or W.wakes or (bot.maxMp > 0 and bot.mp >= bot.maxMp)
+    end
+
+    -- n seconds; rule(): true when a rule can act this second (W.wakes: it is marked "Wake to act")
     function W.run(n, rule, camp)
         for _ = 1, n do
             now = now + 1
             if bot.casting > 0 then
                 bot.casting = bot.casting - 1
                 if bot.casting == 0 then bot.mp = math.max(0, bot.mp - 5) end
-            elseif rule ~= nil and (bot.anim ~= 33 or bot.vars.SQUAD_REST_RULES == 1) and rule() then
+            elseif rule ~= nil and mayRun() and rule() then
                 bot.anim, bot.casting = 0, 2 -- (the engine stands it up and casts)
             end
             W.think(bot, W.st, leader, camp, 1)
@@ -150,8 +155,31 @@ check(W.sits == 0, 'a plan in use: its row decides, not that %')
 W = world(100, 60, 50, false) W.run(20)
 check(W.sits == 0, 'its rules cannot run while it sits, row 50: 60 % stands')
 
--- 2. its rules first
-W = world(100, 50, 100) W.run(10)
+-- 2. a rule without "Wake to act" waits until its MP is full, one with it stands it up
+for _, row in ipairs({ 100, false }) do
+    local mode = row and 'plan' or 'no plan'
+    W = world(60, 1, row or nil) W.run(10)
+    local asked = 0
+    W.run(60, function() asked = asked + 1 return true end)
+    check(asked == 0 and sitting(W) and W.sits == 1 and W.bot.mp == 1, mode .. ': a White Mage at 1 % MP with a Cure to cast stays seated')
+    W.bot.mp = 100
+    W.run(1, function() return true end)
+    check(W.bot.casting > 0 and W.bot.anim == 0, mode .. ': ... with full MP it gets up for that Cure')
+    W.run(12)
+    check(sitting(W) and W.bot.mp == 95, mode .. ': ... and rests again after it')
+end
+
+W = world(100, 1, 100) W.run(10)
+local acted = 0
+xi.v2.party.alliancesOn = function() return true end
+W.bot.getParty = function() acted = acted + 1 return {} end
+W.run(10)
+check(acted == 0 and sitting(W), 'nobody low on HP is looked for: no rule of its own beside the Gambits')
+W = world(100, 60, 100) W.bot.maxMp = 0 W.bot.hp = 50 W.run(10)
+W.run(20, function() return true end)
+check(sitting(W) and W.sits == 1, 'a member without MP: seated until its HP is back')
+
+W = world(100, 50, 100) W.wakes = true W.run(10)
 check(sitting(W) and W.bot.vars.SQUAD_REST_RULES == 1, 'it sits, and its engine is told that its rules come first')
 local once = true
 W.run(1, function() local go = once once = false return go end)
@@ -171,6 +199,17 @@ check(not sitting(W), 'an area spell it must walk in for: up, and it walks')
 W.run(2) check(W.sits == 1, '... no sitting down on the way')
 W.bot.walksIn = false W.run(6)
 check(sitting(W), '... then it rests again')
+W = world(100, 60, nil) W.leader.anim = 33 W.run(2) W.bot.walksIn = true W.run(7)
+check(not sitting(W) and W.sits == 1, 'without plans, you rest: it does not sit down and stand up in turns on its way in')
+W.bot.walksIn = false W.run(2)
+check(sitting(W), '... then it rests again')
+for _, row in ipairs({ 40, false }) do
+    W = world(100, 30, row or nil) W.leader.vars.SQUAD_IDLEREST_PCT = 40 W.run(12)
+    W.bot.mp = 80 W.bot.walksIn = true W.run(3) W.bot.walksIn = false W.run(8)
+    check(sitting(W), 'up from its rest for a walk to a cast: it rests on, above its line of 40 % too')
+    W.bot.mp = 100 W.run(1) W.bot.mp = 80 W.run(20)
+    check(not sitting(W), '... until it was full')
+end
 -- an ability: no spell to see, it just stands
 W = world(100, 50, 100) W.run(10) W.bot.anim = 0 W.run(3)
 check(W.bot.anim == 0, 'stood up by an ability: up for a few seconds')
@@ -251,7 +290,7 @@ end
 W = world(100, 50, nil) W.leader.vars.SQUAD_IDLEREST_OFF = 1 W.run(20)
 check(W.sits == 0, 'without plans, !squad idlerest off: it stands')
 
--- (2026-12-17, the owner: "a rule that fires wins") its HP cures run while it sits or stands by: the engine's one switch asks the mark
+-- (2026-12-17, the owner: "a rule that fires wins") its HP cures run while it stands by: the engine's one switch asks the mark
 -- this code sets on the members of a player with plans, whatever the row says (gambits_support.h: src/test squad_threat_tests.cpp)
 do
     local R = world(100, 50, 0)
@@ -265,12 +304,14 @@ do
     f:close()
     check(engine:find('auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool\n{\n    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;\n}', 1, true) ~= nil,
         'gambits_container.cpp: one switch decides for whom')
-    -- The Sneak and Trick Attack window also checks support. Check the three rest conditions directly.
-    check(engine:find('restRules && IsSupportGambit(gambit, hpRules)', 1, true) and
+    check(engine:find('const bool seated = wakeOnly && !IsWakeGambit(gambit);', 1, true) ~= nil,
+        '... a seated member: "Wake to act" alone decides, for a Raise and a cure too')
+    -- The Sneak and Trick Attack window also checks support. Check the other two conditions directly.
+    check(
         engine:find('supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)', 1, true) and
         engine:find('OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)', 1, true) and
         not engine:find('IsSupportGambit(gambit))', 1, true),
-        '... for a member that sits, stands by, or is on its way to its spot')
+        '... for a member that stands by, or is on its way to its spot')
 end
 
 -- (2026-12-17, review) a Summoner whose set has "no avatar, out of combat: summon": it sat and let the avatar go, stood up and called it,
@@ -324,7 +365,8 @@ do
     S = summoner(60, 100)
     avatar, S.st.petNoneAt, S.st.petFightAt = true, now - 100, now - 1
     S.seconds(90, true)
-    check(calls == 1 and avatar and sitting(S), 'with a rule that calls one between fights: let go and called once, then it rests with it: called ' .. calls)
+    check(calls == 1 and avatar and S.bot.mp >= 98,
+        'with a rule that calls one between fights: let go, called once its MP is full, and kept: called ' .. calls)
     S = summoner(80, 50)
     avatar = true
     S.seconds(15, false)

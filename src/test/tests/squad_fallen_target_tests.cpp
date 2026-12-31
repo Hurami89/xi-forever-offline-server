@@ -98,7 +98,17 @@ TEST_CASE("fallen: a walk that gets nowhere is given up", "[squad][fallen]")
     CHECK(Judge(f) == Pick::InReach); // (it reaches it after all)
 }
 
-TEST_CASE("fallen: its rules run between fights and while resting, spells only", "[squad][fallen]")
+TEST_CASE("resting: all support rules only between fights with full MP", "[squad][rest]")
+{
+    using gambits::support::SeatedRunsSupport;
+    CHECK(SeatedRunsSupport(false, 900, 900));
+    CHECK_FALSE(SeatedRunsSupport(false, 899, 900));
+    CHECK_FALSE(SeatedRunsSupport(false, 9, 900));
+    CHECK_FALSE(SeatedRunsSupport(true, 900, 900)); // (a fight is on)
+    CHECK_FALSE(SeatedRunsSupport(false, 0, 0));    // (no MP of its own: none to spare)
+}
+
+TEST_CASE("fallen: its rules run between fights, spells only", "[squad][fallen]")
 {
     using namespace gambits::support;
     CHECK(IsFallenRule(TargetPartyFallen, 1, 1));

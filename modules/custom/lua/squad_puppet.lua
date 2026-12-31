@@ -181,15 +181,26 @@ local function nibble(slots, e)
 end
 PU.nibble = nibble
 
--- the element an attachment belongs to (1..8) and what it costs
+-- Read costs after item loading. Era SQL can override the base data above.
+local attachmentSlots = {}
 local function attachElement(itemId)
     local row = PU.ATTACH[itemId]
     if row == nil then
         return nil, 0
     end
 
+    local slots = attachmentSlots[itemId]
+    if not slots and type(SquadAttachmentSlots) == 'function' then
+        slots = SquadAttachmentSlots(itemId)
+        if slots > 0 then
+            attachmentSlots[itemId] = slots
+        else
+            slots = nil
+        end
+    end
+
     for e = 1, 8 do
-        local n = nibble(row[2], e)
+        local n = nibble(slots or row[2], e)
         if n > 0 then
             return e, n
         end
@@ -201,7 +212,7 @@ PU.attachElement = attachElement
 
 -- ---------------------------------------------------------------- presets
 -- Attachments are tried in order: one the squad does not have, or that no longer fits the element capacity, is
--- left out (12 at most). The first twelve of each list fit together; the rest stand in for what is missing.
+-- left out (12 at most). Extra choices also fill gaps when the world's costs are higher.
 PU.PRESETS = {
     melee = {
         frame = 'valoredge', head = 'valoredge', maneuvers = { 'fire', 'thunder', 'wind' },

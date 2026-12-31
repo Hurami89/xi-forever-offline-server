@@ -34,6 +34,8 @@ REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`
 REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8114,'courier_recollection',1,0,0,0,0,0,0,0);
 REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`stackSize`,`flags`,`aH`,`BaseSell`) VALUES (8115,0,'rally_recollection','rally_recollection','Rally Recollection',5,1,63040,0,0);
 REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8115,'rally_recollection',1,0,0,0,0,0,0,0);
+REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`stackSize`,`flags`,`aH`,`BaseSell`) VALUES (8116,0,'blitz_recollection','blitz_recollection','Blitz Recollection',5,1,63040,0,0);
+REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8116,'blitz_recollection',1,0,0,0,0,0,0,0);
 
 -- Anniversary Ring: not Rare, so Recollection rewards can give more than one
 UPDATE `item_basic` SET `flags` = `flags` & ~32768 WHERE `itemid` = 15793;

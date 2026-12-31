@@ -13,7 +13,7 @@ describe('Module: squad spell ownership', function()
         local context =
         {
             spellKey = spellKey,
-            jobNames = { [xi.job.RDM] = 'RDM', [xi.job.NIN] = 'NIN', [xi.job.BLM] = 'BLM' },
+            jobNames = { [xi.job.RDM] = 'RDM', [xi.job.NIN] = 'NIN', [xi.job.BLM] = 'BLM', [xi.job.PLD] = 'PLD' },
         }
         local messages = {}
         function context.say(_, line)
@@ -51,6 +51,17 @@ describe('Module: squad spell ownership', function()
             return table.concat(messages, '\n')
         end
     end
+
+    it('omits Banishga from a Paladin scroll list in the pre-RoV world', function()
+        local _, read = profile(xi.job.PLD, 45)
+        local card = { id = 7, mjob = xi.job.PLD, level = 45 }
+        local level = GetSpell(spell.BANISHGA):getLevel(xi.job.PLD)
+        assert(level == 0 or level == 255, 'this test requires the pre-RoV spell data')
+        local sheet = read(card, {})
+        assert(sheet:find('lockedspell|flash|37|PLD', 1, true))
+        assert(not sheet:find('lockedspell|banishga|', 1, true))
+        assert(not read(card, {}, true):find('banishga', 1, true))
+    end)
 
     it('reports a personal RDM spell and a missing scroll until a pending NIN change takes effect', function()
         local body, read = profile(xi.job.RDM, 31)

@@ -442,6 +442,89 @@ bot.job = 3
 S.forget(bot.id)
 check('forgotten: nothing left', S.before(bot, 'ma', 3, 1) == false and not S.acting(bot))
 
+print('== a set put on by hand (2026-12-29, Discord Hasuko: gear for level-capped battlefields)')
+do
+    local GS = package.loaded['modules/custom/lua/squad_gearsets']
+    SETS['3:bcnm 40'] = { [4] = 12500, [15] = 15000 }
+    SETS['3:bcnm 30'] = { [5] = 12600 }
+    local NOS = { [5] = 'BCNM 40', [6] = 'BCNM 30' }
+    GS.list = function(_, job)
+        local out = {}
+        for no, name in pairs(NOS) do
+            if SETS[job .. ':' .. string.lower(name)] then out[#out + 1] = { no = no, name = name, items = SETS[job .. ':' .. string.lower(name)] } end
+        end
+        return out
+    end
+    function me:setCharVar(k, v) self.cvars[k] = v end
+    S.rules(bot, { fight = 'TP', rest = 'Rest' })
+    S.rule(bot, '9_9_1', 'Cure')
+    S.tick(bot)
+    check('before: its outfit', wears(OUTFIT))
+    me.engaged = true
+    local ok, why = S.wear(bot, { no = 5, name = 'BCNM 40' })
+    check('its party fights: refused, nothing kept', ok == false and why == 'not in a fight' and (me.cvars[S.WEAR_VAR .. 31] or 0) == 0)
+    me.engaged = false
+    S.tick(bot)
+    check('out of a fight: on at once, over the outfit', S.wear(bot, { no = 5, name = 'BCNM 40' }) == true
+        and wears({ [0] = 16500, [1] = 12300, [4] = 12500, [13] = 13514, [15] = 15000 }))
+    check('kept by its number', me.cvars[S.WEAR_VAR .. 31] == 305 and S.wornSet(me, 31, 3) == 'BCNM 40')
+    check('its pieces are handed out', table.concat(S.setsFor(bot).modes, ',') == 'BCNM 40,TP,Rest')
+    me.engaged = true
+    S.tick(bot)
+    check('a fight: the Fighting set does not go on', bot.worn[5] == nil and bot.worn[4] == 12500)
+    check('a rule\'s set does not go on either', S.before(bot, 'ma', 3, 1) == false and bot.worn[0] == 16500 and not S.acting(bot))
+    me.engaged = false
+    S.tick(bot)
+    clock = clock + 3600
+    S.tick(bot)
+    check('it stays on', bot.worn[4] == 12500 and bot.worn[15] == 15000)
+    S.forget(bot.id)
+    local layer = S.layer(bot, me, 31, { [0] = 16500, [4] = 12432 })
+    check('called again: the kit is told of it at once', layer[4] == 12500 and layer[15] == 15000 and layer[0] == 16500
+        and S.setsFor(bot).modes[1] == 'BCNM 40')
+    S.rules(bot, { fight = 'TP' })
+    S.wear(bot, { no = 6, name = 'BCNM 30' })
+    check('another set: the first one\'s cape and hat are off, also when the kit had put them on',
+        wears({ [0] = 16500, [1] = 12300, [4] = 12432, [5] = 12600, [13] = 13514 }))
+    NOS[6] = 'BCNM 31'; SETS['3:bcnm 31'] = SETS['3:bcnm 30']; SETS['3:bcnm 30'] = nil
+    check('renamed: it follows', S.wornSet(me, 31, 3) == 'BCNM 31')
+    S.wear(bot, nil)
+    check('off: its outfit', wears(OUTFIT) and me.cvars[S.WEAR_VAR .. 31] == 0)
+    me.engaged = true
+    S.tick(bot)
+    check('and the Fighting set goes on again', bot.worn[5] == 12600)
+    me.engaged = false
+    S.tick(bot)
+    me.cvars[S.LOCK_VAR .. 31] = 1
+    SETS['3:bcnm 40'][0] = 17000
+    S.wear(bot, { no = 5, name = 'BCNM 40' })
+    check('Lock weapons counts here too', bot.worn[0] == 16500 and bot.worn[4] == 12500)
+    me.cvars[S.LOCK_VAR .. 31] = nil
+    bot.job = 4
+    check('another job: not worn', S.wornSet(me, 31, 4) == nil)
+    S.rules(bot, nil)
+    check('and forgotten', me.cvars[S.WEAR_VAR .. 31] == 0)
+    bot.job = 3
+    S.rules(bot, nil)
+    S.wear(bot, { no = 5, name = 'BCNM 40' })
+    NOS[5] = nil
+    S.changed(me)
+    PLAYERS[bot.id] = bot; S.changed(me); S.tick(bot); PLAYERS[bot.id] = nil
+    check('the set is gone: its outfit', wears(OUTFIT))
+    NOS[5] = 'BCNM 40'
+    me.cvars[S.WEAR_VAR .. 31] = 305
+    bot:equipItem(12500, 0, 4); bot:equipItem(15000, 0, 15) -- (the kit dressed it as it was called)
+    S.forget(bot.id); S.rules(bot, nil)
+    S.tick(bot)
+    NOS[5] = nil
+    PLAYERS[bot.id] = bot; S.changed(me); S.tick(bot); PLAYERS[bot.id] = nil
+    check('gone after a new call: the pieces the kit had put on come off too', wears(OUTFIT))
+    check('nobody else can', (S.wear(me, { no = 5 })) == false)
+    me.cvars[S.WEAR_VAR .. 31] = nil
+    GS.list = nil
+    S.forget(bot.id)
+end
+
 print('== saved hand positions')
 do
     package.loaded['modules/module_utils'] = true

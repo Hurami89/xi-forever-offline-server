@@ -25,7 +25,7 @@ package.loaded['modules/custom/lua/squad_wsset'] = {
     get = function(_, id, _) return SET[id] or {} end,
 }
 package.loaded['modules/custom/v2/member'] = true
-xi.v2 = { member = { settingsId = function(entity) return entity.card or entity.id end } }
+xi.v2 = { member = { settingsId = function(entity) return entity.card or entity.id end, cardOf = function() return nil end } }
 dofile('modules/custom/v2/wsset.lua')
 local WS = xi.v2.wsset
 
@@ -108,6 +108,12 @@ check('tick: still on right away', bot.worn[4] == 12500)
 now = now + WS.HOLD_SECONDS
 WS.tick(bot)
 check('tick: off after HOLD_SECONDS', bot.worn[4] == 12432 and bot.worn[15] == nil and not WS.wearing(bot))
+-- (2026-12-29) a gear set its player put on by hand stays as it is (gearswap.lua S.wear)
+local hand = xi.v2.gearswap.wornBy
+xi.v2.gearswap.wornBy = function() return 'BCNM 40' end
+WS.before(bot, 32)
+check('a gear set put on by hand: the weapon skill changes nothing', bot.worn[4] == 12432 and bot.worn[15] == nil and not WS.wearing(bot))
+xi.v2.gearswap.wornBy = hand
 os.time = clock
 
 -- a piece it may not wear now (job, level) is left out

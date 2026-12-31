@@ -112,6 +112,29 @@ CMeritPoints::CMeritPoints(CCharEntity* PChar)
 {
     std::memcpy(merits, meritDefaults, sizeof(merits));
 
+    // The era overlay disables both magic skills. Restore only these two for
+    // worlds with Geomancer, keeping the character's usual group cap.
+    if (expandedLoaded && PChar != nullptr && settings::get<uint8>("main.ENABLE_GEO_RUN") != 0 &&
+        (!hardcoreutils::isEra(hardcoreutils::mode(PChar)) || PChar->getCharVar(hardcoreutils::PlusVar) == 1))
+    {
+        for (const auto skill : { xi::Merit::GeomancySkill, xi::Merit::HandbellSkill })
+        {
+            auto*      merit = GetMeritPointer(skill);
+            const auto found = expandedIndexById.find(std::to_underlying(skill));
+            if (!merit || merit->upgrade != 0 || found == expandedIndexById.end())
+            {
+                continue;
+            }
+
+            const auto& entry = expandedData.Entries[found->second];
+            if (entry.MaxUpgrades > 0 && entry.UpgradeCosts.size() >= entry.MaxUpgrades)
+            {
+                merit->upgrade = entry.MaxUpgrades;
+                merit->costs   = entry.UpgradeCosts.data();
+            }
+        }
+    }
+
     if (expandedFor(PChar))
     {
         for (auto& merit : merits)

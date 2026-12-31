@@ -44,6 +44,7 @@
 #include "ability.h"
 #include "ai/states/ability_state.h"
 #include "ai/states/inactive_state.h"
+#include "ai/states/item_state.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/mobskill_state.h"
 #include "ai/states/petskill_state.h"
@@ -364,20 +365,10 @@ auto IsOutOfCombatGambit(const Gambit_t& gambit) -> bool
     return false;
 }
 
-// XI: Forever Offline (2026-12-13): a Raise rule (gambits_support.h IsFallenRule)
-auto IsFallenGambit(const Gambit_t& gambit) -> bool
-{
-    const auto magic = std::ranges::count_if(gambit.actions, [](const Action_t& action)
-                                             {
-                                                 return action.reaction == G_REACTION::MA;
-                                             });
-    return support::IsFallenRule(static_cast<uint16_t>(gambit.target_selector), static_cast<int>(gambit.actions.size()), static_cast<int>(magic));
-}
-
 // XI: Forever Offline (2026-12-17, the owner: "a rule that fires wins") the one switch: does a spell rule on a party member set off by
-// low HP run for this member also while it sits, or stands without fighting itself (gambits_support.h IsHpCondition)? For a
-// member of a player who uses plans (bots.lua xi.bots.restRules sets SQUAD_REST_RULES on those alone). Everybody else as in the
-// release: its HP cures wait until it fights. "return true" here makes it the same for all
+// low HP run for this member also while it stands without fighting itself (gambits_support.h IsHpCondition)? For a member of a
+// player who uses plans (bots.lua xi.bots.restRules sets SQUAD_REST_RULES on those alone). Everybody else: once its MP is full
+// (HpRulesNow), else its HP cures wait until it fights. "return true" here makes it the same for all
 auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool
 {
     return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;
@@ -962,6 +953,25 @@ auto RuleScopeWide(const Gambit_t& gambit) -> bool
     }
 
     return false;
+}
+
+// One shared wait per enemy, party or alliance, and item. Multi-action
+// rules keep their existing role turn. The mob clears its locals on spawn.
+auto EnemyItemTurnKey(const Gambit_t& gambit, const CBattleEntity* owner, const CBattleEntity* target) -> std::string
+{
+    if (!gambit.in_turn || target == nullptr || target->objtype != TYPE_MOB || owner->objtype != TYPE_PC || owner->PParty == nullptr ||
+        gambit.actions.size() != 1 || gambit.actions.front().reaction != G_REACTION::ITEM)
+    {
+        return {};
+    }
+
+    const auto itemId = gambit.actions.front().select_arg;
+    if (const auto* alliance = owner->PParty->m_PAlliance; alliance != nullptr && squad::alliance::SwitchedOn())
+    {
+        return fmt::format("SQUAD_ITEM_A_{}_{}", alliance->m_AllianceID, itemId);
+    }
+
+    return fmt::format("SQUAD_ITEM_P_{}_{}", owner->PParty->GetPartyID(), itemId);
 }
 
 // which list decides the order of an "in turn" rule: a two-hour by the 2hr role, a hate row by the tanks, a Raise by the
@@ -1619,8 +1629,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     namespace al         = squad::alliance;
     const AllyState ally = ReadAlly();
 
-    const bool restRules = wakeOnly && POwner->GetLocalVar("SQUAD_REST_RULES") != 0;
-    const bool hpRules   = HpRulesAreSupport(POwner); // (2026-12-17) its HP cures are support rules
+    const bool hpRules = HpRulesNow || HpRulesAreSupport(POwner); // (2026-12-17) its HP cures are support rules
 
     // (2026-12-21, Discord Jaymz "/ra gambit steps on ws gambit") a paired Sneak / Trick Attack waits for its weapon skill: only the
     // weapon skill rows and the support rules may act (sata::OtherRulesWait). Read again for every rule: the rules go on after one
@@ -1669,12 +1678,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             continue;
         }
 
-        // (B3b) out of combat: the support rules only, in their written order. (F18) resting in a fight: the "Wake to act"
-        // rules only, whatever kind they are
-        // (2026-12-13) a Raise rule too: a resting mate gets up for a fallen member (it stays seated when the spell cannot start)
-        // (2026-12-17) with a plan's rest rows its cures, status cures and buffs too (SQUAD_REST_RULES: bots.lua xi.bots.restRules)
-        const bool seated = wakeOnly && !IsWakeGambit(gambit) && !IsFallenGambit(gambit) && !(restRules && IsSupportGambit(gambit, hpRules));
-        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)))
+        // (B3b) out of combat: the support rules only, in their written order. (F18) resting: the "Wake to act" rules only,
+        // whatever kind they are, as the box in the Gambits editor says (no exception for a Raise or a cure)
+        const bool seated = wakeOnly && !IsWakeGambit(gambit);
+        if (seated || (supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules) && !(MarkedToo && IsWakeGambit(gambit))))
         {
             gambit.Note(wakeOnly ? note::Reason::Resting : note::Reason::OnlyFight, tick);
             continue;
@@ -2285,7 +2292,32 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // XI: Forever Offline (alliances, 2026-12-13, design 6.5) an "in turn" rule: one member takes each event, by the
         // role's turn order; the others step back (MyTurn)
-        if (gambit.in_turn && !MyTurn(gambit, target, tick))
+        const auto itemTurnKey = EnemyItemTurnKey(gambit, POwner, target);
+        if (!itemTurnKey.empty())
+        {
+            // Use the simulation clock, including across the 32-bit ms wrap.
+            const auto& turns = target->GetLocalVars();
+            const auto  it    = turns.find(itemTurnKey);
+            bool        busy  = it != turns.end() && static_cast<int32>(it->second - static_cast<uint32>(nowMs)) > 0;
+            if (!busy)
+            {
+                ForOwnAlliance([&](CBattleEntity* PMember)
+                               {
+                                   if (!busy && PMember && PMember->PAI && PMember->loc.zone == target->loc.zone)
+                                   {
+                                       const auto* PState = dynamic_cast<const CItemState*>(PMember->PAI->GetCurrentState());
+                                       busy               = PState && PState->HoldsGambitTurn(itemTurnKey, target);
+                                   }
+                               });
+            }
+
+            if (busy)
+            {
+                gambit.Note(note::Reason::OthersTurn, tick);
+                continue;
+            }
+        }
+        else if (gambit.in_turn && !MyTurn(gambit, target, tick))
         {
             gambit.Note(note::Reason::OthersTurn, tick);
             continue;
@@ -3122,9 +3154,27 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // (1 = used: the item is gone and the mate's turn with it; 0 = it has none, or nothing to use it for)
                 const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
                 POwner->SetLocalVar("SQUAD_ITEM_USED", 0);
+                if (!itemTurnKey.empty() && POwner->PAI->IsCurrentState<CItemState>())
+                {
+                    continue;
+                }
+
                 // (2026-12-12) the rule's target last: a Trust's listener reads (mate, itemId) and never sees it
                 POwner->PAI->EventHandler.triggerListener("SQUAD_ITEM_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex, target != nullptr ? target : POwner);
-                executedAnyAction = POwner->GetLocalVar("SQUAD_ITEM_USED") != 0 || executedAnyAction;
+                bool used = POwner->GetLocalVar("SQUAD_ITEM_USED") != 0;
+                if (used && !itemTurnKey.empty())
+                {
+                    auto*  PState = dynamic_cast<CItemState*>(POwner->PAI->GetCurrentState());
+                    uint16 wait   = gambit.retry_delay;
+                    if (wait == 0)
+                    {
+                        wait = al::ClaimSeconds(al::Turn::Stun);
+                    }
+
+                    used = PState && PState->ReserveGambitTurn(itemTurnKey, target, action.select_arg, wait);
+                }
+
+                executedAnyAction = used || executedAnyAction;
             }
             else if (action.reaction == G_REACTION::PET)
             {
@@ -3216,7 +3266,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         }
 
         // (alliances) an "in turn" rule acted: the other members leave this event to the owner for a moment
-        if (executedAnyAction && gambit.in_turn)
+        if (executedAnyAction && gambit.in_turn && itemTurnKey.empty())
         {
             ClaimTurn(gambit, target);
         }
@@ -3570,6 +3620,8 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                     }
                 }
 
+                // (2026-12-29) or when a weaker one is on than the rule would cast
+                missing = missing || ReplacesWeakerBuff(triggerTarget, gambit, predicate.condition_arg);
                 predicateResults.push_back(missing);
                 continue;
             }
@@ -4079,7 +4131,10 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // Either counts only when one of the owner's weapon skills (the one the rule names, if it names one) closes it: any
                 // other would replace it with a new opening, and the Magic Burst window of a formed one would be lost to the mages.
                 auto*      PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-                const bool open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2 &&
+                // (2026-12-30, the owner: Sneak Attack, Trick Attack, then the close) the paired Sneak / Trick Attack rows see an opening
+                // from the moment it lands: they are used before the window opens (gambits_sata.h AbilitySeesOpening, CloserSaStep)
+                const bool early     = PSCEffect && sata::AbilitySeesOpening(IsPairedSataRule(gambit), PSCEffect->GetTier());
+                const bool open      = PSCEffect && (early || PSCEffect->GetStartTime() + 3s < timer::now()) && PSCEffect->GetTier() <= 2 &&
                                        ClosesWith(resonanceOf(PSCEffect), triggerTarget, ruleWeaponSkill(gambit));
                 predicateResults.push_back(open);
                 continue;
@@ -5732,6 +5787,46 @@ auto CGambitsContainer::RefreshEarlyWindow(const Gambit_t& gambit) -> std::optio
     return cast + 2s;
 }
 
+// XI: Forever Offline (2026-12-29, Discord Hasuko / the owner): "no Protect -> best of Protectra" left an old Protectra IV on for
+// its half hour once the mate had learned V. The effect a rule asks about (statusArg) counts as missing while every copy on
+// the target is of a lower tier than the rule's spell. Only between fights (in one its MP goes to other things), and an effect
+// without a tier (an item's) is left alone.
+auto CGambitsContainer::ReplacesWeakerBuff(const CBattleEntity* target, const Gambit_t& gambit, const uint32 statusArg) -> bool
+{
+    if (gambit.actions.empty() || Spells() == nullptr || (statusArg >> 16) != 0)
+    {
+        return false;
+    }
+
+    const auto& action = gambit.actions.front();
+    if (action.reaction != G_REACTION::MA || action.select != G_SELECT::HIGHEST)
+    {
+        return false;
+    }
+
+    const auto family = static_cast<xi::SpellFamily>(action.select_arg);
+    if (!CMobSpellContainer::IsLastingBuff(family))
+    {
+        return false;
+    }
+
+    const bool protect = family == xi::SpellFamily::Protect || family == xi::SpellFamily::Protectra;
+    const auto effect  = protect ? xi::StatusEffect::Protect : xi::StatusEffect::Shell;
+    if (static_cast<xi::StatusEffect>(statusArg & 0xFFFF) != effect)
+    {
+        return false;
+    }
+
+    const auto* PEffect = target->StatusEffectContainer->GetStatusEffect(effect);
+    if (PEffect == nullptr || PEffect->GetTier() == 0 || PartyFighting())
+    {
+        return false;
+    }
+
+    const auto best = Spells()->BestLastingBuff(family);
+    return best.has_value() && CMobSpellContainer::LastingBuffTier(best.value()) > PEffect->GetTier();
+}
+
 // XI: Forever Offline (owner, 2026-12-07): do the conditions of this rule hold now, for its own target? Self rules read the
 // member, Enemy rules its battle target; rules for other targets are not judged here (false).
 auto CGambitsContainer::GambitConditionsHold(Gambit_t& gambit) -> bool
@@ -5910,6 +6005,20 @@ auto CGambitsContainer::TpRuleReady(const timer::time_point tick) -> bool
     return false;
 }
 
+// XI: Forever Offline (2026-12-30, gambits_sata.h AbilitySeesOpening): a Sneak / Trick Attack row of a set that pairs them with the
+// weapon skill
+auto CGambitsContainer::IsPairedSataRule(const Gambit_t& gambit) const -> bool
+{
+    if (gambit.actions.empty() || POwner->health.tp < 1000 || POwner->GetLocalVar("SQUAD_SATA_MANAGED") == 0 || POwner->GetLocalVar("SQUAD_SATA_WSHOLD") == 0)
+    {
+        return false;
+    }
+
+    const auto& action = gambit.actions.front();
+    return action.reaction == G_REACTION::JA && action.select == G_SELECT::SPECIFIC &&
+           (action.select_arg == std::to_underlying(xi::JobAbility::SneakAttack) || action.select_arg == std::to_underlying(xi::JobAbility::TrickAttack));
+}
+
 // XI: Forever Offline (2026-11-23, option B, gambits_sata.h): an opening on the target that this mate is set to close -
 // its weapon skill settings close (Close, Open + Close, the engine's CLOSER / CLOSER_UNTIL_TP) and one of its weapon skills
 // forms a skillchain with the opening, the test the real closing choice makes. Returns the milliseconds since the opening
@@ -6017,7 +6126,23 @@ auto CGambitsContainer::SataClosePassDue(const bool busy) -> bool
 
     const auto* target = POwner->GetBattleTarget();
     const auto  start  = SataOpeningStart(target);
-    if (!start.has_value() || *start == m_sataPassOpening || *start + 3s >= now)
+    if (!start.has_value())
+    {
+        return false;
+    }
+
+    // (2026-12-30) and once as soon as the opening is there, so Sneak and Trick Attack are asked for in time for both
+    if (*start != m_sataEarlyPassOpening && *start + 3s >= now)
+    {
+        const auto opening = CloserOpening(target);
+        if (opening.has_value() && sata::RuleEarlyPassDue(true, false, static_cast<uint16>(POwner->health.tp), opening->first))
+        {
+            m_sataEarlyPassOpening = *start;
+            return true;
+        }
+    }
+
+    if (*start == m_sataPassOpening || *start + 3s >= now)
     {
         return false;
     }
@@ -6101,7 +6226,8 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -
             return;
         }
 
-        if (const auto best = PSpells->GetBestAvailable(family);
+        // (2026-12-29: the tier it waits for, on recast or short of MP too; LeaveAreaBuff ends the wait)
+        if (const auto best = PSpells->BestLastingBuff(family);
             best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
         {
             higher = true;
@@ -6610,7 +6736,10 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
     }
 
     auto* PSCEffect = target->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-    if (PSCEffect != nullptr && PSCEffect->GetTier() == 0 && PSCEffect->GetStartTime() + 3s < timer::now())
+    // (2026-12-30) by rules: an opening the weapon skill that goes now does not close is no reason to hurry. It went without the
+    // abilities then, with both ready; now it waits for them as without an opening (gambits_sata.h WindowNeedsHurry)
+    if (PSCEffect != nullptr && PSCEffect->GetTier() == 0 && PSCEffect->GetStartTime() + 3s < timer::now() &&
+        sata::WindowNeedsHurry(WeaponSkillsByRules(), CloserOpening(target).has_value()))
     {
         // a window to close: the weapon skill (if it closes) is worth more than the position. (2026-11-23, option B) One
         // exception: the thief already stands in position for its ability (READY) and the close still lands with the safety
@@ -6746,7 +6875,7 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
     m_sataUsedAbility   = ability;
     m_sataUsedAt        = timer::now();
     m_sataReqAbility    = 0;
-    m_sataStackTried    = true; // (a closer's opening: one ability at most, the close comes first)
+    m_sataStackTried    = false; // (2026-12-30: the other one may follow; TryStackSata leaves it out when the close would be late)
     PauseAttacksForSata(tick);
     return true;
 }
@@ -8007,6 +8136,11 @@ auto CGambitsContainer::TurnReady(const squad::alliance::Turn turn, const CBattl
         if (!RowCanTake(gambit, PEvent, ally))
         {
             continue;
+        }
+
+        if (!EnemyItemTurnKey(gambit, POwner, PEvent).empty())
+        {
+            continue; // A pending enemy item cannot take a Stun turn.
         }
 
         const auto& action = gambit.actions.front();

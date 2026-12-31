@@ -5,6 +5,7 @@
 -- from the chat line instead: player:raiseMerit (lua_base_entity.cpp) runs the same server checks as the menu (merit
 -- points, the merit's own maximum, its group's limit). In your Mog House, as the menu is.
 --   !merits                    your merit points, and how to use it
+--   !merits list               both groups for the current job, even if the client hides them
 --   !merits <name>             one merit: upgrades, its maximum, the next upgrade's cost
 --   !merits up <name> [n]      raise it (n times, at most 15 in one go)
 --   !merits down <name> [n]    lower it (the points are not given back, as with the menu)
@@ -65,6 +66,56 @@ local function line(player, name, id)
         nextCost, u.group, player:getMeritCount())
 end
 
+-- Optional jobs can be active on a world whose client still hides their
+-- merit tabs. Use the generated categories, including the gap before GEO.
+local function listJob(player)
+    local job = player:getMainJob()
+    local categories = xi.meritCategory or {}
+    local groups = {}
+    local label
+    for name, number in pairs(xi.job) do
+        if number == job then
+            label = name
+            for group = 1, 2 do
+                local base = categories[name .. '_GROUP_' .. group]
+                if base then
+                    groups[base] = group
+                end
+            end
+            break
+        end
+    end
+
+    local rows = {}
+    for name, id in pairs(xi.merit) do
+        if type(id) == 'number' then
+            local group = groups[id - id % 64]
+            if group then
+                local u = player:getMeritUpgrade(id)
+                if u and u.max > 0 then
+                    rows[#rows + 1] = { id = id, group = group, name = name, info = u }
+                end
+            end
+        end
+    end
+
+    if #rows == 0 then
+        say(player, 'No job merits found for your current job in this world.')
+        return
+    end
+
+    table.sort(rows, function(a, b)
+        return a.id < b.id
+    end)
+
+    say(player, string.format('%s merits. You have %d point(s). In your Mog House, use !merits up <name> to raise one.', label, player:getMeritCount()))
+    for _, row in ipairs(rows) do
+        local u = row.info
+        local cost = u.count < u.max and string.format(', next costs %d', u.next) or ''
+        say(player, string.format('Group %d: %s %d/%d%s', row.group, pretty(row.name), u.count, u.max, cost))
+    end
+end
+
 local command = {}
 command.cmdprops = { permission = 0, parameters = 's' } -- every player, on their own character
 
@@ -80,9 +131,14 @@ command.onTrigger = function(player, text)
     end
 
     local verb = string.lower(words[1] or '')
+    if verb == 'list' then
+        listJob(player)
+        return
+    end
+
     if verb == '' then
         say(player, string.format('You have %d merit point(s). !merits <name> shows one merit; !merits up <name> [times] raises it, !merits down <name> lowers it (in your Mog House). Names: hp, mp, str, dex, dagger, enhancing_magic ...', player:getMeritCount()))
-        say(player, 'With Expanded merit caps on, this raises merits past the era limits that the game\'s merit menu greys out.')
+        say(player, '!merits list shows both groups for your current job. Expanded merit caps can raise the limits shown in the menu.')
         return
     end
 

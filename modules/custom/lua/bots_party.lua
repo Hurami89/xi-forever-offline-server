@@ -1110,6 +1110,10 @@ local function doAction(bot, st, action, who)
         -- player: tried again as soon as its recast is over. One the server refused (no recast started: not learned, wrong
         -- target, too low) waits JA_RECAST, as every ability did before. Without a recast id: the old 60 s lock.
         local ja = action[3]
+        if ja == 124 then -- Quick Draw menu in an older profile. Let the next rule run.
+            return false
+        end
+
         st.jaUsed, st.jaTried = st.jaUsed or {}, st.jaTried or {}
         local recastId = abilityRecast(ja)
         if recastId ~= nil and xi.recast ~= nil and bot:hasRecast(xi.recast.ABILITY, recastId) then
@@ -1179,14 +1183,23 @@ end
 
 -- (2026-12-14, Discord Zerikferil: V2 mates knew every spell of their level on Hardcore) the player a squad mate's character
 -- belongs to -> is it one, that player (nil while it is not in the world: between two areas)
-local function mateOwner(bot)
+local function mateOwner(bot, knownOwner)
+    -- Building or recalling a body already supplies the owner. The roster can still be loading.
+    if knownOwner then
+        return true, knownOwner
+    end
+
     local member = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'member') or nil
     if bot == nil or type(member) ~= 'table' or type(member.heldBy) ~= 'function' then
         return false, nil
     end
 
     local ok, ownerId = pcall(member.heldBy, bot)
-    ownerId = ok and tonumber(ownerId) or 0
+    if not ok then
+        return true, nil
+    end
+
+    ownerId = tonumber(ownerId) or 0
     if ownerId == 0 then
         return false, nil
     end
@@ -1197,8 +1210,13 @@ end
 -- bot (optional): a squad mate's character follows its player's own rule, as a Classic mate does (a Hardcore or Randomized
 -- character's mode). Any other bot, and no bot: the world's switch.
 local scrollsSeen = {} -- [player id, 0 = the world] = { on, asked again at }
-function P.scrollsOn(bot, refresh)
-    local _, owner = mateOwner(bot)
+function P.scrollsOn(bot, refresh, knownOwner)
+    local isMate, owner = mateOwner(bot, knownOwner)
+    if isMate and not owner then
+        -- Callers outside learn() treat a false value as permission to teach for free.
+        return true
+    end
+
     local key = owner and owner:getID() or 0
     local seen = scrollsSeen[key]
     if refresh or not seen or os.time() >= seen[2] then
@@ -1209,7 +1227,12 @@ function P.scrollsOn(bot, refresh)
 
             return nil
         end)
-        if refresh and (not ok or type(on) ~= 'boolean') then
+        if (refresh or isMate) and (not ok or type(on) ~= 'boolean') then
+            scrollsSeen[key] = nil
+            if isMate and not knownOwner and not refresh then
+                return true
+            end
+
             return nil
         end
 
@@ -1242,8 +1265,8 @@ end
 -- had no Protectra and a black mage could have no nuke at all (2026-11-17). White, black, songs, ninjutsu and
 -- summoning (ids below 512), and blue magic (512-767) for a Blue Mage.
 local learnedKey = {}
-function P.learn(bot)
-    local isMate, owner = mateOwner(bot)
+function P.learn(bot, knownOwner)
+    local isMate, owner = mateOwner(bot, knownOwner)
     if isMate and owner == nil then
         return -- (its player is between two areas: whose rule it is, is not known now, and a spell taught stays)
     end
@@ -1253,7 +1276,7 @@ function P.learn(bot)
     local levels = string.format('%d:%d:%d:%d:%d:', owner and owner:getID() or 0, bot:getMainJob(), bot:getMainLvl(),
         bot:getSubJob(), bot:getSubLvl())
     local previous = learnedKey[bot:getID()] or ''
-    local on = P.scrollsOn(bot, isMate and previous:sub(1, #levels) ~= levels)
+    local on = P.scrollsOn(bot, knownOwner ~= nil or (isMate and previous:sub(1, #levels) ~= levels), owner)
     if on == nil then
         return
     end
@@ -1273,7 +1296,7 @@ function P.learn(bot)
     end
 
     if learnedKey[bot:getID()] == key then
-        return
+        return on
     end
 
     learnedKey[bot:getID()] = key
@@ -1339,6 +1362,8 @@ function P.learn(bot)
             end
         end
     end
+
+    return on
 end
 
 -- (2026-12-05) the Corsair rolls: { ability, die item, level } (levels from sql/abilities.sql, dice from
@@ -1535,7 +1560,12 @@ function P.buyScrolls(bot)
 
     local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
     local want = {}
-    for id = 1, 511 do
+    -- A V2 squad mate sharing spells must wait for its squad scroll. Its town shopping
+    -- pass can still buy Corsair dice. Ordinary bot players keep their own shopping rules.
+    local member = xi.v2 and xi.v2.member
+    local shared = member and member.cardOf and member.cardOf(bot) and member.perk and member.perk(bot, 'spells')
+    local lastSpell = shared and 0 or 511
+    for id = 1, lastSpell do
         pcall(function()
             local sp = GetSpell(id)
             if sp and not bot:hasSpell(id) then

@@ -133,4 +133,31 @@ code = 0
 login(retry, false, false)
 login(retry, false, false)
 ok(#sent == before + 2 and retry.vars[tennisGift] == 1, 'one successful retry finishes delivery')
+
+-- (2026-12-30) Blitzball: only whoever had finished Part VIII before it gave the Blitz Recollection.
+xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VIII = 58
+local blitz, blitzGift = 8116, '[CB]BlitzGift'
+local function partEight(name, done)
+  local p = partSeven(name, false)
+  p.vars[tennisGift] = 2
+  function p:hasCompletedQuest(log, id)
+    return done and log == xi.questLog.JEUNO and id == xi.quest.id.jeuno.THE_GOBBIEBAG_PART_VIII
+  end
+  return p
+end
+before = #sent
+local b1 = partEight('Captain', true)
+login(b1, false, false); login(b1, false, false)
+ok(#sent == before + 1 and sent[before + 1][1] == 'Captain' and sent[before + 1][2] == blitz and b1.vars[blitzGift] == 1, 'a Part VIII winner is sent one Blitz Recollection')
+ok(b1.said[1]:find('Blitz Recollection') and #b1.said[1] <= 150, 'Part VIII notification fits')
+local b2 = partEight('Rookie', false)
+login(b2, false, false)
+b2.hasCompletedQuest = function() return true end
+login(b2, false, false)
+ok(#sent == before + 1 and b2.vars[blitzGift] == 2, 'unfinished Part VIII: Bluffnix gives it, nothing is sent later')
+local b3, b4 = partEight('Holder', true), partEight('Troved', true)
+b3.bag[blitz] = true; b4.trove = { 4096, blitz }
+login(b3, false, false); login(b4, false, false)
+ok(#sent == before + 1 and b3.vars[blitzGift] == 2 and b4.vars[blitzGift] == 2, 'no second Blitz Recollection for bag or trove')
+ok(v4.vars[blitzGift] == 2 and prior.vars[blitzGift] == 2, 'new characters and Part VII winners earn it from Bluffnix')
 print(string.format('crystal boy gifts: %d checks, %d failed', n, fails)); if fails > 0 then os.exit(1) end

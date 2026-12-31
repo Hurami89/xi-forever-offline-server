@@ -33,10 +33,13 @@
 #include "ai/helpers/gambits_host.h"
 #include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/gambits_stepin.h"
+#include "ai/helpers/gambits_support.h"
 #include "ai/helpers/squad_alliance_on.h"
 #include "ai/helpers/squad_enemy_name.h"
 #include "ai/helpers/squad_fallen_target.h"
 #include "ai/helpers/squad_threat.h"
+#include "ai/states/ability_state.h"
+#include "ai/states/item_state.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
 #include "alliance.h"
@@ -69,6 +72,9 @@ constexpr auto RefreshEvery = 30s;
 
 // "Out of combat" rules wait until the player stood still this long (the same value as a squad mate's: gambits_stepin.h)
 constexpr auto MasterStillSecs = gambits::stepin::MasterStill;
+
+// how long after a "Wake to act" action a member that rests is still taken as resting: its brain sits it down again 3 to 4 s after
+constexpr auto UpForRuleSecs = 6s;
 
 // the engine waits this long after a command of the player's own (FF12: a manual command goes first)
 constexpr auto ManualPause = 3s;
@@ -1226,17 +1232,39 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
         }
     } tickEnd{ static_cast<CharHost*>(m_Host) };
 
-    // resting: only the "Wake to act" rules run, as for a resting squad mate; one that acts stands it up for that action.
-    // Their enemy is the fight's monster: its player's, else the nearest one fighting the party (CTrustController's wake pass).
-    if (PChar->animation == xi::Animation::Healing)
+    const bool engaged   = PChar->PAI->IsEngaged();
+    const bool seated    = PChar->animation == xi::Animation::Healing;
+    const bool acting    = PChar->PAI->IsCurrentState<CMagicState>() || PChar->PAI->IsCurrentState<CRangeState>() ||
+                           PChar->PAI->IsCurrentState<CAbilityState>() || PChar->PAI->IsCurrentState<CItemState>();
+    const bool upForRule = !seated && !engaged && tick < m_UpForRuleUntil;
+    if (upForRule && acting)
     {
-        if (PChar->PAI->IsCurrentState<CMagicState>() || PChar->PAI->IsCurrentState<CRangeState>())
+        m_UpForRuleUntil = tick + UpForRuleSecs;
+    }
+
+    auto*      PMaster    = m_Gambits->Master();
+    const bool fullMp     = gambits::support::SeatedRunsSupport(PMaster->PAI->IsEngaged(), PChar->health.mp, PChar->GetMaxMP());
+    const bool member     = PMaster != PChar; // (not a player's own character: nothing seats that one again)
+    m_Gambits->HpRulesNow = member && !engaged && fullMp;
+
+    // an area spell it was walking in for as it sat down waits with its rule
+    if (seated && !m_Seated)
+    {
+        static_cast<CharHost*>(m_Host)->DropStepIn();
+    }
+    m_Seated = seated;
+
+    // resting, in a fight or between fights: only the "Wake to act" rules run; one that acts stands it up for that action, and
+    // the other rules wait until it sits again (upForRule).
+    // Their enemy is the fight's monster: its player's, else the nearest one fighting the party (CTrustController's wake pass).
+    if (seated || upForRule)
+    {
+        if (acting)
         {
             co_return;
         }
 
-        CBattleEntity* PWake   = nullptr;
-        auto*          PMaster = m_Gambits->Master();
+        CBattleEntity* PWake = nullptr;
         if (PMaster->PAI->IsEngaged())
         {
             PWake = PMaster->GetBattleTarget();
@@ -1256,20 +1284,23 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
             m_Gambits->WakeTarget = PWake;
         }
 
-        auto* host = static_cast<CharHost*>(m_Host);
+        const bool fight = m_Gambits->WakeTarget != nullptr;
+        auto*      host  = static_cast<CharHost*>(m_Host);
         host->SetWaking(true);
-        // (2026-12-17, the owner: "if they aren't executing a gambit they should rest") a plan's row lets it rest (bots.lua
-        // xi.bots.restRules) and no fight is on: its rules run as for a member that stands; one that can act stands it up, one that
-        // cannot leaves it seated
-        if (PChar->GetLocalVar("SQUAD_REST_RULES") != 0 && m_Gambits->WakeTarget == nullptr)
+        if (host->StepInTick())
+        {
+            m_Gambits->SteppedCastStarted(tick);
+        }
+
+        // between fights with its MP full: its support rules run too, as for a member that stands (gambits_support.h
+        // SeatedRunsSupport); one that can act stands it up, one that cannot leaves it seated. One pass for both: a pass sets
+        // when the next one may run
+        if (member && !fight && fullMp)
         {
             WatchMaster(tick);
-            if (host->StepInTick())
-            {
-                m_Gambits->SteppedCastStarted(tick);
-            }
-
+            m_Gambits->MarkedToo = true;
             co_await m_Gambits->Tick(tick, true);
+            m_Gambits->MarkedToo = false;
             host->SetWaking(false);
             co_return;
         }
@@ -1277,11 +1308,22 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
         co_await m_Gambits->Tick(tick, false, true);
         host->SetWaking(false);
         m_Gambits->WakeTarget = nullptr;
+
+        // it stood up for one of them, or it walks to where that spell can be cast
+        const auto now       = static_cast<uint32>(std::time(nullptr));
+        const bool stoodUp   = seated && PChar->animation != xi::Animation::Healing;
+        const bool stepsIn   = PChar->GetLocalVar("GAMBIT_STEPIN") != 0 && now - PChar->GetLocalVar("GAMBIT_STEPIN_AT") <= 1;
+        const bool raiseWalk = PChar->GetLocalVar("GAMBIT_RAISE_TO") != 0 && now - PChar->GetLocalVar("GAMBIT_RAISE_AT") <= 1;
+        const bool castWalk  = PChar->GetLocalVar("GAMBIT_CAST_TO") != 0 && now - PChar->GetLocalVar("GAMBIT_CAST_AT") <= 1;
+        if (member && (stoodUp || stepsIn || raiseWalk || castWalk))
+        {
+            m_UpForRuleUntil = tick + UpForRuleSecs;
+        }
+
         co_return;
     }
 
     // out of a fight: the support rules only, and "Out of combat" rules wait while the player walks (as for a squad mate)
-    const bool engaged = PChar->PAI->IsEngaged();
     if (!engaged)
     {
         WatchMaster(tick);

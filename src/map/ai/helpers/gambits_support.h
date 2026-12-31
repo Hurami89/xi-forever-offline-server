@@ -140,11 +140,18 @@ constexpr auto IsAddOutOfCombatRule(const uint16_t target, const bool outOfComba
     return target == TargetEnemyAdd && outOfCombat && actions > 0 && actions == magicActions;
 }
 
-// XI: Forever Offline (2026-12-13) a rule for a fallen party member (a Raise) runs in every pass: in a fight, between fights and
-// while resting (it stands up for the cast) - most of them fall in a fight and are raised after it. Spells only.
+// XI: Forever Offline (2026-12-13) a rule for a fallen party member (a Raise) runs in a fight and between fights: most of them fall
+// in a fight and are raised after it. While resting it needs "Wake to act", as every rule. Spells only.
 constexpr auto IsFallenRule(const uint16_t target, const int actions, const int magicActions) -> bool
 {
     return target == TargetPartyFallen && actions > 0 && actions == magicActions;
+}
+
+// A member that rests runs only its "Wake to act" rules, in a fight and between fights. Between fights, with its MP full, it runs
+// all its support rules: resting gives it no more MP, so a cure for whoever is still hurt costs the party no time
+constexpr auto SeatedRunsSupport(const bool fight, const int32_t mp, const int32_t maxMp) -> bool
+{
+    return !fight && maxMp > 0 && mp >= maxMp;
 }
 
 } // namespace gambits::support

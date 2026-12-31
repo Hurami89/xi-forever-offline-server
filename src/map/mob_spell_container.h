@@ -68,6 +68,10 @@ public:
 
     auto GetAvailable(xi::Spell spellId) -> Maybe<xi::Spell>;
     auto GetBestAvailable(xi::SpellFamily family, const CBattleEntity* damageTarget = nullptr) -> Maybe<xi::Spell>;
+    // XI: Forever Offline (2026-12-29): Protect, Protectra, Shell and Shellra keep to their highest tier
+    static auto IsLastingBuff(xi::SpellFamily family) -> bool;
+    static auto LastingBuffTier(xi::Spell spellId) -> uint16;         // 1-5, as the effect's tier; 0 for any other spell
+    auto        BestLastingBuff(xi::SpellFamily family) const -> Maybe<xi::Spell>; // the highest tier its MP bar can hold, ready or not
     auto GetBestIndiSpell(CBattleEntity* PMaster) -> Maybe<xi::Spell>;
     auto GetBestEntrustedSpell(CBattleEntity* PMaster) -> Maybe<xi::Spell>;
     auto GetBestAgainstTargetWeakness(CBattleEntity* PTarget, xi::Spell spellId) -> Maybe<xi::Spell>;

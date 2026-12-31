@@ -3,6 +3,7 @@
 --   Maat's trial at level 70: each of the four jobs takes the trial of an era job (LB05_1_Shattering_Stars.lua
 --   xi.maatTrial), only while its switch is on.
 --   A Geomancer without a handbell gets a Matre Bell again (optional_jobs_unlock.lua xi.optionalUnlock.bellAgain).
+--   A Rune Fencer from before Guslam's gift gets the Sowilo Claymore once (xi.optionalUnlock.claymoreOnce).
 -- Run: xi_test --file optional_jobs_player   (and with with XI_MAIN_ENABLE_SCH_DNC=0 and XI_MAIN_ENABLE_GEO_RUN=0 in the environment)
 -----------------------------------
 local function on(key)
@@ -64,5 +65,21 @@ describe('Optional jobs: the player at level 70 and a Geomancer\'s bell', functi
         local war = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.WAR, level = 40 })
         xi.test.world:tick()
         assert(not war:hasItem(xi.item.MATRE_BELL) and xi.optionalUnlock.bellAgain(war) == false, 'a Warrior got a bell')
+    end)
+
+    -- (2026-12-29) Guslam gives a Sowilo Claymore with the job; whoever had the job before that gets it at a login, once
+    it('a Rune Fencer from before the gift gets the Sowilo Claymore, once', function()
+        local player = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.WAR, level = 40 })
+        xi.test.world:tick()
+        assert(xi.optionalUnlock.claymoreOnce(player) == false and not player:hasItem(xi.item.SOWILO_CLAYMORE), 'a claymore without the job')
+        player:unlockJob(xi.job.RUN)
+        local given = xi.optionalUnlock.claymoreOnce(player)
+        assert(given == on('ENABLE_GEO_RUN'), 'given: ' .. tostring(given))
+        assert(player:hasItem(xi.item.SOWILO_CLAYMORE) == on('ENABLE_GEO_RUN'), 'the claymore in the bags')
+        assert(xi.optionalUnlock.claymoreOnce(player) == false, 'a second claymore')
+        if given then
+            player:delItem(xi.item.SOWILO_CLAYMORE, 1)
+            assert(xi.optionalUnlock.claymoreOnce(player) == false and not player:hasItem(xi.item.SOWILO_CLAYMORE), 'given again after it was thrown away')
+        end
     end)
 end)

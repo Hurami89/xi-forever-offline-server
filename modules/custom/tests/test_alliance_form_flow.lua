@@ -1051,11 +1051,14 @@ do
     check(F.turn(dax, st, me) == true and healing[dax.id] == true, '(fix 5) a member whose rules do not raise rests though one lies dead near it')
     dax.job = A.JOB_ID.whm
     A.ensure(me).auto, A.ensure(me).autoAt = nil, nil
+    check(F.turn(dax, st, me) == true and healing[dax.id] == true, 'one that sits gets up only for a rule marked Wake to act: its engine stands it up')
+    BotHeal(dax.id, false)
     check(F.turn(dax, st, me) == true and healing[dax.id] == false and st.allyRecover ~= nil, 'raised weak near a fallen member, with the MP for a Raise: it stays up for the Raise, still recovering')
     -- (round 7) weakness doubles the recast: with every Raise on recast it rests and regains MP, then stands once one is ready
     dax.recasts = { [xi.magic.spell.RAISE] = true, [xi.magic.spell.RAISE_II] = true, [xi.magic.spell.RAISE_III] = true }
     check(F.turn(dax, st, me) == true and healing[dax.id] == true and st.allyRecover ~= nil, '(round 7) a weak raiser with every Raise on recast rests though one lies dead near it')
     dax.recasts[xi.magic.spell.RAISE_II] = nil
+    BotHeal(dax.id, false) -- (its engine stood it up)
     check(F.turn(dax, st, me) == true and healing[dax.id] == false, '(round 7) one Raise off recast: it stands for the Raise')
     dax.recasts = nil
     fallen.alive = true
@@ -1064,6 +1067,7 @@ do
     check(healing[dax.id] == true, '(nobody down: it sat down)')
     local mePos, meAlive = me.pos, me.alive
     me.alive, me.pos = false, { x = 51, y = 0, z = 50, rot = 0 }
+    BotHeal(dax.id, false)
     check(F.turn(dax, st, me) == true and healing[dax.id] == false, '(fix 5) the player lies dead near it: the raiser stays up')
     me.alive, me.pos = meAlive, mePos
     dax.job = nil

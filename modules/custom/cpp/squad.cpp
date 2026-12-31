@@ -52,6 +52,7 @@
 #include "map/item_container.h"
 #include "map/items/item.h"
 #include "map/items/item_equipment.h"
+#include "map/items/item_puppet.h"
 #include "map/items/item_weapon.h"
 #include "map/lua/lua_base_entity.h"
 #include "map/utils/blueutils.h"
@@ -3177,6 +3178,17 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadNewSpells", squadNewSpells);
         ::lua.set_function("UnlockSquadItem", unlockSquadItem);
         ::lua.set_function("GetSquadUnlocks", getSquadUnlocks);
+        // The same packed elemental costs that LoadSquadAutomaton checks, including era overrides.
+        ::lua.set_function("SquadAttachmentSlots", [](const uint16 itemId) -> uint32
+        {
+            const auto* item = xi::items::lookup<CItemPuppet>(itemId);
+            if (item == nullptr || item->getEquipSlot() != ITEM_PUPPET_ATTACHMENT)
+            {
+                return 0;
+            }
+
+            return item->getElementSlots();
+        });
         ::lua.set_function("SquadOwnerMerit", squadOwnerMerit); // Gambits v2 U13
         // (F12) the weapon skill gear set (squad_wsset.lua) and what the map server holds for it
         ::lua.set_function("SquadSetWsSet", squadSetWsSet);

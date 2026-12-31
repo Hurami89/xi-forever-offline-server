@@ -423,14 +423,17 @@ end
 -- caster alone (Protectra, Shellra and Auspice reach the party around it), so only a rule for Self casts it; mp = not for a
 -- member without MP; white = a Scholar needs Addendum: White. The area spells stand before Protect and Shell: with both
 -- ticked one cast covers the party. The bits are saved in Rule Sets and share codes: never change them.
+-- lasting = (2026-12-29, the owner) it stays half an hour, so it keeps to its highest tier, as "best of" does in the map server
+-- (mob_spell_container.cpp BestLastingBuff, gambits_container.cpp ReplacesWeakerBuff): it waits for the MP of that tier, and
+-- between fights it replaces a weaker one. The place in spells gives the tier: the last one is tier 1.
 S.BUFFS =
 {
     { bit = 1,     name = 'HASTE',      effects = { 'HASTE' },      spells = { 'HASTE_II', 'HASTE' } },
     { bit = 2,     name = 'REFRESH',    effects = { 'REFRESH', 'SUBLIMATION_ACTIVATED', 'SUBLIMATION_COMPLETE' }, spells = { 'REFRESH_III', 'REFRESH_II', 'REFRESH' }, mp = true },
-    { bit = 32,    name = 'PROTECTRA',  effects = { 'PROTECT' },    spells = { 'PROTECTRA_V', 'PROTECTRA_IV', 'PROTECTRA_III', 'PROTECTRA_II', 'PROTECTRA' }, own = true },
-    { bit = 64,    name = 'SHELLRA',    effects = { 'SHELL' },      spells = { 'SHELLRA_V', 'SHELLRA_IV', 'SHELLRA_III', 'SHELLRA_II', 'SHELLRA' }, own = true },
-    { bit = 4,     name = 'PROTECT',    effects = { 'PROTECT' },    spells = { 'PROTECT_V', 'PROTECT_IV', 'PROTECT_III', 'PROTECT_II', 'PROTECT' } },
-    { bit = 8,     name = 'SHELL',      effects = { 'SHELL' },      spells = { 'SHELL_V', 'SHELL_IV', 'SHELL_III', 'SHELL_II', 'SHELL' } },
+    { bit = 32,    name = 'PROTECTRA',  effects = { 'PROTECT' },    spells = { 'PROTECTRA_V', 'PROTECTRA_IV', 'PROTECTRA_III', 'PROTECTRA_II', 'PROTECTRA' }, own = true, lasting = true },
+    { bit = 64,    name = 'SHELLRA',    effects = { 'SHELL' },      spells = { 'SHELLRA_V', 'SHELLRA_IV', 'SHELLRA_III', 'SHELLRA_II', 'SHELLRA' }, own = true, lasting = true },
+    { bit = 4,     name = 'PROTECT',    effects = { 'PROTECT' },    spells = { 'PROTECT_V', 'PROTECT_IV', 'PROTECT_III', 'PROTECT_II', 'PROTECT' }, lasting = true },
+    { bit = 8,     name = 'SHELL',      effects = { 'SHELL' },      spells = { 'SHELL_V', 'SHELL_IV', 'SHELL_III', 'SHELL_II', 'SHELL' }, lasting = true },
     { bit = 16,    name = 'REGEN',      effects = { 'REGEN' },      spells = { 'REGEN_V', 'REGEN_IV', 'REGEN_III', 'REGEN_II', 'REGEN' } },
     { bit = 128,   name = 'AUSPICE',    effects = { 'AUSPICE' },    spells = { 'AUSPICE' }, own = true },
     { bit = 256,   name = 'PHALANX',    effects = { 'PHALANX' },    spells = { 'PHALANX' }, own = true },
@@ -692,6 +695,47 @@ local function highest(caster, names)
     return nil
 end
 
+-- the highest tier of a lasting buff the caster's MP bar can hold (a dearer one would be waited for forever)
+local function highestLasting(caster, names)
+    local freeCast = caster:hasStatusEffect(xi.effect.MANAFONT)
+    for i, name in ipairs(names) do
+        local id = xi.magic.spell[name]
+        if id ~= nil and S.castable(caster, id) and (freeCast or GetSpell(id):getMPCost() <= caster:getMaxMP()) then
+            return id, i
+        end
+    end
+
+    return nil
+end
+
+-- somebody of the caster's party fights
+local function partyFighting(caster)
+    if caster:isEngaged() then
+        return true
+    end
+
+    for _, member in pairs(caster:getPartyWithTrusts() or {}) do
+        if member:getZoneID() == caster:getZoneID() and member:isEngaged() then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the target has the buff at a lower tier than this one (an effect without a tier, an item's, is left alone)
+local function weakerOn(target, names, tier)
+    for _, name in ipairs(names) do
+        local effect = target:getStatusEffect(xi.effect[name])
+        local has = effect ~= nil and effect:getTier() or 0
+        if has > 0 and has < tier then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- the target has the buff, and (early) not only for the moment a new cast takes
 local function hasBuff(target, names, spellId, early)
     local has = false
@@ -724,11 +768,35 @@ function S.keepBuffs(caster, target, mask, early)
     watch(caster)
     local onSelf = caster:getID() == target:getID()
     local untaken = (S.untaken[caster:getID()] or {})[target:getID()] or {}
+    local fighting = nil
+    local saving = {} -- [effect] = the tier it waits for the MP of: no lower one goes in its place
     for _, b in ipairs(S.BUFFS) do
         if hasBit(mask, b.bit) and (onSelf or not b.own) and (not b.mp or target:getMaxMP() > 0) then
             local waits = untaken[b.bit] ~= nil and now() - untaken[b.bit] < S.BUFF_WAIT
-            local id = not waits and highest(caster, b.spells) or nil
-            if id ~= nil and not hasBuff(target, b.effects, id, early) then
+            local id, place = nil, nil
+            if not waits then
+                id, place = (b.lasting and highestLasting or highest)(caster, b.spells)
+            end
+
+            local wanted = id ~= nil and not hasBuff(target, b.effects, id, early)
+            if id ~= nil and b.lasting then
+                if not wanted and weakerOn(target, b.effects, #b.spells - place + 1) then
+                    if fighting == nil then
+                        fighting = partyFighting(caster)
+                    end
+
+                    wanted = not fighting
+                end
+
+                local tier = #b.spells - place + 1
+                if saving[b.effects[1]] ~= nil and tier < saving[b.effects[1]] then
+                    wanted = false
+                elseif wanted and not caster:hasStatusEffect(xi.effect.MANAFONT) and caster:getMP() < GetSpell(id):getMPCost() then
+                    saving[b.effects[1]] = tier
+                end
+            end
+
+            if wanted then
                 list[#list + 1] = id
             end
         end

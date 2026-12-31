@@ -803,6 +803,38 @@ do
     check(player.lines[1]:find('Your squad already has Pattern Reader'), 'give again')
 end
 
+section('the engine applies era attachment costs')
+do
+    local overridesByName = {}
+    local sql = readAll(SERVER .. '/modules/era/sql/abyssea/attachments.sql')
+    for slots, name in sql:gmatch("`element`%s*=%s*(%d+) WHERE `name` = '([^']+)'") do
+        overridesByName[name] = tonumber(slots)
+    end
+
+    function SquadAttachmentSlots(itemId)
+        local row = PU.ATTACH[itemId]
+        return overridesByName[row[1]] or row[2]
+    end
+
+    local spring = PU.BY_TRADE[2241]
+    local attuner = PU.BY_TRADE[2322]
+    local inhibitor = PU.BY_TRADE[2240]
+    local second = PU.BY_TRADE[9065]
+    local strobe = PU.BY_TRADE[2238]
+    local oneFree = { spring, strobe }
+    local full = { spring, attuner }
+    check(PU.used(full)[1] == 5, 'Spring II plus Attuner use all five Fire in the era')
+    check(PU.fitReason('harlequin', 'harlequin', full, inhibitor) ~= nil, 'no Fire left')
+    check(PU.fitReason('harlequin', 'harlequin', oneFree, inhibitor) == nil, 'Inhibitor fits the final Fire')
+    check(PU.fitReason('harlequin', 'harlequin', oneFree, second) ~= nil, 'Inhibitor II needs two Fire')
+
+    local player = newPlayer(99)
+    local mate = { id = 15, name = 'Ayame', slot = 2, mjob = 18, jobs = { [18] = { level = 50 } } }
+    local lines = table.concat(PU.uiLines(player, mate, nil, true), '\n')
+    check(lines:find('squadpup:part|8452|tension_spring_ii|1|3|2241|', 1, true), 'menu shows the loaded Spring II cost')
+    check(lines:find('squadpup:part|8451|inhibitor|1|1|2240|', 1, true), 'menu shows one Fire for Inhibitor')
+end
+
 os.time = realTime
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end

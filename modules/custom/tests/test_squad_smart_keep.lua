@@ -34,9 +34,9 @@ xi = {
 }
 local E, SP = xi.effect, xi.magic.spell
 local _ = SP.CURE_VI -- (a low number, as in the game)
-local levels, castTime = {}, 3000
+local levels, castTime, cost = {}, 3000, {}
 GetSpell = function(id)
-    return { getLevel = function(_, job) return (levels[id] or {})[job] or 0 end, getElement = function() return 1 end, getCastTime = function() return castTime end }
+    return { getMPCost = function() return cost[id] or 0 end, getLevel = function(_, job) return (levels[id] or {})[job] or 0 end, getElement = function() return 1 end, getCastTime = function() return castTime end }
 end
 local function level(name, t) levels[SP[name]] = t end
 local W, B, D, H = 3, 4, 5, 20
@@ -51,12 +51,15 @@ level('SLOW_II', { [D] = 75 }) level('PARALYZE', { [W] = 4, [D] = 6 }) level('BL
 local nextId = 0
 local function entity(t)
     nextId = nextId + 1
-    local e = { id = nextId, job = t.job or 0, lvl = t.lvl or 75, sub = t.sub or 0, mob = t.mob, maxmp = t.mp or 100, effects = {}, vars = {}, on = {}, engaged = true, hp = 1000, unlearned = {} }
+    local e = { id = nextId, job = t.job or 0, lvl = t.lvl or 75, sub = t.sub or 0, mob = t.mob, maxmp = t.mp or 100, mp = t.mp or 100, effects = {}, tiers = {}, party = {}, vars = {}, on = {}, engaged = true, hp = 1000, unlearned = {} }
     function e:getID() return self.id end
     function e:isMob() return self.mob == true end
     function e:isEngaged() return self.engaged end
     function e:getHP() return self.hp end
     function e:getMaxMP() return self.maxmp end
+    function e:getMP() return self.mp end
+    function e:getZoneID() return 1 end
+    function e:getPartyWithTrusts() return self.party end
     function e:getMod(m) return rank[m] or 0 end
     function e:getObjType() return 1 end
     function e:hasSpell(id) return not self.unlearned[id] end
@@ -67,7 +70,7 @@ local function entity(t)
     function e:hasStatusEffect(id) return self.effects[id] ~= nil end
     function e:getStatusEffect(id)
         local left = self.effects[id]
-        return left and { getDuration = function() return left == 0 and 0 or 60000 end, getTimeRemaining = function() return left end } or nil
+        return left and { getTier = function() return self.tiers[id] or 0 end, getDuration = function() return left == 0 and 0 or 60000 end, getTimeRemaining = function() return left end } or nil
     end
     function e:getLocalVar(n) return self.vars[n] or 0 end
     function e:setLocalVar(n, v) self.vars[n] = v end
@@ -173,6 +176,62 @@ do
     cast(rdm, war, 'HASTE')
     war.effects[E.HASTE] = nil
     is(ask(rdm, war, K.BUFFS, 1), 'HASTE', 'one that took and is gone: at once')
+end
+
+-- ---------------------------------------------------------------- (2026-12-29) Protect and Shell keep to their highest tier
+do
+    level('PROTECTRA_IV', { [W] = 63 })
+    cost[SP.PROTECTRA_V], cost[SP.PROTECTRA_IV], cost[SP.PROTECT_IV], cost[SP.HASTE] = 84, 65, 65, 40
+    local whm, friend = entity({ job = W, mp = 500 }), entity({ mp = 0 })
+    whm.engaged, friend.engaged = false, false
+    whm.party = { whm, friend }
+    -- short of MP: the highest tier stays the answer (the map server refuses it until the MP is there)
+    whm.mp = 70
+    is(ask(whm, whm, K.BUFFS, 32), 'PROTECTRA_V', 'short of MP: V, never IV')
+    is(ask(whm, whm, K.BUFFS, 32 + 4), 'PROTECTRA_V', '... and no Protect IV in its place')
+    is(ask(whm, whm, K.BUFFS, 32 + 4 + 1), 'HASTE PROTECTRA_V', '... another buff is not held up')
+    whm.mp = 500
+    is(ask(whm, whm, K.BUFFS, 32 + 4), 'PROTECTRA_V PROTECT_IV', 'with the MP both stand in the list')
+    -- all its MP is less than V costs
+    whm.maxmp, whm.mp = 70, 70
+    is(ask(whm, whm, K.BUFFS, 32), 'PROTECTRA_IV', 'a tier it can never pay for is passed over')
+    whm.effects[E.MANAFONT] = 60000
+    is(ask(whm, whm, K.BUFFS, 32), 'PROTECTRA_V', '... not under Manafont')
+    whm.effects[E.MANAFONT] = nil
+    whm.maxmp, whm.mp = 500, 500
+    -- a weaker one that is on
+    whm.effects[E.PROTECT], whm.tiers[E.PROTECT] = 60000, 4
+    is(ask(whm, whm, K.BUFFS, 32), 'PROTECTRA_V', 'IV is replaced by V between fights')
+    is(ask(whm, whm, K.BUFFS, 4), '', '... not by another IV')
+    friend.engaged = true
+    is(ask(whm, whm, K.BUFFS, 32), '', '... not while somebody of the party fights')
+    friend.engaged, whm.engaged = false, true
+    is(ask(whm, whm, K.BUFFS, 32), '', '... nor while it fights itself')
+    whm.engaged = false
+    whm.tiers[E.PROTECT] = 5
+    is(ask(whm, whm, K.BUFFS, 32), '', 'V is on: nothing')
+    whm.tiers[E.PROTECT] = 0
+    is(ask(whm, whm, K.BUFFS, 32), '', 'one without a tier (an item) is left alone')
+    friend.effects[E.PROTECT], friend.tiers[E.PROTECT] = 60000, 3
+    is(ask(whm, friend, K.BUFFS, 4), 'PROTECT_IV', 'Protect on a member the same way')
+    friend.effects[E.HASTE], friend.tiers[E.HASTE] = 60000, 1
+    level('HASTE_II', { [W] = 75 })
+    is(ask(whm, friend, K.BUFFS, 1), '', 'Haste is not one of them')
+    levels[SP.HASTE_II], levels[SP.PROTECTRA_IV] = nil, nil
+    cost = {}
+    -- the place in the list is the tier of the effect
+    local eh = readAll(ROOT .. '/scripts/globals/spells/enhancing_spell.lua')
+    local n = 0
+    for _, b in ipairs(S.BUFFS) do
+        if b.lasting then
+            n = n + 1
+            for i, name in ipairs(b.spells) do
+                local tier = tonumber(eh:match('%[xi%.magic%.spell%.' .. name .. '%s*%]%s*=%s*{%s*(%d+)'))
+                check(tier == #b.spells - i + 1, name .. ' is tier ' .. tostring(tier))
+            end
+        end
+    end
+    check(n == 4, 'four lasting buffs')
 end
 
 -- ---------------------------------------------------------------- Weaken enemy

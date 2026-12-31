@@ -543,7 +543,9 @@ local function pendingFor(player)
 
     local name = string.lower(player:getName())
     for _, entry in ipairs(list) do
-        if type(entry) == 'table' and type(entry.name) == 'string' and string.lower(entry.name) == name then
+        -- (2026-12-30) charid: the launcher knows which character it means, so a new one with the same name is not it
+        if type(entry) == 'table' and type(entry.name) == 'string' and string.lower(entry.name) == name and
+            (entry.charid == nil or tonumber(entry.charid) == player:getID()) then
             local mode = tonumber(entry.mode) or 0
             if (mode >= 1 and mode <= 4) or mode == H.ERA then
                 return mode, entry

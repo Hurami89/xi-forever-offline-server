@@ -727,6 +727,15 @@ for job, steps in pairs(STOCK_CHANGES) do
     numbered(expected.sets[job].rules)
 end
 
+-- and every Raise rule of the Stock sets is marked "Wake to act": a resting member runs no other rule
+for _, set in pairs(expected.sets) do
+    for _, rule in ipairs(set.rules) do
+        if rule.target == 'PARTY_FALLEN' then
+            rule.wake = true
+        end
+    end
+end
+
 local jobs = {}
 for _, sets in ipairs({ expected.sets, ours.sets }) do
     for job in pairs(sets) do

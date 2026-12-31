@@ -469,7 +469,7 @@ cy:fill(INV, 30)
 local mate = { id = 704, mjob = 11, mlvl = 75, equip = { [11] = { [4] = HAT } } }
 told = {}
 K.dress(cy, owner, { name = 'Cy' }, mate, 'apply')
-check(#told == 1 and lastTold():find('has no room for 1 piece', 1, true), 'said: ' .. lastTold())
+check(#told == 1 and lastTold():find('has no room in its own inventory for 1 piece of its outfit (Bronze Cap)', 1, true), 'said: ' .. lastTold())
 K.dress(cy, owner, { name = 'Cy' }, mate, 'sync')
 check(#told == 1, 'once while it lasts')
 cy.bags[INV][1] = nil
@@ -481,6 +481,34 @@ cy:setCharVar('[RN]' .. HAT, 0)
 cy:put(INV, 20001, 1)
 K.dress(cy, owner, { name = 'Cy' }, mate, 'sync')
 check(#told == 2 and lastTold():find('has no room', 1, true), 'full again: said again')
+
+-- (2026-12-29, Discord Hasuko) a Rare ring worn in the other slot in a gear set: one is all there can be, and nothing is said
+print('== 6b. a Rare piece in another slot of a gear set')
+local RARE_RING, COMMON_RING = 13497, 13498
+ITEMS[RARE_RING]   = { 'Toreadors Ring', RARE + EX, true, 0, 0 }
+ITEMS[COMMON_RING] = { 'Sniper Ring', 0, true, 0, 0 }
+local swapNeed = K.swapNeed
+for i, ring in ipairs({ RARE_RING, COMMON_RING }) do
+    local di = character(21000007 + i, 'Di' .. i, { [INV] = 30, [W1] = 80 })
+    mates[di:getID()] = 705 + i
+    local addItem = di.addItem
+    function di:addItem(id, n) -- (the game refuses a second one of a Rare item)
+        if id == RARE_RING and self:getItemCount(id) > 0 then
+            return false
+        end
+
+        return addItem(self, id, n)
+    end
+
+    K.swapNeed = function() return { [ring] = 2 } end
+    told = {}
+    K.dress(di, owner, { name = 'Di' }, { id = 705 + i, mjob = 11, mlvl = 75, equip = { [11] = { [13] = ring } } }, 'apply')
+    check(#told == 0, 'nothing is said: ' .. tostring(told[1] and lastTold()))
+    check(di:getItemCount(ring) == i, (i == 1 and 'one Rare ring' or 'two of a ring that is not Rare') .. ', got ' .. di:getItemCount(ring))
+end
+
+K.swapNeed = swapNeed
+check(K.pieceNames({ SWORD, HAT, SPARE, RING, SWORD }) == 'Bronze Sword, Bronze Cap, Spare Ring and 2 more', 'three names at most')
 BotMoveItem = moveItem
 
 -- ---------------------------------------------------------------- 7. a recruited bot player's clean-out

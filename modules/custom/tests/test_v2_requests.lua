@@ -387,6 +387,52 @@ local function fight()
     you.target, sten.fights, mira.foes, you.near = ouryu, ouryu, { crab, ouryu }, { ouryu, crab, rat }
     sten.foes, attacks = {}, {}
 end
+do
+    local jobs = require('modules/custom/lua/squad_ja_jobs_data')
+    local realJobs = dofile(ROOT .. '/modules/custom/lua/squad_ja_jobs_data.lua')
+    local oldNeeds = BotAbilityNeedsEnemy
+    BotAbilityNeedsEnemy = function(id)
+        return (id >= 125 and id <= 132) or oldNeeds(id)
+    end
+    local names = { 'QUICK_DRAW', 'FIRE_SHOT', 'ICE_SHOT', 'WIND_SHOT', 'EARTH_SHOT',
+                    'THUNDER_SHOT', 'WATER_SHOT', 'LIGHT_SHOT', 'DARK_SHOT' }
+    for i, key in ipairs(names) do
+        local id = 123 + i
+        xi.jobAbility[key], jobs.abilities[id] = id, realJobs.abilities[id]
+    end
+
+    local function corsair(level)
+        fight()
+        sten.job = 17
+        sten.getMainLvl = function() return level end
+    end
+
+    for _, line in ipairs({ 'quick draw', 'Sten quick draw', 'all quick draw' }) do
+        corsair(40)
+        say(line)
+        run(4)
+        check(#sten.used + #mira.used + #lina.used == 0, line .. ' sends no ability')
+        check(#said == 1 and heard('Fire Shot'), line .. ' asks for a named shot once')
+    end
+
+    corsair(40)
+    check(not Q.canUseAbility(sten, 124), 'chained orders cannot use the menu either')
+    for id = 125, 132 do
+        corsair(40)
+        local line = 'Sten ' .. names[id - 123]:lower():gsub('_', ' ') .. ' Ouryu'
+        say(line)
+        run(4)
+        check(#sten.used == 1 and sten.used[1].id == id and sten.used[1].on == 'Ouryu', line)
+        corsair(39)
+        check(not Q.canUseAbility(sten, id), 'a named shot still requires COR40')
+    end
+
+    BotAbilityNeedsEnemy = oldNeeds
+    for i, key in ipairs(names) do
+        xi.jobAbility[key], jobs.abilities[123 + i] = nil, nil
+    end
+end
+
 local function one(line, id, on, who)
     fight() say(line) run(6)
     local c = asked()

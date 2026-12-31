@@ -183,16 +183,68 @@ auto CMobSpellContainer::ElementalAbsorption(const CBattleEntity* target, xi::El
     return target->getMod(absorbs[static_cast<std::size_t>(element) - 1]);
 }
 
+// XI: Forever Offline (2026-12-29, the owner) the buffs that last half an hour: a lower tier cast in their place stays that long
+auto CMobSpellContainer::IsLastingBuff(const xi::SpellFamily family) -> bool
+{
+    return family == xi::SpellFamily::Protect || family == xi::SpellFamily::Shell ||
+           family == xi::SpellFamily::Protectra || family == xi::SpellFamily::Shellra;
+}
+
+// (the tier enhancing_spell.lua gives the effect; the five spells of each family have consecutive ids)
+auto CMobSpellContainer::LastingBuffTier(const xi::Spell spellId) -> uint16
+{
+    const auto id = static_cast<uint16>(spellId);
+    for (const auto first : { xi::Spell::Protect, xi::Spell::Shell, xi::Spell::Protectra, xi::Spell::Shellra })
+    {
+        const auto start = static_cast<uint16>(first);
+        if (id >= start && id < start + 5)
+        {
+            return static_cast<uint16>(id - start + 1);
+        }
+    }
+
+    return 0;
+}
+
+auto CMobSpellContainer::BestLastingBuff(const xi::SpellFamily family) const -> Maybe<xi::Spell>
+{
+    if (!IsLastingBuff(family))
+    {
+        return std::nullopt;
+    }
+
+    const bool       freeCast = m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Manafont);
+    Maybe<xi::Spell> best     = std::nullopt;
+    for (const auto* list : { &m_gaList, &m_damageList, &m_buffList, &m_debuffList, &m_healList, &m_naList, &m_raiseList })
+    {
+        for (const auto id : *list)
+        {
+            auto* PSpell = spell::GetSpell(id);
+            // (a tier that costs more than all its MP would be waited for forever)
+            if (PSpell != nullptr && PSpell->getSpellFamily() == family && (freeCast || PSpell->getMPCost() <= m_POwner->GetMaxMP()) &&
+                (!best.has_value() || static_cast<uint16>(id) > static_cast<uint16>(best.value())))
+            {
+                best = id;
+            }
+        }
+    }
+
+    return best;
+}
+
 // Only automatic damage choices pass a target. Explicit spell and family requests keep their usual behavior.
 auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family, const CBattleEntity* damageTarget) -> Maybe<xi::Spell>
 {
     // XI: Forever Offline (2026-12-27, the owner on DEV: Protect IV on one member, Protect III on the next) a lasting buff
-    // waits for its highest tier. The best one the caster has the MP for is remembered whether or not it is on recast;
-    // when that one is on recast nothing is answered, so the rule waits the few seconds instead of going down a tier
-    // that the member then keeps for half an hour. Cures and nukes still take the best one that is ready.
-    const bool             waitsForBest = family == xi::SpellFamily::Protect || family == xi::SpellFamily::Shell ||
-                                          family == xi::SpellFamily::Protectra || family == xi::SpellFamily::Shellra;
-    Maybe<xi::Spell>       bestWithMP   = std::nullopt;
+    // waits for its highest tier: while that one is on recast nothing is answered, so the rule waits instead of going down
+    // a tier that the member then keeps for half an hour. (2026-12-29) It waits for its MP too. Cures and nukes still take
+    // the best one that is ready.
+    if (IsLastingBuff(family))
+    {
+        const auto best = BestLastingBuff(family);
+        return best.has_value() ? GetAvailable(best.value()) : std::nullopt;
+    }
+
     std::vector<xi::Spell> matches;
     auto                   searchInList = [&](std::vector<xi::Spell>& list)
     {
@@ -208,11 +260,6 @@ auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family, const CBattleE
                                   spell->getSkillType() == xi::SkillType::Geomancy ||
                                   m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Manafont); // (as GetAvailable)
             bool  isNotInRecast = !m_POwner->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(id));
-            if (waitsForBest && sameFamily && enoughMP)
-            {
-                bestWithMP = id;
-            }
-
             if (sameFamily && enoughMP && isNotInRecast && (damageTarget == nullptr || ElementalAbsorption(damageTarget, spell->getElement()) < 100))
             {
                 matches.emplace_back(id);
@@ -241,11 +288,6 @@ auto CMobSpellContainer::GetBestAvailable(xi::SpellFamily family, const CBattleE
     if (matches.empty())
     {
         return std::nullopt;
-    }
-
-    if (waitsForBest && bestWithMP.has_value() && bestWithMP.value() != matches.back())
-    {
-        return std::nullopt; // (the highest tier is on recast: wait for it)
     }
 
     return matches.back();

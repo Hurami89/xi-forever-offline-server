@@ -305,6 +305,25 @@ auto CItemState::GetItem() const -> CItemUsable*
     return m_PItem;
 }
 
+// Packet dispatch alone does not mean that the item check passed. Only a new
+// matching cast can reserve this turn. Its reservation dies with the state.
+auto CItemState::ReserveGambitTurn(const std::string& key, const CBattleEntity* enemy, const uint32 itemId, const uint16 waitSeconds) -> bool
+{
+    if (IsCompleted() || !m_PItem || m_PItem->getID() != itemId || target().resolve() != enemy || !m_gambitTurnKey.empty())
+    {
+        return false;
+    }
+
+    m_gambitTurnKey     = key;
+    m_gambitWaitSeconds = waitSeconds;
+    return true;
+}
+
+auto CItemState::HoldsGambitTurn(const std::string& key, const CBattleEntity* enemy) const -> bool
+{
+    return !IsCompleted() && m_gambitTurnKey == key && target().resolve() == enemy;
+}
+
 void CItemState::InterruptItem(action_t& action)
 {
     TryInterrupt(target().resolve<CBattleEntity>());
@@ -334,6 +353,17 @@ auto CItemState::FinishItem(action_t& action) -> bool
         ShowWarningFmt("CItemState: ItemUseTransaction commit failed for item {}",
                        m_PItem ? m_PItem->getID() : 0);
         return false;
+    }
+
+    // A rejected use, interruption or rolled-back transaction spends no group
+    // turn. A committed use counts even when other bottles remain in the stack.
+    if (!m_gambitTurnKey.empty())
+    {
+        if (auto* PEnemy = target().resolve())
+        {
+            const auto nowMs = static_cast<uint32>(timer::count_milliseconds(timer::now().time_since_epoch()));
+            PEnemy->SetLocalVar(m_gambitTurnKey, nowMs + m_gambitWaitSeconds * 1000U);
+        }
     }
 
     return willBeDestroyed;

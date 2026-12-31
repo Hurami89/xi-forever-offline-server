@@ -927,8 +927,7 @@ F.turn = function(bot, st, leader)
         BotAttackOff(id)
     end
 
-    -- (2026-12-17) resting is no reason to let somebody die: its cures, status cures and Raises run while it sits, with plans (the
-    -- engine's support rules, bots.lua xi.bots.restRules). It does not walk or sit down in the middle of one
+    -- a spell of its rules is under way (bots.lua xi.bots.restRules): it does not walk or sit down in the middle of one
     local rulesFirst = type(xi.bots.restRules) == 'function' and xi.bots.restRules(bot, leader) or false
     if rulesFirst and xi.bots.isCasting(bot) then
         st.restAgain = GetSystemTime() + xi.bots.REST_AGAIN
@@ -982,16 +981,15 @@ F.turn = function(bot, st, leader)
         end
     end
 
-    if deadNear then
-        if bot:getAnimation() == xi.animation.HEALING then
+    -- (one that sits gets up only for a rule marked "Wake to act": the engine stands it up, or picked the fallen member)
+    local sits = bot:getAnimation() == xi.animation.HEALING
+    local walks = deadNear and type(xi.bots.raiseWalk) == 'function' and xi.bots.raiseWalk(bot, st)
+    if walks or (deadNear and not sits) then
+        if sits then
             BotHeal(id, false)
         end
 
         st.resting = nil
-        if type(xi.bots.raiseWalk) == 'function' then
-            xi.bots.raiseWalk(bot, st)
-        end
-
         return true
     end
 

@@ -13,6 +13,8 @@
 --   !squad gearset <mate> staff <no> on|off      (2026-12-31) "Use the matching elemental staff" of that set (cap gsstaff1);
 --                                                the list then has squadpanel:gstaff|<mate slot>|<no>|1 after such a set's gst
 --   !squad gearset <mate> try <no>               "Try on": the mate wears the set for a few seconds, out of a fight
+--   !squad gearset <mate | all> wear <name>      (2026-12-29) the set stays on until "wear off": U.wear, answered in words
+--   !squad gearset <mate | all> wear off
 --
 -- A set is the player's and the job's (squad_gearsets.lua), so the mate only says which job, whose "Lock weapons" and
 -- whose fit is meant. A name may have spaces: every word after it belongs to it.
@@ -57,10 +59,14 @@ end
 
 -- (2026-12-15, the owner) a set saved, renamed or deleted while mates are out: they look at their gear again at their
 -- next think (modules/custom/v2/gearswap.lua S.changed), not at their next call
-local function tellBodies(player, names)
+local function tellBodies(player, names, job)
     local S = swap()
     if S ~= nil and type(S.changed) == 'function' then
-        pcall(S.changed, player, nil, nil, names)
+        -- Two jobs can have sets with the same name. A rename belongs to one job.
+        local runs = job and function(_, activeJob)
+            return activeJob == job
+        end
+        pcall(S.changed, player, nil, runs, names)
     end
 end
 
@@ -216,8 +222,97 @@ local function redress(player, mate, deps)
     return body
 end
 
--- !squad gearset <mate> <args[1]> <args[2]> ...
-function U.command(player, mate, args, deps)
+-- (2026-12-29, Discord Hasuko: gear for level-capped battlefields, one command for everybody) !squad gearset <mate | all>
+-- wear <name | off>. mates: the ones asked (all: the whole squad, those that are out count). The same name is looked up in
+-- each mate's own job, so one "BCNM 40" per job dresses the squad. Answered in words, not as panel lines.
+function U.wear(player, mates, all, args, deps)
+    local G, S = sets(), swap()
+    local say = function(text)
+        deps.say(player, text)
+    end
+
+    if G == nil or not G.engine() or S == nil or type(S.wear) ~= 'function' then
+        say('This server does not keep gear sets yet (it needs the updated map server).')
+        return
+    end
+
+    local typed = words(args, 2)
+    local name = typed:gsub('_', ' '):gsub('%s+', ' ')
+    if name == '' then
+        say('Use: !squad gearset <slot | all> wear <name of the gear set>   |   !squad gearset <slot | all> wear off')
+        return
+    end
+
+    local off = string.lower(name) == 'off'
+    local done, none, other, out = {}, {}, {}, 0
+    for _, mate in ipairs(mates) do
+        local body = deps.mateBody and deps.mateBody(player, mate.id) or nil
+        if body ~= nil then
+            out = out + 1
+            local set = nil
+            if not off then
+                set = G.find(player, mate.mjob, name) or (not all and byNo(player, mate.mjob, name)) or nil
+            end
+
+            if not off and set == nil then
+                none[#none + 1] = string.format('%s (%s)', mate.name, deps.jobNames[mate.mjob] or '?')
+            elseif body:getMainJob() ~= mate.mjob then
+                other[#other + 1] = mate.name .. ' (its job change is not done yet)'
+            else
+                local ok, why = S.wear(body, set)
+                if not ok then
+                    other[#other + 1] = string.format('%s (%s)', mate.name, tostring(why))
+                else
+                    local text = mate.name
+                    if set ~= nil then
+                        name = set.name
+                        local fits, of = U.fit(player, mate, set, deps)
+                        if fits < of then
+                            text = string.format('%s (%d of %d pieces fit)', mate.name, fits, of)
+                        end
+                    end
+
+                    done[#done + 1] = text
+                end
+            end
+        end
+    end
+
+    if out == 0 then
+        say(all and 'No squad mate is out.' or string.format('%s is not out.', mates[1] and mates[1].name or 'That mate'))
+        return
+    end
+
+    -- (a chat line holds about 150 bytes: at most four mates a line)
+    local function tell(head, list)
+        for i = 1, #list, 4 do
+            say(head .. table.concat(list, ', ', i, math.min(i + 3, #list)))
+        end
+    end
+
+    tell(off and 'Normal gear again: ' or string.format('Wearing "%s": ', name), done)
+    tell(string.format('No gear set "%s": ', name), none)
+    tell('Not changed: ', other)
+end
+
+-- a set is gone: no mate of that job is left wearing its number (the next new set gets it)
+local function takeOff(player, squad, job, no)
+    local S = swap()
+    for _, mate in ipairs(squad or {}) do
+        local var = (S and S.WEAR_VAR or 'SQUAD_GSWEAR_') .. mate.id
+        if player:getCharVar(var) == job * 100 + no then
+            player:setCharVar(var, 0)
+        end
+    end
+end
+
+-- !squad gearset <mate> <args[1]> <args[2]> ...   (squad: all the player's mates)
+function U.command(player, mate, args, deps, squad)
+    if string.lower(tostring(args[1] or '')) == 'wear' then
+        U.wear(player, { mate }, false, args, deps)
+        return
+    end
+
     local G = sets()
     if G == nil or not G.engine() then
         deps.say(player, string.format('squadpanel:gste|%d|0|0|0|%s|%s', mate.slot, deps.jobNames[mate.mjob] or '?', 'This server does not keep gear sets yet (it needs the updated map server).'))
@@ -257,7 +352,7 @@ function U.command(player, mate, args, deps)
                         pcall(R.renameGearSet, player, job, set.name, done.name)
                     end
 
-                    tellBodies(player, { old = set.name, new = done.name })
+                    tellBodies(player, { old = set.name, new = done.name }, job)
                 end
             else
                 done, why = G.copy(player, job, set.name, words(args, 3))
@@ -271,6 +366,7 @@ function U.command(player, mate, args, deps)
         if set ~= nil then
             ok, why = G.delete(player, job, set.name)
             if ok then
+                takeOff(player, squad or { mate }, job, set.no)
                 tellBodies(player)
             end
         end
@@ -384,7 +480,7 @@ function U.command(player, mate, args, deps)
                 or (tostring(why or 'it cannot try it on now'):gsub('^%l', string.upper) .. '.')
         end
     elseif what ~= 'list' then
-        note = 'Use: !squad gearset <mate> [list | new <name> | outfit <name> | rename <no> <name> | copy <no> <name> | delete <no> | lock on|off | try <no>]'
+        note = 'Use: !squad gearset <mate> [list | new <name> | outfit <name> | rename <no> <name> | copy <no> <name> | delete <no> | lock on|off | try <no> | wear <name> | wear off]'
     end
 
     if what ~= 'list' and what ~= 'try' then

@@ -314,6 +314,7 @@ for _, case in ipairs({
     local war = character(WARP, 'War', 1, low.warHp)
     local whm = character(WHMB, 'Whm', WHM, low.whmHp, low.whm)
     local brd = character(BRDB, 'Brd', BRD, 100, low.brd)
+    brd.sub, brd.subLvl = WHM, 37 -- (a Bard's MP is its support job's)
     local p, c = world({ war, whm, brd }, WARP)
     altair(p)
     local st = {}
@@ -337,6 +338,31 @@ do
     p = world({ war, guest }, WARP)
     altair(p)
     check(not turn(p, war, {}), 'an invited bot keeps its rule: a resting one is waited for until full')
+end
+
+section('MP that no job of the member uses never holds a pull (Discord Jaymz: a Thief / Ninja, 0 of 25 MP from its legs)')
+for _, case in ipairs({
+    -- main, support job and its level, max MP, MP %, pulls
+    { 'Thief / Ninja, 25 MP from gear', 6, 13, 37, 25, 0, true },
+    { 'Thief / White Mage', 6, WHM, 37, 60, 0, false },
+    { 'Dark Knight / Warrior', 8, 1, 37, 60, 0, false },
+}) do
+    local thf = character(WARP, 'Thf', case[2], 100, case[6])
+    thf.sub, thf.subLvl = case[3], case[4]
+    function thf:getMaxMP() return case[5] end
+    local whm = character(WHMB, 'Whm', WHM)
+    local p, c = world({ thf, whm }, WARP)
+    altair(p)
+    check(turn(p, thf, {}) == case[7], case[1] .. ' at 0% MP: pull ' .. tostring(case[7]) .. ' ' .. tostring(c.waitText))
+    check((c.waitIds ~= nil and c.waitIds[WARP] == true) == not case[7], case[1] .. ': told to sit only when the camp waits for it')
+    -- the same one as an invited bot, not a squad mate
+    local guest = character(INVITED, 'Guest', case[2], 100, case[6])
+    guest.sub, guest.subLvl = case[3], case[4]
+    function guest:getMaxMP() return case[5] end
+    local war = character(WARP, 'War', 1)
+    p = world({ war, guest }, WARP)
+    altair(p)
+    check(turn(p, war, {}) == case[7], case[1] .. ' as an invited bot: pull ' .. tostring(case[7]))
 end
 
 section('U1: the pause after a fight, and the mate the camp waits for sits down')
@@ -1140,6 +1166,24 @@ do
 end
 
 section('a far monster is still incoming when the puller reaches camp')
+do
+    -- A return can stall just short of camp. The puller must defend itself without
+    -- ordering a chase beyond the same leash used after an exhausted drag.
+    for _, case in ipairs({ { 20, 45, false }, { 20, 40, true }, { 25, 45, true } }) do
+        local p, c, war, _, st = out()
+        c.fight, war.x, pullable.x, pullable.target = case[1], 7, case[2], war
+        check(campPullTurn(war, st, p, c) and st.pull.phase == 'back', 'returning seven yalms from camp')
+        st.pull.backAt = os.time() - 9
+        check(not campPullTurn(war, st, p, c) and st.pullHere, 'stuck puller goes on defense')
+        check(campTarget(p, c, st, war) == pullable, 'the stuck puller can defend itself')
+        check((c.focusEnt == pullable) == case[3], string.format('stalled handoff, fight radius %d, enemy %d', case[1], case[2]))
+        if not case[3] then
+            check(p:getLocalVar('SQUAD_ATTACK_TARGET') == 0, 'no group attack order beyond the leash')
+            check(not campTarget(p, c, {}, character(WHMB, 'Whm', WHM)), 'a party member stays at camp')
+        end
+    end
+end
+
 do
     -- The route can pass directly above camp before reaching its floor.
     local p, c, war, _, st = out()

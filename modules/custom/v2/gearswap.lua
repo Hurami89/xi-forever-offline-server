@@ -5,6 +5,8 @@
 --   3. the rule's set     the gear set named on the rule whose action runs now (a Cure, a weapon skill ...)
 --   2. the mode's set     the gear set its Rule Set names for Fighting, Idle or Resting
 --   1. its outfit         what the Gear view's Equipment shows (squad_recruit_kit.lua K.wearing)
+-- (2026-12-29, Discord Hasuko: gear for level-capped battlefields) A set its player put on by hand ("!squad gearset all
+-- wear <name>", S.wear) takes the place of layers 2 and 3 until it is taken off: no rule and no mode changes its gear.
 -- The sets are the player's named ones for the body's main job (modules/custom/lua/squad_gearsets.lua).
 --
 -- Who does what:
@@ -44,6 +46,7 @@ S.WEAPON = { [0] = true, [1] = true, [2] = true }
 S.HOLD_SECONDS = 45   -- a rule's set comes off after this at the latest, whatever the map server says
 S.SETTLE_SECONDS = 1  -- an action is not looked at before this (it has only just been asked for)
 S.LOCK_VAR = 'SQUAD_GSLOCK_'
+S.WEAR_VAR = 'SQUAD_GSWEAR_' -- .. card id: the set put on by hand, job * 100 + the set's number (0: none)
 S.MODES = { 'fight', 'idle', 'rest' }
 
 local st = {}   -- [bot id] = { job, acts = { [n] = { name, start } }, index, modes, act, mode, held }
@@ -109,6 +112,29 @@ local function real(bot)
     return bot
 end
 
+-- the name of the set its player put on by hand, for this job; nil for none (or a set that is gone)
+function S.wornSet(owner, mateId, job)
+    local code = tonumber(owner:getCharVar(S.WEAR_VAR .. mateId)) or 0
+    local G = sets()
+    if code <= 0 or math.floor(code / 100) ~= job or G == nil or type(G.list) ~= 'function' then
+        return nil
+    end
+
+    for _, set in ipairs(G.list(owner, job) or {}) do
+        if set.no == code % 100 then
+            return set.name
+        end
+    end
+
+    return nil
+end
+
+local function wornBy(bot)
+    local owner, mateId = card(bot)
+    return owner ~= nil and S.wornSet(owner, mateId, bot:getMainJob()) or nil
+end
+S.wornBy = wornBy
+
 -----------------------------------
 -- what the rules say
 -----------------------------------
@@ -147,6 +173,13 @@ function S.rules(bot, gear)
     bot = real(bot)
     if bot == nil or card(bot) == nil then
         return
+    end
+
+    -- a set put on by hand is for the job it was put on for: another job, and it is forgotten
+    local owner, mateId = card(bot)
+    local code = tonumber(owner:getCharVar(S.WEAR_VAR .. mateId)) or 0
+    if code > 0 and math.floor(code / 100) ~= bot:getMainJob() then
+        owner:setCharVar(S.WEAR_VAR .. mateId, 0)
     end
 
     local s = state(bot)
@@ -252,11 +285,17 @@ end
 function S.setsFor(bot)
     local s = st[bot:getID()]
     local out = { modes = {}, rules = {} }
+    local seen = {}
+    local worn = wornBy(bot)
+    if worn ~= nil then
+        seen[key(worn)] = true
+        out.modes[1] = worn
+    end
+
     if s == nil or s.job ~= bot:getMainJob() then
         return out
     end
 
-    local seen = {}
     for _, mode in ipairs(S.MODES) do
         local name = s.modes[mode]
         if name and not seen[key(name)] then
@@ -444,8 +483,18 @@ function S.layer(bot, owner, mateId, want)
         out[slot] = id
     end
 
+    if owner == nil then
+        return out
+    end
+
+    local job = bot:getMainJob()
+    local worn = S.wornSet(owner, mateId, job)
+    if worn ~= nil then
+        return overlay(out, wearable(bot, piecesOf(owner, job, worn, locked(owner, mateId))))
+    end
+
     local s = st[bot:getID()]
-    if s == nil or s.job ~= bot:getMainJob() or owner == nil then
+    if s == nil or s.job ~= job then
         return out
     end
 
@@ -772,6 +821,8 @@ function S.put(bot, owner, base, target)
                     pcall(bot.equipItem, bot, base[slot], back, slot)
                 end
             end
+        elseif want ~= nil and base[slot] == nil then
+            s.held[slot] = want -- (2026-12-29) on already (the kit put it on when it was called): a set's piece all the same
         elseif want == nil and s.held[slot] ~= nil then
             -- EquipArmor removes covered outfit pieces on success. Only remove an
             -- expired set piece here, so a failed replacement keeps the outfit.
@@ -868,7 +919,7 @@ end
 function S.before(bot, kind, id, n)
     local s = st[bot:getID()]
     local a = s and s.job == bot:getMainJob() and s.acts[tonumber(n) or 0] or nil
-    if a == nil then
+    if a == nil or wornBy(bot) ~= nil then
         return false
     end
 
@@ -952,6 +1003,39 @@ function S.try(bot, name, seconds)
 
     s.act = { name = name, kind = 'try', at = os.time(), till = os.time() + (tonumber(seconds) or 10) }
     S.apply(bot)
+    return true
+end
+
+-- "!squad gearset <mate | all> wear <set | off>": the set stays on, in fights too and after the next call, until its player
+-- takes it off, puts on another one or changes the mate's job. set: { no, name } of its job, nil: off. Never put on or
+-- taken off while its party fights (a weapon change empties the TP). -> true | false, why
+function S.wear(bot, set)
+    local owner, mateId, ownerId = card(bot)
+    if owner == nil then
+        return false, 'only a squad mate that is out as a character can wear a set'
+    end
+
+    if S.modeOf(bot) == 'fight' then
+        return false, 'not in a fight'
+    end
+
+    -- the pieces only the old set gave it come off with it, also those the kit put on (S.put knows its own only)
+    local s = state(bot)
+    local old = S.wornSet(owner, mateId, s.job)
+    local mate = mateRow(ownerId, mateId)
+    local kit = rawget(xi, 'recruits') and xi.recruits.kit or nil
+    if old ~= nil and mate ~= nil and type(kit) == 'table' and type(kit.wearing) == 'function' then
+        local base = kit.wearing(bot, mate, owner)
+        for slot, id in pairs(piecesOf(owner, s.job, old)) do
+            if base[slot] == nil and bot:getEquipID(slot) == id then
+                s.held[slot] = id
+            end
+        end
+    end
+
+    owner:setCharVar(S.WEAR_VAR .. mateId, set and (s.job * 100 + set.no) or 0)
+    s.fresh = true -- (S.tick hands out the pieces and dresses it; now, or once the action it is in is over)
+    S.tick(bot)
     return true
 end
 
@@ -1065,7 +1149,8 @@ function S.tick(bot)
         return
     end
 
-    if next(s.modes) == nil and next(s.held) == nil then
+    -- (a set put on by hand is looked at once in a new stay, so its pieces are known when it comes off)
+    if next(s.modes) == nil and next(s.held) == nil and (s.mode ~= nil or wornBy(bot) == nil) then
         return
     end
 

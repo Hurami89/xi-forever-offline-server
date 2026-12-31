@@ -167,6 +167,12 @@ inline auto RuleClosePassDue(const bool paired, const bool asked, const uint16_t
     return paired && !asked && tp >= 1000 && sinceOpening > CloseWindowDelayMs && sinceOpening < effectMs;
 }
 
+// (2026-12-30) and one pass at once when the opening lands: a request made up to 3.6 s later left no room for the second ability.
+inline auto RuleEarlyPassDue(const bool paired, const bool asked, const uint16_t tp, const int64_t sinceOpening) -> bool
+{
+    return paired && !asked && tp >= 1000 && sinceOpening >= 0 && sinceOpening <= CloseWindowDelayMs;
+}
+
 // ---------------------------------------------------------------- (2026-11-23, final batch, from the DEV diagnostics)
 // I-B. A request the rule's own gate made for THIS opening (rules pass, CloserSaStep not TooLate, no earlier rule acted on
 // that pass) is completed on the tick the squad reports the thief in position, instead of waiting 2-3 s for the next rules
@@ -257,6 +263,21 @@ inline auto StackDue(const bool character, const bool pairedAbilityState, const 
 inline auto StackLeavesClose(const bool byRules, const int64_t sinceOpening, const int64_t effectMs, const int64_t animMs) -> bool
 {
     return byRules && CloserSaStep(sinceOpening, effectMs, animMs) == CloseSa::Use;
+}
+
+// (2026-12-30, the owner: "it had plenty of time") the condition "a skillchain is open" on a paired Sneak / Trick Attack row holds from
+// the moment the opening lands, not 3 s later: CloserSaStep says when to use the ability (from 1 s on), so both fit before the
+// close. Only an opening (tier 0); a formed skillchain keeps its 3 s, and so does the weapon skill's own row.
+inline auto AbilitySeesOpening(const bool pairedAbilityRule, const uint32_t tier) -> bool
+{
+    return pairedAbilityRule && tier == 0;
+}
+
+// (2026-12-30) an open window: may the weapon skill go without waiting for Sneak / Trick Attack? With weapon skills by rules only
+// when it closes the skillchain; otherwise nothing is lost by the wait. With the weapon skill settings as before.
+inline auto WindowNeedsHurry(const bool byRules, const bool closes) -> bool
+{
+    return !byRules || closes;
 }
 
 // The mate's normal attacks are paused from the paired ability's use until the weapon skill has gone (or the follow-up

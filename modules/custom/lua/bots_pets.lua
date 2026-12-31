@@ -1503,7 +1503,7 @@ end
 -- (2026-12-21, the owner: the player's own rest setting decides, no hidden lines) Pets.keepsAvatarUp is gone: a Summoner with an
 -- avatar out stood up until its MP was under 25 or 50 %, whatever "Rest between fights" said. Now that setting alone says when it
 -- sits (bots.lua xi.bots.restRules), as for every job; "Between pulls" says what the avatar does while no rest is due
--- (2026-12-17, review) rulesFirst: its rules run while it sits (bots.lua xi.bots.restRules). With a rule that calls an avatar
+-- (2026-12-17, review) rulesFirst: its rules may stand it up (bots.lua xi.bots.restRules). With a rule that calls an avatar
 -- between fights it let the avatar go, sat, stood up to call it, sat again ...: an avatar its rules called since the last fight is
 -- kept, it sits with it (st.petKept)
 function Pets.rest(bot, st, rulesFirst)

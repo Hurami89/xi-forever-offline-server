@@ -128,6 +128,21 @@ local function otherHandsQuest(player)
     return false
 end
 
+-- Another hands task under way, a real Borghertz quest or another of these jobs' (for a called mate): one at a time
+A.handsInTheWay = function(player, job)
+    if otherHandsQuest(player) then
+        return true
+    end
+
+    for other in pairs(A.JOBS) do
+        if other ~= job and A.var(player, other, 'Stage') == STAGE_TAKEN then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- The hidden quest of one job
 A.quest = function(job)
     local row   = A.JOBS[job]
@@ -142,8 +157,20 @@ A.quest = function(job)
         return quest:getVar(player, 'Stage')
     end
 
+    -- (2026-12-30, Kreeps: a Rune Fencer with a Scholar and a Geomancer mate out, "he keeps repeating the same dialog")
+    -- A called mate's job counts for these quests (af_party.lua asks each check again with the mate's job), so with two
+    -- such mates Guslam had three offers of one rank and took them in turn. The mates' two started nothing: the finish
+    -- asked for the job again, and there it is the player's own. Now:
+    --   the finish goes by the event that ran (the mark), not by the job;
+    --   the player's own job has the first word, a mate's offer comes after it;
+    --   one of these tasks at a time, as with the real hands quests: they share the Old Gauntlets.
+    -- nothing in the way of this job's task (whose job it is, the player's or a mate's, is the check's question)
+    local function free(player)
+        return player:getMainLvl() >= 50 and stage(player) == STAGE_NONE and not A.handsInTheWay(player, job)
+    end
+
     local function canStart(player)
-        return onJob(player) and player:getMainLvl() >= 50 and stage(player) == STAGE_NONE and not otherHandsQuest(player)
+        return onJob(player) and free(player)
     end
 
     quest.sections =
@@ -166,7 +193,7 @@ A.quest = function(job)
                             player:printToPlayer('Guslam : So you have taken up that calling. Here, a weapon that suits it.', xi.msg.channel.SYSTEM_3)
                         end
 
-                        return quest:noAction()
+                        -- (2026-12-30) nothing returned: the task for the hands is offered at this same talk
                     end,
                 },
             },
@@ -187,8 +214,6 @@ A.quest = function(job)
                             quest:setVar(player, 'Bell', 1)
                             player:printToPlayer('Guslam : You have come far. This bell rings truer than the one you carry.', xi.msg.channel.SYSTEM_3)
                         end
-
-                        return quest:noAction()
                     end,
                 },
             },
@@ -211,6 +236,11 @@ A.quest = function(job)
                             return Event.perform(self, actor, target)
                         end
 
+                        -- for a mate's job: after the player's own offer
+                        if player:getMainJob() ~= job then
+                            event:setPriority(Action.Priority.Progress - 1)
+                        end
+
                         return event
                     end,
                 },
@@ -222,8 +252,10 @@ A.quest = function(job)
                             return
                         end
 
+                        -- (the mark says this quest's event ran, and it runs only where the check passed: for the
+                        -- player's job or a called mate's. The job is not asked again: here it is always the player's.)
                         player:setLocalVar('[Guslam]HandsQuest', 0)
-                        if canStart(player) then
+                        if free(player) then
                             quest:setVar(player, 'Stage', STAGE_TAKEN)
                         end
                     end,

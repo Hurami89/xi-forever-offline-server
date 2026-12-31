@@ -742,6 +742,51 @@ TEST_CASE("StackLeavesClose: both abilities before a close only when the close s
     CHECK_FALSE(StackLeavesClose(false, 4000, 10000, 2000)); // the weapon skill settings: one ability, as before
 }
 
+TEST_CASE("AbilitySeesOpening: only a paired ability row, only an opening", "[gambits][sata]")
+{
+    using gambits::sata::AbilitySeesOpening;
+    CHECK(AbilitySeesOpening(true, 0));
+    CHECK_FALSE(AbilitySeesOpening(true, 1)); // a formed skillchain keeps its 3 s
+    CHECK_FALSE(AbilitySeesOpening(false, 0)); // the weapon skill's own row, and every other rule
+}
+
+TEST_CASE("RuleEarlyPassDue: one look at the rules before the window opens", "[gambits][sata]")
+{
+    using gambits::sata::RuleEarlyPassDue;
+    CHECK(RuleEarlyPassDue(true, false, 1000, 0));
+    CHECK(RuleEarlyPassDue(true, false, 1000, 3000));
+    CHECK_FALSE(RuleEarlyPassDue(true, false, 1000, 3001)); // the window is open: RuleClosePassDue
+    CHECK_FALSE(RuleEarlyPassDue(true, true, 1000, 0));
+    CHECK_FALSE(RuleEarlyPassDue(true, false, 999, 0));
+    CHECK_FALSE(RuleEarlyPassDue(false, false, 1000, 0));
+}
+
+TEST_CASE("WindowNeedsHurry: by rules only a weapon skill that closes", "[gambits][sata]")
+{
+    using gambits::sata::WindowNeedsHurry;
+    CHECK(WindowNeedsHurry(true, true));
+    CHECK_FALSE(WindowNeedsHurry(true, false));
+    CHECK(WindowNeedsHurry(false, true)); // the weapon skill settings: as before
+    CHECK(WindowNeedsHurry(false, false));
+}
+
+TEST_CASE("Sequence: by rules, both abilities and then the close, inside the window", "[gambits][sata]")
+{
+    using namespace gambits::sata;
+    constexpr int64_t Effect = 10000;
+    constexpr int64_t Anim   = 2000;
+    for (int64_t first = 0; first <= 4400; first += 50) // the first ability is asked for from here
+    {
+        const int64_t usedAt = first < 1000 ? 1000 : first;
+        REQUIRE(CloserSaStep(usedAt, Effect, Anim) == CloseSa::Use);
+        const int64_t secondAt = usedAt + 800; // (StackMinGapMs in map ticks of 400 ms)
+        REQUIRE(StackDue(true, true, true, true, secondAt - usedAt));
+        REQUIRE(StackLeavesClose(true, secondAt, Effect, Anim));
+        const int64_t closedAt = secondAt + Anim + WsLatencyMs;
+        REQUIRE(closedAt > CloseWindowDelayMs);
+        REQUIRE(closedAt <= Effect - CloseSafetyMarginMs);
+    }
+}
 TEST_CASE("Sequence: by rules, the close always lands in the window, with the ability when it can be used in time", "[gambits][sata]")
 {
     using namespace gambits::sata;

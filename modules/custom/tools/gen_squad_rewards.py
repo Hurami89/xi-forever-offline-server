@@ -14,7 +14,7 @@ Shapes read (scripts/quests, scripts/zones, scripts/globals, scripts/battlefield
      npcUtil.giveItem / player:addItem of xi.item.Y within a few lines (same handler)
 
 Only items that are in item_equipment (equippable) and have FLAG_RARE or FLAG_EX in item_basic; (2026-12-18) and plain
-(neither) gear from a quest that is not repeatable (its script never says "repeat" or calls delQuest), unless an NPC shop
+(neither) gear from a quest that cannot be repeated after success, unless an NPC shop
 sells it (a `stock = { ... }` table in a script that opens a shop).
 
 (2026-12-04, D24) Tiers for the job quests. A job's AF quests can only be done on that job, so "the player completed
@@ -331,11 +331,23 @@ def shop_items(root, items):
 
 
 def repeatable(root, rel, cache):
-    """(2026-12-18) a quest script that can be done again (it says "repeat", or takes the quest back with delQuest): its
-    plain gear is had again by doing it again, so it is not listed"""
+    """Exclude plain rewards that can be earned again after successful completion."""
     if rel not in cache:
         path = os.path.join(root, *rel.split("/"))
-        cache[rel] = bool(RE_REPEAT.search(read(path))) if os.path.exists(path) else False
+        text = read(path) if os.path.exists(path) else ""
+        if rel == "scripts/quests/windurst/Overnight_Delivery.lua":
+            # Event 346 resets a failed delivery. Only 348 grants the Power Gi,
+            # and completed players cannot repeat that event. Keep scanning for
+            # other repeat markers if the quest changes in the future.
+            text = re.sub(
+                r"\[346\]\s*=\s*function\([^)]*\)\s*player:delQuest\(quest\.areaId,\s*quest\.questId\)",
+                "", text, count=1,
+            )
+        elif rel == "scripts/quests/sandoria/Distant_Loyalties.lua":
+            # These comments describe dialogue while the quest is in progress.
+            # Only event 665 grants the White Cape, once.
+            text = re.sub(r"--\s*(?:Dialogue )?will repeat until [^\n]*", "", text, flags=re.I)
+        cache[rel] = bool(RE_REPEAT.search(text))
     return cache[rel]
 
 

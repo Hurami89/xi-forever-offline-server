@@ -667,6 +667,12 @@ public:
     CBattleEntity* WakeTarget = nullptr;
     // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller)
     bool MasterMoving = false;
+
+    // out of a fight with its MP full: its HP cures are support rules (set by CGambitCharController)
+    bool HpRulesNow = false;
+
+    // resting with its MP full: the support pass runs the "Wake to act" rules as well (set by CGambitCharController)
+    bool MarkedToo = false;
     // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust" between actions): a squad mate that keeps a
     // distance (or a chosen position) is still walking to its spot in this fight; until it is there only the support rules
     // (cures, -na, Raise, status fixes) act. Set by the controller every combat tick.
@@ -790,10 +796,13 @@ private:
     // it - the cast time of the rule's spell (the one it names, or the best of its family now) + 2 s; nothing for a rule
     // without the mark
     auto RefreshEarlyWindow(const Gambit_t& gambit) -> std::optional<timer::duration>;
+    // XI: Forever Offline (2026-12-29): a "best of Protect / Protectra / Shell / Shellra" rule may replace a weaker one between fights
+    auto ReplacesWeakerBuff(const CBattleEntity* target, const Gambit_t& gambit, uint32 statusArg) -> bool;
     auto RuleWeaponSkillNow(bool fire) -> bool;
     auto AbilityRuleHolds(uint16 abilityId) -> bool;
     auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)
     auto WeaponSkillWouldFire() -> bool;                                        // XI: Forever Offline: squad SA/TA pairing
+    auto IsPairedSataRule(const Gambit_t& gambit) const -> bool; // (2026-12-30, gambits_sata.h AbilitySeesOpening)
     auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
     auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
@@ -867,6 +876,7 @@ private:
     timer::time_point m_sataHeldOpening{};
     // (2026-12-14) weapon skills by rules: the opening that had its pass at once, and the next pass while the close waits
     timer::time_point m_sataPassOpening{};
+    timer::time_point m_sataEarlyPassOpening{}; // (2026-12-30) the opening the rules had their early look for
     timer::time_point m_sataHeldPassAt{};
     // (final batch) the request the rule's gate made: its ability, the opening (start) it was made for, and whether it was the
     // first action-taking rule of that pass (no earlier rule acted). I-B completes only such a request, for that opening.

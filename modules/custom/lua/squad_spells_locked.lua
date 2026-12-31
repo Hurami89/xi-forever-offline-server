@@ -247,6 +247,37 @@ local function optionalOwnSpell(id)
 
     return optionalOwnSpells[id] == true
 end
+
+-- Generated levels predate the world's spell overrides. In particular, pre-RoV
+-- Paladins do not learn Banishga. Cache the map's answer for each candidate so
+-- refreshing a profile does not repeatedly call into the engine for every job.
+local liveLevels = {}
+local function learnAt(spell, job)
+    local level = spell.lv[job]
+    if not level or type(GetSpell) ~= 'function' then
+        return level
+    end
+
+    local levels = liveLevels[spell.id]
+    if not levels then
+        levels = {}
+        liveLevels[spell.id] = levels
+    end
+
+    if levels[job] == nil then
+        local ok, value = pcall(function()
+            return GetSpell(spell.id):getLevel(job)
+        end)
+        if not ok or type(value) ~= 'number' then
+            return level
+        end
+
+        levels[job] = value
+    end
+
+    return levels[job]
+end
+
 -- the spells `jobs` ([job id] = level) could cast now but still need the scroll for: now[job] = { { at, name, key } },
 -- and how many more of those jobs' spells come at higher levels (up to the cap)
 -- (2026-12-18) holders (jobsInSquad): a spell every mate on the job already knows as a body is left out
@@ -257,7 +288,7 @@ local function scan(D, jobs, unlocks, spellKey, pretty, holders, personal)
         if id and id > 0 and id < 1024 and type(s.lv) == 'table' and not unlocks[spellKey + id] then
             local anyNow, anyLater = false, false
             for job, level in pairs(jobs) do
-                local at = s.lv[job]
+                local at = learnAt(s, job)
                 if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) and not optionalOwnSpell(id) then
                     if at <= level and holders ~= nil and knownByAll(holders, job, at, id) then
                         anyNow = true -- (known already: neither locked now nor counted for later)
@@ -265,7 +296,7 @@ local function scan(D, jobs, unlocks, spellKey, pretty, holders, personal)
                             -- The other job can grant this spell below the scroll threshold.
                             local automatic = false
                             for other, reached in pairs(jobs) do
-                                local need = s.lv[other]
+                                local need = learnAt(s, other)
                                 if need and need > 0 and need < AUTO_BELOW and need <= reached then
                                     automatic = true
                                     break

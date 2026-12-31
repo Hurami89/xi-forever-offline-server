@@ -75,6 +75,40 @@ local function pick(mobs)
     return m and m:getName() or 'nothing', c, p
 end
 
+section('camp levels ignore uninitialized spawns')
+do
+    local function spawn(name, x, level, alive)
+        local m = monster(name, x, 0)
+        function m:getMainLvl() return level end
+        function m:isAlive() return alive end
+        return m
+    end
+
+    local zero = spawn('Cockatrice', 4, 0, false)
+    local live = spawn('Cockatrice', 6, 53, true)
+    local other = spawn('Cockatrice', 9, 51, true)
+    local waiting = spawn('Air_Elemental', 10, 62, false)
+    local missing = spawn('Goblin_Alchemist', 8, 0, false)
+    for _, list in ipairs({ { zero, live, other, waiting, missing }, { other, missing, live, waiting, zero } }) do
+        local p, c = world(list)
+        local kinds = xi.squad.campKinds(p, c)
+        check(#kinds == 2, 'omit a kind for which no level is known')
+        check(kinds[1].name == 'Cockatrice' and kinds[1].lo == 51 and kinds[1].hi == 53 and kinds[1].count == 2,
+            'a level-zero placeholder never lowers a populated range')
+        check(kinds[2].name == 'Air_Elemental' and kinds[2].lo == 62 and kinds[2].count == 0,
+            'keep known levels while waiting for respawn')
+    end
+
+    local invalid = spawn('Cockatrice', 3, 0, true)
+    local p, c = world({ invalid, live })
+    c.want = 'Cockatrice'
+    check(campPick(p, c) == live, 'a named pull skips even a live placeholder')
+    check(xi.squad.campKinds(p, c)[1].count == 1, 'only valid monsters count as up')
+    local high = spawn('Cockatrice', 4, 110, true)
+    p, c = world({ zero, high })
+    check(not xi.squad.campKinds(p, c)[1].fits, 'a placeholder cannot make a high-level kind pullable')
+end
+
 section('a ledge above the camp (the report)')
 check(pick({ monster('Yagudo_Interrogator', 8, 10, -2), monster('Yagudo_Votary', 30, 0) }) == 'Yagudo_Votary',
     'a monster 10 yalms up whose path stops short of it (-2) is not picked; the one on the camp\'s ground is')

@@ -25,6 +25,8 @@
 #include "data/enums/container.h"
 #include "state.h"
 
+#include <string>
+
 class CBattleEntity;
 class CCharEntity;
 class CItemUsable;
@@ -48,6 +50,8 @@ public:
     auto CanInterrupt() -> bool override;
     void TryInterrupt(CBattleEntity* PAttacker) override;
     auto GetItem() const -> CItemUsable*;
+    auto ReserveGambitTurn(const std::string& key, const CBattleEntity* enemy, uint32 itemId, uint16 waitSeconds) -> bool;
+    auto HoldsGambitTurn(const std::string& key, const CBattleEntity* enemy) const -> bool;
     void InterruptItem(action_t& action);
     auto FinishItem(action_t& action) -> bool;
 
@@ -68,4 +72,6 @@ protected:
     bool                m_interrupted{ false };
     bool                m_interruptable{ true };
     ItemUseTransaction* tx_{ nullptr };
+    std::string         m_gambitTurnKey;
+    uint16              m_gambitWaitSeconds{ 0 };
 };

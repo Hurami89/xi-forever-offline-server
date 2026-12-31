@@ -21,6 +21,7 @@ return
     [12516] = { 1, 59, 60, 128, true, true, 'Blade of Evil', 'chaos burgeonet', 'af3', 16 }, -- reward: scripts/quests/bastok/DRK_AF3_Blade_of_Evil.lua
     [12517] = { 3, 52, 56, 256, true, true, 'Borghertz\'s Wild Hands', 'beast helm', 'bh', 16 }, -- params: scripts/quests/jeuno/Borghertzs_Wild_Hands.lua
     [12520] = { 2, 83, 60, 16384, true, true, 'Carbuncle Debacle', 'evokers horn', 'af3', 16 }, -- old: scripts/zones/Windurst_Walls/npcs/Koru-Moru.lua
+    [12590] = { 2, 15, 13, 6146, false, false, 'Overnight Delivery', 'power gi', nil, 32 }, -- reward: scripts/quests/windurst/Overnight_Delivery.lua
     [12638] = { 1, 56, 60, 1, true, true, 'The Talekeeper\'s Gift', 'fighters lorica', 'af3', 32 }, -- reward: scripts/quests/bastok/WAR_AF3_The_Talekeepers_Gift.lua
     [12639] = { 3, 45, 58, 2, true, true, 'Borghertz\'s Striking Hands', 'temple cyclas', 'bh', 32 }, -- params: scripts/quests/jeuno/Borghertzs_Striking_Hands.lua
     [12640] = { 0, 89, 58, 4, true, true, 'Pieujes Decision', 'healers bliaut', 'af3', 32 }, -- old: scripts/zones/Northern_San_dOria/npcs/Narcheral.lua
@@ -59,6 +60,7 @@ return
     [13248] = { 5, 161, 53, 4194303, false, false, 'Wandering Souls', 'flagellants rope', nil, 1024 }, -- reward: scripts/quests/outlands/Wandering_Souls.lua
     [13416] = { 5, 162, 57, 4194303, false, false, 'Soul Searching', 'bat earring', nil, 6144 }, -- reward: scripts/quests/outlands/Soul_Searching.lua
     [13477] = { 3, 14, 36, 4194303, false, false, 'Never to Return', 'garnet ring', nil, 24576 }, -- reward: scripts/quests/jeuno/Never_to_Return.lua
+    [13585] = { 0, 74, 32, 1753628, false, false, 'Distant Loyalties', 'white cape', nil, 32768 }, -- reward: scripts/quests/sandoria/Distant_Loyalties.lua
     [13596] = { 3, 8, 45, 1753628, false, false, 'The Kind Cardian', 'green cape', nil, 32768 }, -- old: scripts/zones/Lower_Jeuno/npcs/Panta-Putta.lua
     [13686] = { 4, 104, 47, 2473971, false, false, 'For the Birds', 'jaguar mantle', nil, 32768 }, -- reward: scripts/quests/otherAreas/For_The_Birds.lua
     [13781] = { 3, 55, 58, 2048, true, true, 'Borghertz\'s Loyal Hands', 'myochin domaru', 'bh', 32 }, -- params: scripts/quests/jeuno/Borghertzs_Loyal_Hands.lua

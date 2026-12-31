@@ -183,6 +183,14 @@ local function compare(expected, summary)
 end
 
 -- The owner requires scrolls even though the world default is off.
+local ownerRule = squadScrollsOn
+function squadScrollsOn()
+    error('temporary owner rule failure')
+end
+
+recruits.learnScrolls(owner)
+assert(not vars[recruits.PRUNE_VAR] and private[347], 'defer migration while the owner rule is unavailable')
+squadScrollsOn = ownerRule
 recruits.learnScrolls(owner)
 assert(vars[recruits.PRUNE_VAR] == 1)
 assert(not private[24] and not private[247] and not private[347])
@@ -199,7 +207,14 @@ compare('dia_ii,fire,gravity', '1|0|0|')
 card.mjob = 13
 compare('dia_ii,fire,gravity', '1|0|0|')
 body.main, body.level, body.sub, body.subLevel = 13, 19, 0, 0
+local heldBy = member.heldBy
+member.heldBy = function()
+    return nil
+end
+
 recruits.learnScrolls(owner)
+assert(not private[347], 'a recall must use the known owner even if the roster has not caught up')
+member.heldBy = heldBy
 compare('', '0|1|0|')
 body.level = 18
 shared[60347] = true
@@ -211,7 +226,47 @@ compare('kurayami_ichi', '0|0|0|')
 body.main, body.level, card.mjob = 4, 25, 4
 recruits.learnScrolls(owner)
 compare('fire', '0|1|0|')
+
+-- P.act repeats the check at the same level. An expired cache and a transient
+-- error must not switch a member to unrestricted learning for the next minute.
+local realTime = os.time
+local later = realTime() + 61
+os.time = function()
+    return later
+end
+
+function squadScrollsOn()
+    error('temporary failure on a party tick')
+end
+
+party.learn(body)
+assert(not private[247], 'a failed refresh taught Aspir on a party tick')
+squadScrollsOn = ownerRule
+assert(party.learn(body) == true and not private[247], 'the next tick retries the owner rule')
+os.time = realTime
+
+-- The inventory pass calls buyScrolls in town, even for a squad member with its own bag.
+local gil = 100000
+function body:getGil()
+    return gil
+end
+
+function body:delGil(price)
+    gil = gil - price
+end
+
+function squadScrollsOn()
+    return true
+end
+
+assert(party.scrollsOn(nil, true))
+assert(party.buyScrolls(body) == 0 and gil == 100000 and not private[247], 'town shopping bypassed missing Aspir')
+body.main, body.level = 13, 19
+private[347], shared[60347] = nil, nil
+assert(party.buyScrolls(body) == 0 and gil == 100000 and not private[347], 'town shopping bypassed missing Kurayami')
 sharing = false
+assert(party.buyScrolls(body) == 1 and gil < 100000 and private[347], 'personal shopping still works with sharing off')
+body.main, body.level = 4, 25
 shared[60247] = true
 recruits.learnScrolls(owner)
 assert(not private[247], 'sharing off must not grant Aspir')

@@ -840,10 +840,19 @@ K.restoreHands = function(bot, want)
     return false, true
 end
 
+local function rareItem(id)
+    local ok, rare = pcall(function()
+        return bit.band(tonumber(GetReadOnlyItem(id):getFlag()) or 0, xi.itemFlag.RARE) ~= 0
+    end)
+
+    return ok and rare
+end
+
 -- The mate's outfit on its character. full: every slot is looked at (its log in, a job change); else only what is
 -- missing is put right, and the ranged and ammunition slots are left alone while something is worn there (a puller's
 -- own pull weapon). owner: its player, for the WS gear set's pieces (issued too, not put on). -> true when something
--- was issued, taken back or put on. outfit: what it wears now (K.wearing); without it, its card's
+-- was issued, taken back or put on, how many pieces it has no room for, and which ({ item id, ... }). outfit: what it
+-- wears now (K.wearing); without it, its card's
 K.outfit = function(bot, mate, full, owner, outfit)
     local want, need = outfit or K.wanted(mate), {}
     if K.fighting(bot, want) then
@@ -883,6 +892,14 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
+    -- (2026-12-29, Discord Hasuko) the game lets nobody hold two of a Rare piece. One worn in another slot in a gear set
+    -- than in the outfit was counted twice, and "has no room" was said about a copy that can never come
+    for id, n in pairs(need) do
+        if n > 1 and rareItem(id) then
+            need[id] = 1
+        end
+    end
+
     -- (2026-12-15, the owner: no duplicated gear) what its outfit and sets need now, so K.bagKeep never hands such a piece
     -- out even without its mark (else it would go to its owner and be issued again)
     K.needNow[bot:getID()] = need
@@ -917,7 +934,12 @@ K.outfit = function(bot, mate, full, owner, outfit)
     -- (2026-12-15, Discord Syfin) what was issued before into its inventory goes to its wardrobes (K.tidyIssued)
     K.tidyIssued(bot, K.issued(bot))
 
-    local missing, triedRoom = 0, false
+    local missing, lacking, triedRoom = 0, {}, false
+    local function lacks(id)
+        missing = missing + 1
+        lacking[#lacking + 1] = id
+    end
+
     local function issue(id, n)
         local stack = want[K.AMMO] == id and usedUp(id)
         local count = tonumber(bot:getItemCount(id)) or 0
@@ -952,14 +974,14 @@ K.outfit = function(bot, mate, full, owner, outfit)
             -- (K.toWardrobe): room is a free place and wardrobe room for every copy. Else the inventory, as before
             local staged = not stack and free >= 1 and K.wardrobeRoom(bot) >= add
             if not staged and free < (stack and 1 or add) then
-                missing = missing + 1
+                lacks(id)
             elseif stack then
                 pcall(bot.addItem, bot, id, add)
                 if (tonumber(bot:getItemCount(id)) or 0) > count then
                     bot:setCharVar(K.GEAR_PREFIX .. id, 2)
                     changed = true
                 else
-                    missing = missing + 1
+                    lacks(id)
                 end
             else
                 local given = 0
@@ -974,7 +996,7 @@ K.outfit = function(bot, mate, full, owner, outfit)
                 end
 
                 if given < add then
-                    missing = missing + 1
+                    lacks(id)
                 end
 
                 -- An issue mark without a count means 'take all' on legacy saves.
@@ -1041,7 +1063,20 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
-    return changed, missing
+    return changed, missing, lacking
+end
+
+-- (2026-12-29) the pieces in words, at most three: "Toreador's Ring, Hume Boots and 2 more"
+K.pieceNames = function(ids)
+    local names = {}
+    for i = 1, math.min(#ids, 3) do
+        local ok, name = pcall(function()
+            return GetReadOnlyItem(ids[i]):getName()
+        end)
+        names[i] = (ok and type(name) == 'string') and string.gsub(name, '_', ' ') or string.format('item %d', ids[i])
+    end
+
+    return table.concat(names, ', ') .. (#ids > 3 and string.format(' and %d more', #ids - 3) or '')
 end
 
 -- at release: every issued piece is taken back
@@ -1482,7 +1517,7 @@ K.dress = function(bot, owner, e, mate, why)
     ammoChosen(bot, want)
     bot:setLocalVar(K.KIT_AMMO, want[K.AMMO] or 0)
     local full = why == 'apply' or worn[id] ~= last or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
-    local changed, missing = K.outfit(bot, mate, full, owner, want)
+    local changed, missing, lacking = K.outfit(bot, mate, full, owner, want)
     changed = retryAmmo(bot, want, full) or changed
     if full then
         bot:setLocalVar('[Recruit]KitJob', mate.mjob)
@@ -1491,8 +1526,9 @@ K.dress = function(bot, owner, e, mate, why)
     if (missing or 0) > 0 and not told[id] then
         told[id] = true
         -- (2026-12-15, the owner) said as what its owner can do: room in their bag lets it hand over what it holds for them
-        tell(owner, string.format('%s has no room for %d piece%s of its outfit: make room in your bag and it hands you what it carries for you.',
-            e.name, missing, missing == 1 and '' or 's'))
+        -- (2026-12-29, Discord Hasuko, who has squad bags off: "my mates don't even use the squad bags") whose bag, and which piece
+        tell(owner, string.format('%s has no room in its own inventory for %d piece%s of its outfit (%s): make room in your bag and it hands you what it carries for you.',
+            e.name, missing, missing == 1 and '' or 's', K.pieceNames(lacking or {})))
     elseif missing == 0 then
         told[id] = nil -- (2026-12-15) its outfit is whole again: a bag that fills up later is said again
     end

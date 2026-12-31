@@ -1220,6 +1220,7 @@ local function countLosses(battle)
             local mine = unit(ally.mine)
             mine:setSpawn(mob:getXPos(), mob:getYPos(), mob:getZPos(), 0)
             SpawnMob(mine:getID())
+            mine:setMobLevel(battle.level, true)
             mine:setAllegiance(xi.allegiance.PLAYER)
             mine:setMobMod(xi.mobMod.NO_MOVE, 1)
             mine:setAutoAttackEnabled(false)
@@ -1457,7 +1458,28 @@ local function numberOf(mob)
     return bit.band(mob:getID(), 0xFFF)
 end
 
+-- (2026-12-29, Ranyxia) Whoever appears gets the level of the battle: the data has everybody at 119. Those that a tamer or
+-- a summoner calls in the middle of it (Call Beast, spirits) don't come through enter(), which puts the captains and the
+-- leader a little higher afterwards. A listener, because a called spirit has another name and no script is found for it then
+local function onAppear(mob)
+    local battle = xi.siege.battle
+    if not battle then
+        return
+    end
+
+    prepare(mob, battle.level)
+
+    local number = numberOf(mob)
+    local master = mob:getMaster()
+    local own    = master and battle.units[numberOf(master)]
+    if own and not battle.units[number] then
+        battle.units[number] = { goal = own.goal, extra = true, moved = GetSystemTime(), x = mob:getXPos(), z = mob:getZPos(), counted = true }
+    end
+end
+
 xi.besieged.onMobInitialize = function(mob)
+    mob:addListener('SPAWN', 'SIEGE_LEVEL', onAppear)
+
     mob:addListener('TAKE_DAMAGE', 'SIEGE_DAMAGE', function(mobArg, damage, attacker)
         local battle = xi.siege.battle
         local master = attacker and (attacker:getMaster() or attacker)

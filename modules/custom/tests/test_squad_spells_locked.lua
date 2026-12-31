@@ -57,6 +57,34 @@ said = {}
 locked(nil, {}, {}, ctx)
 check(said[1] == 'You have no squad mates yet.', 'empty squad')
 
+-- The base data includes PLD30 Banishga. The active pre-RoV spell table removes it.
+do
+    local source = package.loaded['modules/custom/lua/core_spell_data'].SPELL
+    source.BANISHGA = { id = 38, lv = { [3] = 15, [7] = 30 } }
+    source.FLASH = { id = 112, lv = { [7] = 37 } }
+    local original = GetSpell
+    GetSpell = function(id)
+        return { getLevel = function(_, job)
+            if job == 7 and id == 38 then return 255 end
+            if job == 7 and id == 112 then return 37 end
+        end }
+    end
+    local era = dofile(SERVER .. '/modules/custom/lua/squad_spells_locked.lua')
+    local paladin = { mjob = 7, lvl = 45 }
+    said = {}
+    era.sheet(nil, paladin, 45, 0, 0, {}, ctx)
+    check(#said == 2 and said[1]:find('lockedspell|flash|37|7', 1, true), 'PLD profile keeps Flash and omits Banishga')
+    said = {}
+    era(nil, { paladin }, {}, ctx)
+    local lines = table.concat(said, ' ')
+    check(lines:find('Flash') and not lines:find('Banishga'), 'PLD command uses the same rules')
+    said = {}
+    era.sheet(nil, { mjob = 1 }, 75, 7, 30, {}, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|1', 'PLD support job counts only Flash for later')
+    GetSpell = original
+    source.BANISHGA, source.FLASH = nil, nil
+end
+
 -- (2026-12-01, Hasuko) the level-up line: a spell at 18+ only once its scroll was given (scrolls on)
 local mod = dofile(SERVER .. '/modules/custom/lua/squad_spells_locked.lua')
 local whm = { getMainJob = function() return 3 end }
