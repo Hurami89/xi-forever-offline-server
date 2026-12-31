@@ -328,7 +328,9 @@ end
 -----------------------------------
 -- the stat sheet, caught
 -----------------------------------
-L.LIVE = { vital = true, stat = true, combat = true, haste = true, exp = true }
+-- (2026-12-30) lp: a New mate's limit points and merit points at the level cap (squad_recruit_merits.lua M.sheetLine): they
+-- move, so they are no part of the kept sheet (its stamp would change with every limit point)
+L.LIVE = { vital = true, stat = true, combat = true, haste = true, exp = true, lp = true }
 L.DROP = { slot = true, ['end'] = true }
 
 -- runs the stock "!squad sheet <slot>" for this player and returns its lines instead of sending them: the command gets
@@ -397,8 +399,10 @@ function L.sheetParts(lines)
 end
 
 -- vital|HP|900|1000 -> HP=900/1000   stat|STR|50 -> STR=50   haste|gear|1000 -> haste gear=1000   exp|BRD|53|100|9000 -> exp=BRD/53/100/9000
+-- (2026-12-30) lp|6420|10000|3|30|1 -> lp=6420/10000/3/30/1, as the last word (an older menu reads it as a combat value
+-- that is no number, and skips it)
 function L.liveLine(live)
-    local words = {}
+    local words, last = {}, nil
     for _, body in ipairs(live) do
         local f = {}
         for part in (body .. '|'):gmatch('(.-)|') do
@@ -412,9 +416,14 @@ function L.liveLine(live)
             name, from = 'exp', 2
         end
 
-        words[#words + 1] = name .. '=' .. table.concat(f, '/', from)
+        if f[1] == 'lp' then
+            last = 'lp=' .. table.concat(f, '/', 2)
+        else
+            words[#words + 1] = name .. '=' .. table.concat(f, '/', from)
+        end
     end
 
+    words[#words + 1] = last
     return table.concat(words, ';')
 end
 

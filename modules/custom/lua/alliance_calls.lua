@@ -58,7 +58,7 @@ local POLITE    = set('please pls plz')
 local EVERYONE  = set('all everyone everybody')
 local OWN_PARTY = set('us party group team squad')
 local IT        = set('it that this him her them target mob monster enemy boss')
-local ROLES     = set('tanks healers melee mages ranged stunners sleepers kiters pullers raisers')
+local ROLES     = set('tanks healers melee mages ranged stunners sleepers kiters pullers raisers dispellers')
 -- (2026-12-16: "hold all" is "hold", the menu's Hold "everything")
 local HOLDS     = { melee = 'melee', magic = 'magic', ['2hr'] = '2hr', ['2hrs'] = '2hr', sp = '2hr', all = 'all' }
 local ELEMENTS  = { fire = 'FIRE', ice = 'ICE', blizzard = 'ICE', wind = 'WIND', aero = 'WIND', earth = 'EARTH', stone = 'EARTH',
@@ -67,10 +67,10 @@ local ELEMENTS  = { fire = 'FIRE', ice = 'ICE', blizzard = 'ICE', wind = 'WIND',
 local STOPS     = { melee = 'melee', magic = 'magic', casting = 'magic', nukes = 'magic', nuking = 'magic', damage = '', dmg = '', dps = '' }
 local RESETS    = set('all calls tactics positions')
 
-C.ROLES         = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr' }
+C.ROLES         = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr', 'dispellers' }
 C.NO_ALLIANCE   = 'no alliance is formed' -- (a party word beyond pt1 with no alliance: readWho, CALL.support)
 local ROLE_WORD = { tank = 'tanks', healer = 'healers', mage = 'mages', stunner = 'stunners', sleeper = 'sleepers', kiter = 'kiters',
-    puller = 'pullers', raiser = 'raisers', twohour = '2hr', sp = '2hr' }
+    puller = 'pullers', raiser = 'raisers', twohour = '2hr', sp = '2hr', dispeller = 'dispellers' }
 for _, role in ipairs(C.ROLES) do
     ROLE_WORD[role] = role
 end
@@ -81,7 +81,7 @@ local CALL_WORD = { hold = 'hold', go = 'go', tankswap = 'tankswap', tank = 'tan
     away = 'away', side = 'side', front = 'front', spread = 'spread', stack = 'stack', bring = 'bring', kite = 'kite', assist = 'assist',
     join = 'join', defend = 'defend', rest = 'rest', getup = 'afterraise', restfight = 'restfight', position = 'setpos', range = 'setrange',
     autoattack = 'autoattack', weakness = 'weakness', raisewait = 'raisewait', engagedist = 'engagedist', tankpos = 'tankpos', meleepos = 'meleepos', rangedpos = 'rangedpos',
-    spacing = 'spacing' }
+    spacing = 'spacing', holdhate = 'holdhate', dodgespells = 'dodgespells' } -- (2026-12-30: holdhate, dodgespells)
 local CALL_PAIR = { engage_distance = 'engagedist', tank_position = 'tankpos', position_here = 'here', keep_asleep = 'keepasleep', sleep_adds = 'sleepadds', ready_check = 'readycheck', go_to = 'to', move_to = 'to',
     tank_swap = 'tankswap', swap_tank = 'tankswap', get_up = 'getup', stand_back = 'away', follow_normal = 'followdist',
     follow_close = 'followdist', follow_near = 'followdist', follow_far = 'followdist', follow_loose = 'followdist' }
@@ -148,6 +148,38 @@ C.REST        = { low = 10, high = 100 }
 C.WEAKNESS    = { rest = 'rests until the weakness is over', act = 'acts normally while weakened' }
 C.RAISE_WAIT  = { low = 0, high = 999, default = 3 } -- (2026-12-20, the owner) 0: it does not wait, it heads home at once
 
+-- (2026-12-30, Discord blitz "Hold at hate"; the owner: a row of the plan, off by default) "holdhate 80": a member's damage is held
+-- (as "hold": melee, magic and its normal attacks; cures, support and hate rows go on, a tank is never held) while its hate on the
+-- monster it fights is 80 % of the tank's or more, and comes back below 60 %: GAP less, so it does not flutter. "holdhate 80 50"
+-- names the lower value too. The engine reads it (ALLY_HOLD_HATE: on + 256 * off; squad_alliance.h HateHeld)
+C.HOLD_HATE   = { low = 30, high = 100, gap = 20, least = 10 }
+
+-- the value of "holdhate <on> [<off>]" as the engine reads it, or nil
+function C.holdHateValue(on, off)
+    if not string.match(tostring(on or ''), '^%d+$') or (off ~= nil and not string.match(tostring(off), '^%d+$')) then
+        return nil
+    end
+
+    local high = A.number(on, C.HOLD_HATE.low, C.HOLD_HATE.high)
+    if high == nil then
+        return nil
+    end
+
+    local low = math.max(C.HOLD_HATE.least, high - C.HOLD_HATE.gap)
+    if off ~= nil then
+        low = A.number(off, 1, high - 1)
+        if low == nil then
+            return nil
+        end
+    end
+
+    return high + 256 * low
+end
+
+function C.holdHateWords(value)
+    value = tonumber(value) or 0
+    return string.format('damage held from %d%% of the tank\'s hate, back below %d%%', value % 256, math.floor(value / 256))
+end
 -- the value of a rest word: 0 for off, 100 for on (what plans from before say), a whole number from 10 to 100, else nil
 function C.restValue(word)
     if word == 'off' then
@@ -177,6 +209,8 @@ local USAGE =
     tankswap   = 'tank swap | <name> tank',
     support    = 'support pt1 | pt2 | pt3 | off',
     mb         = 'mb fire | ice | wind | earth | thunder | water | light | dark | off',
+    dodgespells = 'dodgespells [auto | <10-30>] | dodgespells off (they run from a monster\'s wide area spell; auto: as far as the spell asks)',
+    holdhate   = 'holdhate <30-100> [<lower %>] | holdhate off (damage waits while their hate is that % of the tank\'s or more)',
     tactic     = 'tactic <name> | tactic <name> off | tactic',
     keepasleep = 'keep asleep <t> | keep asleep off',
     kill       = 'kill <t> [next | last | number] | kill | kill off',
@@ -960,6 +994,68 @@ CALL.engagedist = function(ctx)
     return reply(ctx, members, A.describe.engagedist(yalms))
 end
 
+-- (2026-12-30, the owner: "Run from area spells") "dodgespells", "dodgespells off": while it stands, these members run out of the
+-- reach of a wide area spell a monster they fight starts (Meteor), the main tank too, and come back after it (squad_dodge.lua
+-- reads the call; the player's own switch for everybody is !squad dodge on | off)
+-- (2026-12-31, the owner) with a distance: "dodgespells" and "dodgespells auto" follow the spell (its radius and a little more;
+-- Meteor 31 yalms, where the cast is interrupted), "dodgespells 25" is that many yalms from the monster for the members the
+-- line names. The value kept: true for Auto (what a row saved before there were distances says too), else the yalms
+C.DODGE = { low = 10, high = 30 }
+
+-- the value of the word after "dodgespells": true (Auto: no word, "auto", "on"), a number of yalms, or nil
+function C.dodgeValue(word)
+    if word == nil or word == 'auto' or word == 'on' then
+        return true
+    elseif not string.match(tostring(word), '^%d+$') then
+        return nil
+    end
+
+    return A.number(word, C.DODGE.low, C.DODGE.high)
+end
+
+CALL.dodgespells = function(ctx)
+    local args = ctx.args
+    if #args > 1 then
+        return false
+    end
+
+    local members = reach(ctx, 'all')
+    if args[1] == 'off' then
+        A.clearCall(ctx.player, members, 'dodgespells')
+        return reply(ctx, members, 'standing our ground when it casts')
+    end
+
+    local value = C.dodgeValue(args[1])
+    if value == nil then
+        return false
+    end
+
+    A.setCall(ctx.player, members, 'dodgespells', value)
+    return reply(ctx, members, A.describe.dodgespells(value))
+end
+
+-- (2026-12-30) "holdhate 80", "holdhate 80 50", "holdhate off"
+CALL.holdhate = function(ctx)
+    local args = ctx.args
+    if #args < 1 or #args > 2 then
+        return false
+    end
+
+    local members = reach(ctx, 'all')
+    if args[1] == 'off' and #args == 1 then
+        A.clearCall(ctx.player, members, 'holdhate')
+        return reply(ctx, members, 'hold at hate off')
+    end
+
+    local value = C.holdHateValue(args[1], args[2])
+    if value == nil then
+        return false
+    end
+
+    A.setCall(ctx.player, members, 'holdhate', value)
+    return reply(ctx, members, C.holdHateWords(value))
+end
+
 -- (2026-12-17) a rest value in words, the same everywhere a player reads it
 function C.restWords(value, kind)
     if value == 0 then
@@ -1225,14 +1321,14 @@ C.inTactic = nil
 -- (code review 2026-12-15) while one call of a tactic's list runs: the members it changed, from the 'calls' events
 -- (keyed: a standing call; duty: a 'calls' event with a default, none since the sleep duty is gone) and the old words' scope
 C.capture = nil
-C.KEY     = { hold = 'hold', hold2hr = 'hold2hr', kite = 'kite', support = 'support', mb = 'mb', engagedist = 'engagedist', getup = 'getup',
+C.KEY     = { hold = 'hold', hold2hr = 'hold2hr', kite = 'kite', support = 'support', mb = 'mb', engagedist = 'engagedist', getup = 'getup', holdhate = 'holdhate', dodgespells = 'dodgespells',
     rest = 'rest', restfight = 'restfight', range = 'range', autoattack = 'autoattack', keepasleep = 'keepasleep',
     weakness = 'weakness', raisewait = 'raisewait', tankpos = 'tankpos', meleepos = 'meleepos', rangedpos = 'rangedpos', spacing = 'spacing' }
 C.SAID    = { place = 'positions', away = 'positions', side = 'positions', spread = 'positions', bring = 'positions', kite = 'kiting',
     hold = 'holds', hold2hr = '2hr hold', join = 'join fights', keepasleep = 'keep asleep', support = 'support', mb = 'burst element',
     engagedist = 'engage distance', getup = 'after a Raise', rest = 'rest between fights', restfight = 'rest in fights', kill = 'primary target',
     tactic = 'tactics', range = 'range', autoattack = 'attack', weakness = 'weakness', raisewait = 'wait for Raise', tankpos = 'tank position',
-    meleepos = 'melee position', rangedpos = 'ranged position', spacing = 'ranged spacing' }
+    meleepos = 'melee position', rangedpos = 'ranged position', spacing = 'ranged spacing', holdhate = 'hold at hate', dodgespells = 'run from area spells' }
 
 -- (code review 2026-12-15) a call no tactic may make, told from its words alone (a plan from a share code or a file is
 -- vetted with it before any member is known, and a list is asked again when it runs): the first call word of the line
@@ -1540,7 +1636,7 @@ C.BASE_KINDS = { 'place', 'join', 'engagedist', 'tankpos', 'meleepos', 'rangedpo
 -- (2026-12-16) what a kind is when no row of the Defaults speaks of it: the word that ends it (an order by hand that says
 -- this is no difference from the Defaults)
 C.NONE = { hold = 'hold off', hold2hr = 'hold 2hr off', support = 'support off', mb = 'mb off', away = 'away off', side = 'side off',
-    spread = 'spread off', bring = 'bring off', keepasleep = 'keep asleep off' }
+    spread = 'spread off', bring = 'bring off', keepasleep = 'keep asleep off', holdhate = 'holdhate off', dodgespells = 'dodgespells off' }
 
 -----------------------------------
 -- (2026-12-16, the owner's changes) Orders given by hand. An order the player gives (party chat, "!p", the orders bar) that
@@ -2978,7 +3074,7 @@ end
 -- (2026-12-15) the kind of a row of the plan's Defaults, or nil for a row that cannot stand there (what happens once, a
 -- tactic, a monster of the fight: kill, kite, keep asleep; alliance_plans.lua plans.defaultProblem refuses them when typed,
 -- and a plan made outside the game may still hold one: it is never made)
-C.DEFAULT_KINDS = set('place tankpos meleepos rangedpos spacing bring hold hold2hr join engagedist support mb getup weakness raisewait rest restfight')
+C.DEFAULT_KINDS = set('place tankpos meleepos rangedpos spacing bring hold hold2hr join engagedist support mb getup weakness raisewait rest restfight holdhate dodgespells')
 -- (2026-12-16) kinds an order by hand may hold besides those of the Defaults and a member's own settings: "keep asleep <t>"
 -- and (2026-12-17) how they stand for a moment: "stand back", "stack", a Position given by an order
 C.HAND_KINDS = set('keepasleep away side spread')
@@ -3108,8 +3204,27 @@ function C.applyDefaults(player, ids, why, quiet)
         c.defaultsFor[id] = true
     end
 
+    -- (2026-12-31, the owner; review of part 4, finding 1) General made by itself (alliance_plans.lua plans.ensure: the first
+    -- look at the plan, or the keep timer some seconds after the first order of a session) is nothing the player asked for:
+    -- an order by hand given before it stays in force, for its kind and its members, over the Defaults that apply now, as one
+    -- given a moment later would. Before, a first "hold" or "holdhate 80" typed without the menu was gone about 3 s later.
+    -- Everything else is given back as always, and every other reason ('plan load', 'plan new', 'log in', 'form', "reset
+    -- all") still ends the orders by hand
+    local byItself = everyone and why == 'plan general'
+    for _, order in pairs(byItself and c.orders or {}) do
+        local kindIds = back[order.kind]
+        if kindIds ~= nil and next(order.ids) ~= nil then
+            local rest = {}
+            for id in pairs(kindIds) do
+                rest[id] = (not order.ids[id]) or nil
+            end
+
+            back[order.kind] = rest
+        end
+    end
+
     -- (2026-12-16) Every order by hand ends
-    if everyone then
+    if everyone and not byItself then
         c.orders = nil
     end
 
@@ -3667,7 +3782,7 @@ CALL.reset = function(ctx)
         ids[member:getID()] = true
     end
 
-    local done, problems = C.restore(ctx.player, { hold = ids, hold2hr = ids, support = ids, mb = ids })
+    local done, problems = C.restore(ctx.player, { hold = ids, hold2hr = ids, support = ids, mb = ids, holdhate = ids, dodgespells = ids })
     -- (the kill order is everyone's: it ends when the reset reaches everyone)
     local ended = #(A.kill(ctx.player) or {}) == 0 and 'no holds, attacks or primary target' or 'no holds or attacks'
     local line = string.format('reset: %s; positions and switches kept (reset all also calls everyone back)', ended)
@@ -3957,7 +4072,7 @@ C.ORDERS = set('follow stay attack stop 2hr')
 -- turns on and never undone. (2026-12-16) The places are kinds of their own, as the rows of the Defaults have them
 -- (C.rowKey): "stand back 15" by hand does not end a tactic's "pt2 to ledge"
 C.ONCE = set('tankswap swap tank getup')
-C.KINDS = { 'place', 'away', 'side', 'spread', 'tankpos', 'meleepos', 'rangedpos', 'spacing', 'bring', 'kite', 'hold', 'hold2hr', 'join', 'engagedist', 'keepasleep', 'support', 'mb', 'getup',
+C.KINDS = { 'place', 'away', 'side', 'spread', 'tankpos', 'meleepos', 'rangedpos', 'spacing', 'bring', 'kite', 'hold', 'hold2hr', 'holdhate', 'dodgespells', 'join', 'engagedist', 'keepasleep', 'support', 'mb', 'getup',
     'weakness', 'raisewait', 'rest', 'restfight', 'range', 'autoattack', 'kill', 'tactic' } -- (the order they go back in)
 -- (2026-12-16) the standing calls of each kind of where they stand (the follow distance goes with the place: row 1)
 C.PLACE_KEYS = { place = { to = true, layout = true, followdist = true }, away = { away = true }, side = { side = true, front = true, pos = true },
@@ -4091,6 +4206,10 @@ function C.check(player, text, tactic)
             (count == 2 and (args[1] == 'party' or args[1] == 'pt') and A.number(args[2], 1, 3) ~= nil)
     elseif name == 'mb' then
         fits = count == 1 and (off or ELEMENTS[args[1]] ~= nil)
+    elseif name == 'dodgespells' then
+        fits = count == 0 or (count == 1 and (off or C.dodgeValue(args[1]) ~= nil))
+    elseif name == 'holdhate' then
+        fits = (count == 1 and off) or ((count == 1 or count == 2) and C.holdHateValue(args[1], args[2]) ~= nil)
     elseif name == 'join' then
         fits = count == 1 and (C.JOIN[args[1]] or C.JOIN_OLD[args[1]] ~= nil)
     elseif name == 'engagedist' then
@@ -4221,6 +4340,8 @@ function C.rowKey(text, any)
         said = 'stay'
     elseif name == 'engagedist' then
         said = string.format('engagedist %s', args[1] or '')
+    elseif name == 'dodgespells' and (args[1] == nil or args[1] == 'on') then
+        said = 'dodgespells auto' -- (2026-12-31: a plain "dodgespells", also one saved before there were distances, is Auto)
     elseif name == 'go' then
         said = 'hold off'
     elseif name == 'hold' and args[1] == 'all' then
@@ -5625,6 +5746,20 @@ A.describe.support = function(value)
     return string.format('supporting pt%d', value)
 end
 
+A.describe.dodgespells = function(value)
+    local yalms = tonumber(value)
+    if yalms ~= nil then
+        -- (review) the warning only where it is true: at 29 or more the cast is interrupted (the menu's tooltip says the same)
+        return string.format('running %d yalms from a wide area spell%s', yalms, yalms <= 28 and ' (Meteor is not interrupted that close)' or '')
+    end
+
+    return 'running clear of wide area spells (Meteor: 31 yalms, the tank too)'
+end
+
+A.describe.holdhate = function(value)
+    return C.holdHateWords(value)
+end
+
 A.describe.mb = function(value)
     for name, element in pairs(xi.element) do
         if element == value then
@@ -5709,11 +5844,16 @@ C.ORDER_LIST =
     { id = 'range', label = 'Range', call = 'range {v}', values = 'auto,melee,close,near,mid,long,far', row = false },
     { id = 'autoattack', label = 'Attack', call = 'autoattack {v}', values = 'auto,melee,ranged,off', row = false },
     { id = 'hold2hr', label = 'Hold two-hours', call = 'hold 2hr' },
-    { id = 'standback', label = 'Stand back', call = 'stand back {v}', values = '10,15,20,off' },
+    { id = 'standback', label = 'Stand back', call = 'stand back {v}', values = '10,15,20,25,30,off' },
     { id = 'stack', label = 'Gather on the tank', call = 'stack' },
     { id = 'bring', label = 'Bring the enemy to', call = 'bring to {v}', values = '<marks>', row = false },
     { id = 'support', label = 'Support a party', call = 'support {v}', values = 'pt1,pt2,pt3,off' },
     { id = 'mb', label = 'Burst element', call = 'mb {v}', values = 'fire,ice,wind,earth,thunder,water,light,dark,off' },
+    -- (2026-12-30, Discord blitz) damage waits while a member's hate is this % of the tank's or more, back 20 lower; no row: off
+    { id = 'holdhate', label = 'Hold at hate', call = 'holdhate {v}', values = '60,70,80,90,off' },
+    -- (2026-12-30, the owner) everyone the row names, the main tank too, runs from a monster's wide area spell (squad_dodge.lua)
+    -- (2026-12-31) how far: auto (as the spell asks: its radius and a little more, Meteor 31), or that many yalms from the monster
+    { id = 'dodgespells', label = 'Run from area spells', call = 'dodgespells {v}', values = 'auto,15,20,25,30,off' },
     { id = 'attack', label = 'Attack my target', call = 'attack' },
     { id = 'stop', label = 'Stop', call = 'stop' },
     { id = 'twohour', label = 'Two-hour now', call = '2hr' },

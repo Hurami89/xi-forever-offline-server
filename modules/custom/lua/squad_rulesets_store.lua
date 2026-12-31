@@ -184,11 +184,12 @@ end
 -- A set's revision: a check number of its canonical text (changes whenever anything in the set changes, also by hand)
 -- (2026-12-26) but not set.gear (St.setGear): it is written on its own and a Save of the rules leaves it alone. Counted in, a gear
 -- set chosen for a mode made the editor's next Save "changed on the server"
+-- (2026-12-30) nor set.smn (St.setSmn: the Summoner settings a set carries), for the same reason
 function St.rev(set)
-    if type(set) == 'table' and set.gear ~= nil then
+    if type(set) == 'table' and (set.gear ~= nil or set.smn ~= nil) then
         local rest = {}
         for key, value in pairs(set) do
-            if key ~= 'gear' then
+            if key ~= 'gear' and key ~= 'smn' then
                 rest[key] = value
             end
         end
@@ -608,6 +609,10 @@ function St.applyEdit(raw, edit, charId, R, now)
     end
 
     set.name, set.job, set.rules = edit.name, edit.job, edit.rules
+    if set.job ~= 'SMN' then
+        set.smn = nil -- (2026-12-30) the Summoner settings a set carries go with the job
+    end
+
     set.attack = nil -- (r79 kept "normal attacks" on the set; it is the mate's own setting now, so a saved one is dropped)
     -- (2026-12-16, review R1) version 2 while a row needs alliances, so the release refuses that set alone; 1 again without
     if R and type(R.setVersion) == 'function' then
@@ -686,6 +691,44 @@ function St.setGear(num, gear, charId, path, fs)
     end
 
     set.gear = next(kept) ~= nil and kept or nil
+    local wrote, how = St.write(raw, path, fs)
+    if not wrote then
+        return nil, 'write', how
+    end
+
+    return true
+end
+
+-- (2026-12-30, Discord squad-suggestions) the Summoner settings a Summoner's Rule Set carries: smn = { avatar = 0-11,
+-- engage = true | false, between = 0-2 }, each optional (none at all: the field goes). Checked by the caller
+-- (squad_rulesets.lua R.smnProblems). The rules are not touched. -> true | nil, code, why
+function St.setSmn(num, smn, charId, path, fs)
+    fs = fs or St.fs
+    path = path or St.PATH
+    St.recover(path, fs)
+    local raw, err = St.readRaw(path, fs)
+    if raw == nil then
+        return nil, 'unreadable', err
+    end
+
+    local set = St.findByNum(raw, num)
+    local ok, code, why = St.mayEdit(set, charId)
+    if not ok then
+        return nil, code, why
+    end
+
+    if set.job ~= 'SMN' then
+        return nil, 'invalid', 'Summoner settings belong to a Summoner\'s Rule Set'
+    end
+
+    local kept = {}
+    for _, key in ipairs({ 'avatar', 'engage', 'between' }) do
+        if type(smn) == 'table' and smn[key] ~= nil then
+            kept[key] = smn[key]
+        end
+    end
+
+    set.smn = next(kept) ~= nil and kept or nil
     local wrote, how = St.write(raw, path, fs)
     if not wrote then
         return nil, 'write', how

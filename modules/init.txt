@@ -371,6 +371,11 @@ custom/lua/alliance_members.lua
 # the session record (!squad record on): one file per session in server/log/alliance-record (alliance_record.lua)
 custom/lua/alliance_record.lua
 custom/lua/alliance_entry.lua
+# (2026-12-30, squad-suggestions) Camp: the tank turns the monster away from the party (!squad camp face); Run from area spells
+# (!squad dodge, the order "dodgespells"). Both hang on xi.bots: after custom/lua/bots.lua above. The run breaks a member's own spell
+# only with the rebuilt map server (custom/cpp/bots.cpp reads SQUAD_DODGE_RUN)
+custom/lua/squad_camp_face.lua
+custom/lua/squad_dodge.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.

@@ -82,6 +82,10 @@ local ACTION_KINDS = { sata = true, -- (2026-12-12) { 'sata', NAME }: Sneak + Tr
                        regenfit = false, curagafit = 'hurt', -- (2026-12-26) { 'regenfit' }, { 'curagafit', how many members are hurt, 2-6 } (squad_smart.lua)
                        rune = false, -- (2026-12-27, the optional jobs) { 'rune' }: Rune to fit - the rune against the element the enemy last cast, else against the day's (engine RUNE_DAY); target SELF
                        erase = 'emask' } -- (2026-12-10) erase = { 'erase', mask }: Erase for the ticked erasable effects (squad_smart.lua S.ERASABLES, 1-32767)
+-- (2026-12-30, Discord: "Best Threnody for its weakness") threnweak = { 'threnweak' }: the Threnody of the element the enemy
+-- resists least, sung on that enemy; a Bard that cannot sing that one takes the next weakest (the engine's
+-- THRENODY_MOB_WEAKNESS, squad_threnody_pick.h). Needs R.threnodyReady's map server.
+ACTION_KINDS.threnweak = false
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -102,6 +106,82 @@ R.MAX_CONDS_OFF = 4
 -- (Gambits-only plan, phase 2c) PET: the mate's own pet ("Its pet: HP below 50%"); false with no pet out (needs R.petReady)
 R.SUBJECTS = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 }
 R.SUBJECT_STEP = 0x1000
+-- (2026-12-30, Discord Yurial: "Party member HP below 50% and Healer's MP below 35% -> Cure") a party role as the subject:
+-- { 'MPP_LT', 35, of = 'ROLE_HEALER' } holds when ANY living member of the mate's own party with that role meets it (the
+-- mate itself included when it has the role); nobody with the role: false. The roles are the role targets' (the party role
+-- set with !squad partyrole, else the main job: squad_party_role.h). The action still goes on the rule's own target.
+-- Needs R.roleSubjectReady's map server (squad_cond_subject.h).
+R.ROLE_SUBJECTS = { ROLE_TANK = 5, ROLE_HEALER = 6, ROLE_MELEE = 7, ROLE_MAGE = 8, ROLE_RANGED = 9 }
+for roleSubject, roleNumber in pairs(R.ROLE_SUBJECTS) do
+    R.SUBJECTS[roleSubject] = roleNumber
+end
+
+function R.roleSubjectReady()
+    return type(rawget(_G, 'SquadRoleSubjectEngine')) == 'function'
+end
+
+-- (2026-12-31, the owner: "Kupipi: MP below 35% -> Convert") one named member of the squad as the subject:
+-- { 'MPP_LT', 35, of = 'NAME_KUPIPI' } is read on the squad member of that name (written plainly, R.plainName, after the
+-- prefix); of = 'NAME_YOU' is the player the mate answers to. The member is looked up each time the rule is tried
+-- (gambits_container.cpp CheckTrigger, squad_enemy_name.h IsNamedMember). Nobody of that name in the alliance (dismissed,
+-- renamed, a set from another player), or the member dead or in another zone: the condition is FALSE - a rule about Kupipi's
+-- MP never fires on somebody else. The action still goes on the rule's own target. The engine gets the subject number 10
+-- and, as the condition's third number, who: 1 = the player, else the name's hash (R.memberArg). Needs
+-- R.memberSubjectReady's map server.
+R.MEMBER_SUBJECT = 10
+R.MEMBER_PREFIX = 'NAME_'
+function R.memberSubjectReady()
+    return type(rawget(_G, 'SquadMemberSubjectEngine')) == 'function'
+end
+
+-- 'NAME_KUPIPI' -> 'KUPIPI' ('NAME_YOU' -> 'YOU'); nil for any other subject
+function R.memberOf(of)
+    if type(of) ~= 'string' or string.sub(of, 1, #R.MEMBER_PREFIX) ~= R.MEMBER_PREFIX then
+        return nil
+    end
+
+    local name = string.sub(of, #R.MEMBER_PREFIX + 1)
+    return R.isPlainName(name) and name or nil
+end
+
+-- the engine's number for a named member: 1 the player, else the name's hash; nil when the subject names no member
+function R.memberArg(of)
+    local name = R.memberOf(of)
+    if name == nil then
+        return nil
+    elseif name == R.PARTNER_YOU then
+        return 1
+    end
+
+    return R.nameHash(name)
+end
+
+-- (2026-12-30) "Best Threnody for its weakness": the map server with G_SELECT::THRENODY_MOB_WEAKNESS (squad.cpp registers
+-- SquadThrenodyEngine)
+function R.threnodyReady()
+    return type(rawget(_G, 'SquadThrenodyEngine')) == 'function'
+end
+
+-- (2026-12-30, Discord Yurial: "skillchain with me, not with each other") SC_PARTNER_READY may name its partner:
+-- { 'SC_PARTNER_READY', 'YOU' } = only the player the mate answers to, { 'SC_PARTNER_READY', 'VOLKER' } = only the squad mate
+-- of that name (written plainly, R.plainName); no value = anyone, as before. A name nobody in the alliance has (the mate
+-- was dismissed or renamed, the set came from another player) means anyone again: the engine decides each time it looks
+-- (gambits_container.cpp PotentialCloserReady, squad_enemy_name.h IsPartner). Needs R.scPartnerReady's map server.
+R.PARTNER_YOU = 'YOU'
+function R.scPartnerReady()
+    return type(rawget(_G, 'SquadScPartnerEngine')) == 'function'
+end
+
+-- the engine's number for a partner: 0 anyone, 1 the player, else the name's hash; nil for a value that is not a partner
+function R.partnerArg(arg)
+    if arg == nil or arg == '' or arg == 0 then
+        return 0
+    elseif arg == R.PARTNER_YOU then
+        return 1
+    end
+
+    return R.nameHash(arg)
+end
 -- conditions that do not read a subject (a subject on them would mean nothing)
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
                   PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, JA_READY = true, ENEMY_ECOSYSTEM = true,
@@ -447,6 +527,10 @@ end
 
 -- the engine's condition id for a subject: id + subject * SUBJECT_STEP
 function R.subjectId(id, of)
+    if R.memberOf(of) ~= nil then -- (2026-12-31) a named member: who it is goes beside the id (R.memberArg)
+        return id + R.MEMBER_SUBJECT * R.SUBJECT_STEP
+    end
+
     return id + (R.SUBJECTS[of or 'TARGET'] or 0) * R.SUBJECT_STEP
 end
 
@@ -803,6 +887,18 @@ function R.packCondition(spec, id)
     then
         print(string.format('[squad] %s: %s - rule skipped', name, R.allianceMissing('needs the updated map server')))
         return nil, true
+    end
+
+    -- (2026-12-30) SC_PARTNER_READY with a partner: the engine wants the partner's number (R.partnerArg). Without one the
+    -- condition is built as before
+    if name == 'SC_PARTNER_READY' and spec[2] ~= nil and spec[2] ~= '' and spec[2] ~= 0 then
+        local partner = R.scPartnerReady() and R.partnerArg(spec[2]) or nil
+        if partner == nil then
+            print('[squad] SC_PARTNER_READY with a partner needs a name and the updated map server - rule skipped')
+            return nil, true
+        end
+
+        return { id, partner }, true
     end
 
     if not R.ALLY_COND_NAMES[name or ''] then
@@ -1609,8 +1705,12 @@ local function conditionProblem(cond)
     end
 
     if cond.of ~= nil then
-        if R.SUBJECTS[cond.of] == nil then
-            return 'of must be TARGET, SELF or ENEMY (or ENEMY_TARGET)'
+        if R.SUBJECTS[cond.of] == nil and R.memberOf(cond.of) == nil then
+            return 'of must be TARGET, SELF or ENEMY (or ENEMY_TARGET, or NAME_ and a member\'s name like NAME_KUPIPI)'
+        end
+
+        if R.memberOf(cond.of) ~= nil and not R.memberSubjectReady() then -- (2026-12-31)
+            return 'a condition about a named member (' .. cond.of .. ') needs the updated map server (xi_map, 2026-12-31)'
         end
 
         if cond.of == 'ENEMY_TARGET' and not R.roleCondReady() then
@@ -1619,6 +1719,10 @@ local function conditionProblem(cond)
 
         if cond.of == 'PET' and not R.petReady() then
             return 'a condition about PET needs the updated map server (xi_map, Gambits-only plan: pets)'
+        end
+
+        if R.ROLE_SUBJECTS[cond.of] and not R.roleSubjectReady() then -- (2026-12-30)
+            return 'a condition about a party role (' .. cond.of .. ') needs the updated map server (xi_map, 2026-12-30)'
         end
 
         if cond.of ~= 'TARGET' then
@@ -1639,6 +1743,17 @@ local function conditionProblem(cond)
     local spec = R.CONDITIONS[name]
     if spec == nil then
         return name .. ' is not supported in Rule Sets yet'
+    end
+
+    -- (2026-12-30) SC_PARTNER_READY: no value (anyone), YOU, or a squad mate's name written plainly
+    if name == 'SC_PARTNER_READY' and arg ~= nil and arg ~= 0 then
+        if not R.scPartnerReady() then
+            return name .. ' with a partner needs the updated map server (xi_map, 2026-12-30)'
+        elseif R.partnerArg(arg) == nil then
+            return name .. ' takes YOU, a squad mate\'s name like VOLKER, or nothing (anyone)'
+        end
+
+        return nil
     end
 
     if spec == 'none' then
@@ -2193,6 +2308,12 @@ ruleProblemsOf = function(rule)
         out[#out + 1] = 'Rune to fit is for the mate itself (target SELF)'
     elseif action[1] == 'enweak' and not R.healerReady() then
         out[#out + 1] = 'the Enspell against the weakness needs the updated map server (xi_map, 2026-12-03)'
+    elseif action[1] == 'threnweak' then -- (2026-12-30)
+        if not R.threnodyReady() then
+            out[#out + 1] = 'the Threnody against the weakness needs the updated map server (xi_map, 2026-12-30)'
+        elseif not R.PACT_ENEMY_TARGETS[rule.target or ''] then
+            out[#out + 1] = 'the Threnody against the weakness is for the enemy or an add'
+        end
     elseif named == 'tier' then
         if not isWhole(action[2], 1, R.MAX_BURST_TIER) then
             out[#out + 1] = string.format('burstcap needs the highest tier, 1-%d', R.MAX_BURST_TIER)
@@ -2227,7 +2348,7 @@ ruleProblemsOf = function(rule)
         if not R.gearSetName(rule.gs) then
             out[#out + 1] = 'gs must be the name of a gear set (letters, digits, spaces, at most 16)'
         elseif not R.GEAR_SET_ACTIONS[kind or ''] then
-            out[#out + 1] = 'a gear set goes with a spell, a song, a weapon skill, a job ability or a ranged attack'
+            out[#out + 1] = 'a gear set goes with a spell, a song, a weapon skill, a job ability, a ranged attack or a Blood Pact'
         end
     end
 
@@ -2251,9 +2372,24 @@ end
 R.GEAR_START_ACTIONS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
     curefit = true, cleanse = true, erase = true, keepbuffs = true, weaken = true, ranged = true, shot = true }
 
--- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not Blood Pacts, pet commands or items: later)
+-- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not pet commands or items: later)
 R.GEAR_SET_ACTIONS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
     curefit = true, cleanse = true, erase = true, keepbuffs = true, weaken = true, ws = true, sata = true, ja = true, ranged = true, shot = true }
+-- (2026-12-30, Discord squad-suggestions) and a Blood Pact: the set goes on when the pact is really used (the avatar may have
+-- to be called first: bots_pets.lua Pets.usePact) and comes off once the avatar is done with it (custom/v2/gearswap.lua,
+-- kind 'pact'). No start set (gss) for a pact: it has no cast time, so R.GEAR_START_ACTIONS does not name it.
+R.GEAR_SET_ACTIONS.pact = true
+-- (the capability word "pactgear1" of gambits_squad.lua: only with the Summoner code and the swap code that know the kind)
+function R.pactGearReady()
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    local okP, pets = pcall(require, 'modules/custom/lua/bots_pets')
+    return type(swap) == 'table' and swap.PACT_KIND == 'pact' and okP and type(pets) == 'table' and pets.PACT_GEAR == true
+end
+
+-- (2026-12-30) "Best Threnody for its weakness" is a song: both gear sets go with it
+R.GEAR_START_ACTIONS.threnweak = true
+R.GEAR_SET_ACTIONS.threnweak = true
 
 -- is this a gear set's name as squad_gearsets.lua keeps it?
 function R.gearSetName(name)
@@ -2308,6 +2444,28 @@ function R.gearProblems(gear)
     return out
 end
 
+-- (2026-12-30, Discord squad-suggestions; the owner: optional in the set) set.smn: the Summoner settings a Summoner's Rule
+-- Set carries, { avatar = 0-11, engage = true | false, between = 0-2 }, each optional (squad_summoner.lua S.setProblems).
+-- One that is there wins over the mate's own for every Summoner running the set. Like set.gear it is written on its own
+-- (squad_rulesets_store.lua St.setSmn) and a Save of the rules leaves it alone.
+function R.smnProblems(smn, job)
+    if smn == nil then
+        return {}
+    end
+
+    local ok, S = pcall(require, 'modules/custom/lua/squad_summoner')
+    if not ok or type(S) ~= 'table' or type(S.setProblems) ~= 'function' then
+        return { 'smn: this server has no Summoner settings for a Rule Set' }
+    end
+
+    local out = S.setProblems(smn)
+    if job ~= nil and job ~= 'SMN' and #out == 0 then
+        out[#out + 1] = 'smn: Summoner settings belong to a Summoner\'s Rule Set'
+    end
+
+    return out
+end
+
 -- Problems with one set (an empty list = fine)
 function R.setProblems(set)
     if type(set) ~= 'table' then
@@ -2340,6 +2498,10 @@ function R.setProblems(set)
     end
 
     for _, problem in ipairs(R.gearProblems(set.gear)) do -- (2026-12-14, gear swaps)
+        out[#out + 1] = problem
+    end
+
+    for _, problem in ipairs(R.smnProblems(set.smn, set.job)) do -- (2026-12-30, Summoner settings in the set)
         out[#out + 1] = problem
     end
 

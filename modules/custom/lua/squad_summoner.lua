@@ -385,6 +385,12 @@ function S.choiceOf(mob, master)
         return order
     end
 
+    -- (2026-12-30) the Default avatar its Rule Set carries wins over the mate's own (S.setOf)
+    local over = S.setOf(mob)
+    if over ~= nil and over.avatar ~= nil then
+        return over.avatar
+    end
+
     return master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))
 end
 
@@ -419,6 +425,129 @@ end
 
 function S.getSettings(master, mateId)
     return S.unpackSettings(master and master:getCharVar(S.settingsVar(mateId)) or 0)
+end
+
+-- ---------------------------------------------------------------- (2026-12-30) Summoner settings a Rule Set carries
+-- (Discord squad-suggestions; the owner: optional in the set) A Summoner Rule Set may carry three of the mate's settings:
+--   set.smn = { avatar = 0-11 (SQUAD_AVATAR's values: 0 Auto, 1-8 and 11 an avatar, 9 Keep the current one, 10 None),
+--               engage = true | false (Normal attacks), between = 0-2 (Between pulls: S.BETWEEN) }
+-- each optional. One that is there wins over the mate's own setting for every Summoner that runs the set; one that is not
+-- leaves the mate's own (SQUAD_AVATAR_<mate>, SQUAD_SMN_<mate>) as it is. The mate's own vars are never written by this.
+-- Where it is kept while the mate is out: its local var S.SET_VAR (S.packSet), put there when its rules are put in
+-- (squad.lua squadSpawn -> S.putSet) and when the editor saves it on the set (gambits_squad.lua smnmodeset).
+-- bit 0 avatar given, bits 1-4 the avatar; bit 5 normal attacks given, bit 6 on; bit 7 between pulls given, bits 8-9 its value.
+S.SET_VAR  = 'SQUAD_SMN_SET'
+S.SET_KEYS = { 'avatar', 'engage', 'between' }
+
+-- what is wrong with a set's smn table (an empty list = fine; nil is fine: the set carries none)
+function S.setProblems(smn)
+    if smn == nil then
+        return {}
+    elseif type(smn) ~= 'table' then
+        return { 'smn must be { avatar = 0-11, engage = true or false, between = 0-2 }' }
+    end
+
+    local out = {}
+    for key, v in pairs(smn) do
+        if key == 'avatar' then
+            if type(v) ~= 'number' or v ~= math.floor(v) or not (v == 0 or v == S.KEEP or v == S.NONE or S.AVATARS[v] ~= nil) then
+                out[#out + 1] = 'smn.avatar must be 0 (Auto), an avatar, 9 (Keep) or 10 (None)'
+            end
+        elseif key == 'engage' then
+            if type(v) ~= 'boolean' then
+                out[#out + 1] = 'smn.engage must be true or false'
+            end
+        elseif key == 'between' then
+            if type(v) ~= 'number' or v ~= math.floor(v) or v < 0 or v > 2 then
+                out[#out + 1] = 'smn.between must be 0 (keep), 1 (release) or 2 (release when MP is low)'
+            end
+        else
+            out[#out + 1] = 'smn: unknown setting ' .. tostring(key) .. ' (avatar, engage or between)'
+        end
+    end
+
+    return out
+end
+
+-- only the three settings, or nil when none is given
+function S.cleanSet(smn)
+    local out = {}
+    for _, key in ipairs(S.SET_KEYS) do
+        if type(smn) == 'table' and smn[key] ~= nil then
+            out[key] = smn[key]
+        end
+    end
+
+    return next(out) ~= nil and out or nil
+end
+
+function S.packSet(smn)
+    if type(smn) ~= 'table' or #S.setProblems(smn) > 0 then
+        return 0
+    end
+
+    return (smn.avatar ~= nil and (1 + smn.avatar * 2) or 0) + (smn.engage ~= nil and (32 + (smn.engage and 64 or 0)) or 0)
+        + (smn.between ~= nil and (128 + smn.between * 256) or 0)
+end
+
+function S.unpackSet(v)
+    v = tonumber(v) or 0
+    if v <= 0 then
+        return nil
+    end
+
+    local out = {}
+    if bits(v, 0, 1) == 1 then
+        out.avatar = bits(v, 1, 4)
+    end
+
+    if bits(v, 5, 1) == 1 then
+        out.engage = bits(v, 6, 1) == 1
+    end
+
+    if bits(v, 7, 1) == 1 then
+        out.between = math.min(2, bits(v, 8, 2))
+    end
+
+    return next(out) ~= nil and out or nil
+end
+
+-- the settings its Rule Set carries are put on a mate that is out (smn: set.smn, or nil for none). mob: a Classic mate, a
+-- squad mate's body, or the stand-in the rule build uses for a body (gambits_member.lua: setLocalVar goes to the body)
+function S.putSet(mob, smn)
+    local ok = pcall(function()
+        mob:setLocalVar(S.SET_VAR, S.packSet(smn))
+    end)
+
+    return ok
+end
+
+-- what its Rule Set carries now: { avatar, engage, between } (each may be nil), or nil
+function S.setOf(mob)
+    local ok, v = pcall(function()
+        return mob:getLocalVar(S.SET_VAR)
+    end)
+
+    return ok and S.unpackSet(v) or nil
+end
+
+-- the mate's own settings (S.getSettings) with its Rule Set's laid over them
+function S.withSet(settings, over)
+    if type(over) == 'table' and type(settings) == 'table' then
+        if over.engage ~= nil then
+            settings.engage = over.engage
+        end
+
+        if over.between ~= nil then
+            settings.between = over.between
+        end
+    end
+
+    return settings
+end
+
+function S.settingsNow(mob, master, mateId)
+    return S.withSet(S.getSettings(master, mateId), S.setOf(mob))
 end
 
 function S.setSettings(master, mateId, t)
@@ -1765,7 +1894,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
     local st = stateOf(mob)
     local level = mob:getMainLvl()
     local mateId = mob:getLocalVar('SQUAD_ID')
-    local settings = S.getSettings(master, mateId)
+    local settings = S.settingsNow(mob, master, mateId) -- (2026-12-30: with what its Rule Set carries)
     local rules = S.getRules(master, mateId)
     -- (2026-11-30, the owner) the mate's live Rule Set has Blood Pact rules (squad.lua counts them in SQUAD_PACT_RULES): they
     -- decide the pacts (S.requestFromEngine). The Summoner section's pact rules and the built-in Rage / Ward choice are not
@@ -1994,7 +2123,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
         return
     end
 
-    local settings = S.getSettings(master, mob:getLocalVar('SQUAD_ID'))
+    local settings = S.settingsNow(mob, master, mob:getLocalVar('SQUAD_ID')) -- (2026-12-30: with what its Rule Set carries)
     local st = stateOf(mob)
     -- (r2, DEV 2026-11-26: "after a fight no release, it says Claw is on its way") the fight is over: a pact of the fight
     -- that is still pending, and an intent for a fight-only rule, end here (they were kept alive only by combat ticks),
@@ -2074,7 +2203,7 @@ function S.campRestMpLow(mob, master)
         return mp < maxMp
     end
 
-    local okS, settings = pcall(S.getSettings, master, mob:getLocalVar('SQUAD_ID'))
+    local okS, settings = pcall(S.settingsNow, mob, master, mob:getLocalVar('SQUAD_ID')) -- (2026-12-30: with what its Rule Set carries)
     local between = (okS and type(settings) == 'table' and tonumber(settings.between)) or 0
     if between == 1 and not petByRules(mob) then
         return mp < maxMp -- (Release it: it goes between pulls anyway)

@@ -359,6 +359,13 @@ A.setRole(me, 'stunners', { 'Pakukaku', 'Wabubabu', 'Nobody' })
 check(paku.vars.ALLY_TURN_STUN == 1 and wabu.vars.ALLY_TURN_STUN == 2 and oriel.vars.ALLY_TURN_STUN == 0, 'ALLY_TURN_STUN in turn order')
 check(table.concat(A.roleNames(me, 'stunners'), ' ') == 'pakukaku wabubabu nobody' and names(A.role(me, 'stunners')) == 'Pakukaku Wabubabu', 'roleNames as stored, role only who is out')
 check(paku.vars.SQUAD_ROLE == nil, 'a raid role leaves the party role alone')
+-- (2026-12-30) the dispellers: a turn order of its own (ALLY_TURN_DISPEL), named like the others, and gone again when cleared
+check(A.setRole(me, 'dispellers', { 'Wabubabu', 'Pakukaku' }) == true and wabu.vars.ALLY_TURN_DISPEL == 1 and paku.vars.ALLY_TURN_DISPEL == 2 and
+    oriel.vars.ALLY_TURN_DISPEL == 0 and paku.vars.ALLY_TURN_STUN == 1, 'ALLY_TURN_DISPEL in turn order; the stunners keep theirs')
+check(names(A.role(me, 'dispellers')) == 'Wabubabu Pakukaku' and A.TURN_VARS.dispellers == 'ALLY_TURN_DISPEL' and A.ROLE_ORDER[#A.ROLE_ORDER] == 'dispellers',
+    'dispellers: read back in order, last of the roles (what was saved keeps its place)')
+A.clearRole(me, 'dispellers')
+check(wabu.vars.ALLY_TURN_DISPEL == 0 and paku.vars.ALLY_TURN_DISPEL == 0 and #A.roleNames(me, 'dispellers') == 0, 'dispellers cleared: no place written')
 A.setRole(me, '2hr', { wabu, oriel })
 check(wabu.vars.ALLY_TURN_2HR == 1 and oriel.vars.ALLY_TURN_2HR == 2, 'a member holds any number of raid roles; a member is accepted for a name')
 check(A.setRole(me, 'cooks', { 'Oriel' }) == false, 'a word that is no role')

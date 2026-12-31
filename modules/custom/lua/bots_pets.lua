@@ -319,8 +319,16 @@ function Pets.smnPrefs(bot)
         id = v2.member.settingsId(bot, leader)
     end
 
-    local choice = avatarOrder(bot, S) or tonumber(leader:getCharVar(S.choiceVar(id))) or 0
-    return { S = S, choice = choice, settings = S.getSettings(leader, id) }
+    -- (2026-12-30, Discord squad-suggestions) what its Rule Set carries wins over its own: Default avatar, Normal attacks and
+    -- Between pulls, each only when the set gives it (squad_summoner.lua S.setOf; your order in chat still comes first)
+    local over = type(S.setOf) == 'function' and S.setOf(bot) or nil
+    local choice = avatarOrder(bot, S) or (over ~= nil and over.avatar) or tonumber(leader:getCharVar(S.choiceVar(id))) or 0
+    local settings = S.getSettings(leader, id)
+    if over ~= nil and type(S.withSet) == 'function' then
+        settings = S.withSet(settings, over)
+    end
+
+    return { S = S, choice = choice, settings = settings, fromSet = over }
 end
 
 -- the avatar out now (its name: 'GARUDA'), or nil
@@ -556,9 +564,10 @@ end
 --  * a pact asked for S.PENDING_SECONDS in a row that never started its recast was refused by the game (no line of sight,
 --    amnesia): it is left alone for S.INTENT_SECONDS, and no other avatar is called for a pact in that time (the game refuses
 --    the Summoner, not the avatar). Before, each refusal counted as sent, and the next rule took the avatar.
-local function waitForPact(bot, id, aim, ruleIndex, t)
+local function waitForPact(bot, id, aim, ruleIndex, t, gearSet)
     bot:setLocalVar('BOT_PACT_WAIT', id)
     bot:setLocalVar('BOT_PACT_WAIT_RULE', ruleIndex)
+    bot:setLocalVar('BOT_PACT_WAIT_GS', gearSet or 0) -- (2026-12-30: its rule's gear set, for when the pact goes, Pets.finishPact)
     bot:setLocalVar('BOT_PACT_WAIT_FROM', t)
     bot:setLocalVar('BOT_PACT_WAIT_AT', t)
     bot:setLocalVar('BOT_PACT_WAIT_AIM', aim ~= nil and aim:getID() or 0)
@@ -627,7 +636,44 @@ local function freeWard(bot, S, name)
     end
 end
 
-function Pets.usePact(bot, aim, name, ruleIndex)
+-- (2026-12-30, Discord squad-suggestions: a gear set on a Blood Pact rule) gearSet: the number of the rule's gear set
+-- (custom/v2/gearswap.lua S.rule; 0 or nil = none). The set goes on right before the Blood Pact is used, not when the rule
+-- matched: the avatar may have had to be called first, and the pact then goes on a later pass (the number waits with it,
+-- BOT_PACT_WAIT_GS). It comes off when the game refused the pact, else once the avatar is done with it (gearswap.lua S.tick).
+Pets.PACT_GEAR = true
+
+-- (2026-12-31, review) -> the swap code when the set went on; nil: no set for this pact; false: NOT NOW. A pact that waited
+-- for its avatar is asked for at every think (Pets.finishPact), also while the Summoner is in the middle of a spell or
+-- another ability: then the set of that action must stay on (a Cure would land without its Cure set), and the game would
+-- refuse the Blood Pact anyway. The pact waits and is asked for again at the next think.
+local function pactGear(bot, id, gearSet)
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    if (gearSet or 0) == 0 or type(swap) ~= 'table' or swap.PACT_KIND == nil then
+        return nil
+    end
+
+    local okK, kind = pcall(function()
+        return type(swap.actKind) == 'function' and swap.actKind(bot) or nil
+    end)
+    if okK and kind ~= nil and kind ~= swap.PACT_KIND then
+        return false -- (another action's set is on)
+    end
+
+    local okB, busy = pcall(function()
+        local casting = xi.bots ~= nil and type(xi.bots.isCasting) == 'function' and xi.bots.isCasting(bot) == true
+        local inAction = type(rawget(_G, 'SquadActionBusy')) == 'function' and SquadActionBusy(bot) == true
+        return casting or inAction
+    end)
+    if okB and busy then
+        return false -- (it casts, or is in an ability, a weapon skill or a shot)
+    end
+
+    local ok, on = pcall(swap.before, bot, swap.PACT_KIND, id, gearSet)
+    return (ok and on == true) and swap or nil
+end
+
+function Pets.usePact(bot, aim, name, ruleIndex, gearSet)
     local S = require('modules/custom/lua/squad_summoner')
     local id, avatar, t = xi.jobAbility[name], S.PACTS[name][1], now()
     -- (2026-12-21, the owner's DEV test: Garuda came for Hastega, and it never went) an area pact for the party (Hastega, Earthen
@@ -657,6 +703,11 @@ function Pets.usePact(bot, aim, name, ruleIndex)
     local waitsFor = bot:getLocalVar('BOT_PACT_WAIT')
     if waitsFor == id then
         bot:setLocalVar('BOT_PACT_WAIT_AT', t)
+        -- (2026-12-31, review) the set of the rule that asks now: another rule for the same pact may have begun the wait
+        -- with another set, or with none (Pets.finishPact hands back the number that waits: no change then)
+        if gearSet ~= nil then
+            bot:setLocalVar('BOT_PACT_WAIT_GS', gearSet)
+        end
         if t >= bot:getLocalVar('BOT_PACT_WAIT_FROM') + S.INTENT_SECONDS then
             giveUpPact(bot, id, S, t)
             return false
@@ -675,7 +726,7 @@ function Pets.usePact(bot, aim, name, ruleIndex)
             reserveWard(bot, S, name, t)
         then
             if Pets.swapTo(bot, avatar, true, true) then
-                waitForPact(bot, id, aim, ruleIndex, t)
+                waitForPact(bot, id, aim, ruleIndex, t, gearSet)
             else
                 freeWard(bot, S, name)
             end
@@ -700,7 +751,7 @@ function Pets.usePact(bot, aim, name, ruleIndex)
     local ready, why = S.avatarReady(pet, name, aim)
     if not ready then
         if waitsFor ~= id then
-            waitForPact(bot, id, aim, ruleIndex, t)
+            waitForPact(bot, id, aim, ruleIndex, t, gearSet)
         end
 
         if S.PACTS[name][4] == 'enemy' and why ~= 'busy' then
@@ -720,7 +771,26 @@ function Pets.usePact(bot, aim, name, ruleIndex)
         pcall(watchPactEnd, pet)
     end
 
-    if not rise(bot) or not BotAbility(bot:getID(), id, aim) then
+    if not rise(bot) then
+        return false
+    end
+
+    -- (2026-12-30) its rule's gear set, on for the Blood Pact itself (the recast reads Blood Pact delay as it is used)
+    local worn = pactGear(bot, id, gearSet)
+    if worn == false then
+        -- (2026-12-31, review) not now: it is in another action, whose set stays on. The pact waits for the next think.
+        if waitsFor ~= id and not again then -- (not right after it was sent: that one is on its way)
+            waitForPact(bot, id, aim, ruleIndex, t, gearSet)
+        end
+
+        return false
+    end
+
+    if not BotAbility(bot:getID(), id, aim) then
+        if worn ~= nil then
+            pcall(worn.after, bot, worn.PACT_KIND) -- (only the pact's own set comes off)
+        end
+
         return false
     end
 
@@ -785,7 +855,7 @@ function Pets.finishPact(bot, target)
         return
     end
 
-    Pets.usePact(bot, aim, name, bot:getLocalVar('BOT_PACT_WAIT_RULE'))
+    Pets.usePact(bot, aim, name, bot:getLocalVar('BOT_PACT_WAIT_RULE'), bot:getLocalVar('BOT_PACT_WAIT_GS'))
 end
 
 local function avatarFor(bot, which, target)

@@ -247,6 +247,18 @@ end
 -- its character logged out: the next look is a first look again
 K.forget = function(botId)
     seen[botId] = nil
+    K.swapForget(botId)
+end
+
+-- (2026-12-31, review) the end of a stay: what gearswap.lua remembers of this body (the set that is on, the pieces only a
+-- set filled, the body's own pieces under them) is of that stay. Kept, it would take a piece off and put a remembered one
+-- on at the first think of its next stay, whatever its owner arranged in between.
+K.swapForget = function(botId)
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    if type(swap) == 'table' and type(swap.forget) == 'function' then
+        pcall(swap.forget, botId)
+    end
 end
 
 -----------------------------------
@@ -689,7 +701,97 @@ K.swapNeed = function(bot, owner, mate)
         end
     end
 
+    -- (2026-12-31, Discord squad-suggestions) a set with "Use the matching elemental staff" on: the best staff of each
+    -- element the mate has, one copy (modules/custom/v2/gearswap.lua S.staffNeed). The body wears it for a spell only
+    if type(swap.staffNeed) == 'function' then
+        local okS, staves = pcall(swap.staffNeed, bot, owner, mate.id)
+        for id in pairs((okS and type(staves) == 'table') and staves or {}) do
+            need[id] = math.max(need[id] or 0, 1)
+        end
+    end
+
     return need
+end
+
+-- (2026-12-31) the pieces that are in its bag for its gear sets only: every piece of a set its rules or modes use, and,
+-- while a set with "Use the matching elemental staff" has a staff to wear, every elemental staff. What its outfit names
+-- is its own and is not in the list. -> { [item id] = true }
+K.setOnly = function(bot, owner, mate)
+    local only = {}
+    for id in pairs(K.swapNeed(bot, owner, mate)) do
+        only[id] = true
+    end
+
+    local swap = K.swap()
+    if swap ~= nil and type(swap.staffNeed) == 'function' then
+        local okS, staves = pcall(swap.staffNeed, bot, owner, mate.id)
+        local okG, G = pcall(require, 'modules/custom/lua/squad_gearsets')
+        if okS and type(staves) == 'table' and next(staves) ~= nil and okG and type(G) == 'table' then
+            for _, pair in pairs(type(G.STAVES) == 'table' and G.STAVES or {}) do
+                for _, id in ipairs(pair) do
+                    only[id] = true
+                end
+            end
+        end
+    end
+
+    for _, id in pairs(K.wanted(mate)) do
+        only[id] = nil
+    end
+
+    return only
+end
+
+-- K.setOnly for a body alone: its owner and its card are looked up. nil when it is no squad mate's body (or its owner is away)
+K.setOnlyOf = function(bot)
+    if type(R.mateRow) ~= 'function' or type(R.mateOf) ~= 'function' or type(R.ownerOf) ~= 'function' then
+        return nil
+    end
+
+    local id = bot:getID()
+    local mateId, ownerId = R.mateOf(id), R.ownerOf(id)
+    local owner = ownerId and GetPlayerByID(ownerId) or nil
+    local mate = owner and mateId and R.mateRow(ownerId, mateId) or nil
+    return mate and K.setOnly(bot, owner, mate) or nil
+end
+
+-- (2026-12-31) after the bots' own dressing of a mate without an outfit (K.wrap, L.dress): a piece of its gear sets it put
+-- on comes off again, and what it wore there before (was: { [slot] = item id }) goes back. A piece it wore already
+-- stays, whatever it is. -> slots put right
+-- only: K.setOnlyOf(bot), when the caller has it already
+K.keepSetsOff = function(bot, was, only)
+    only = only or K.setOnlyOf(bot)
+    if only == nil or next(only) == nil then
+        return 0
+    end
+
+    local n = 0
+    local function back(slot)
+        local before = was[slot] or 0
+        if before ~= 0 and bot:getEquipID(slot) ~= before then
+            local loc = whereIs(bot, before)
+            if loc ~= nil then
+                pcall(bot.equipItem, bot, before, loc, slot)
+            end
+        end
+
+        return before ~= 0 and bot:getEquipID(slot) == before
+    end
+
+    for _, slot in ipairs(K.SLOTS) do -- (Main first: a two-handed staff took the Sub off)
+        local now = bot:getEquipID(slot)
+        if now ~= 0 and now ~= (was[slot] or 0) and only[now] then
+            if not back(slot) and bot:getEquipID(slot) == now then
+                pcall(bot.unequipItem, bot, slot)
+            end
+
+            n = n + 1
+        elseif slot == 1 and now == 0 and (was[1] or 0) ~= 0 and n > 0 then
+            back(1) -- (the Sub that staff took off)
+        end
+    end
+
+    return n
 end
 
 -- it fights, so its gear is left alone. (2026-12-12) Not when a Level Sync took its weapon off in the fight and there is one for it
@@ -1459,6 +1561,7 @@ K.leave = function(id, bot, owner, e)
 
     fitted[id], told[id], dressed[id], worn[id], swaps[id] = nil, nil, nil, nil, nil
     loaded[id], carded[id], retryStack[id] = nil, nil, nil
+    K.swapForget(id)
 end
 
 -----------------------------------
@@ -2735,7 +2838,28 @@ K.wrap = function()
                 return 0
             end
 
-            return dress(bot, ...)
+            -- (2026-12-31, found by the elemental staff's fight test) a mate WITHOUT an outfit is dressed by the bots' own
+            -- rule, which wears the best piece it carries. What lies in its bag for its gear sets is not its to choose: the
+            -- test mate took the Earth Staff as its weapon and the set's ring as its ring, for good. Never while a rule's set
+            -- is on. (Review, the same day) Those pieces are kept out of the rule's choice (its second argument), so it
+            -- wears the best piece that is the mate's own, and nothing is put on only to be taken off. K.keepSetsOff stays
+            -- behind it for a bots_live_keep.lua that does not know the argument.
+            if not ownerDresses(bot) then
+                return dress(bot, ...)
+            elseif K.swapActing(bot) then
+                return 0
+            end
+
+            local was = {}
+            for slot = 0, 15 do
+                was[slot] = bot:getEquipID(slot)
+            end
+
+            local okO, only = pcall(K.setOnlyOf, bot)
+            only = (okO and type(only) == 'table') and only or nil
+            local n = dress(bot, only)
+            pcall(K.keepSetsOff, bot, was, only)
+            return n
         end
     end
 end

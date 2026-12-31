@@ -10,6 +10,8 @@
 --   !squad gearset <mate> save <no> <pieces>     the pieces of the slots you changed, in the Gear view's own form
 --                                                (squad_gearsave.lua: <part 0|1> then five characters a piece; 0000 = "no change")
 --   !squad gearset <mate> lock on|off            "Lock weapons": no set changes this mate's Main, Sub or ranged slot
+--   !squad gearset <mate> staff <no> on|off      (2026-12-31) "Use the matching elemental staff" of that set (cap gsstaff1);
+--                                                the list then has squadpanel:gstaff|<mate slot>|<no>|1 after such a set's gst
 --   !squad gearset <mate> try <no>               "Try on": the mate wears the set for a few seconds, out of a fight
 --
 -- A set is the player's and the job's (squad_gearsets.lua), so the mate only says which job, whose "Lock weapons" and
@@ -32,6 +34,9 @@
 local U = {}
 
 U.CAP = 'gearsets1'
+-- (2026-12-31, Discord squad-suggestions) gsstaff1 = "!squad gearset <mate> staff <no> on|off" and the gstaff| line: a set's
+-- "Use the matching elemental staff" (squad_gearsets.lua set.staff; worn by modules/custom/v2/gearswap.lua)
+U.STAFF_CAP = 'gsstaff1'
 U.TRY_SECONDS = 12
 
 local function sets()
@@ -165,6 +170,10 @@ function U.list(player, mate, deps, note)
 
     for _, set in ipairs(all) do
         say(player, string.format('squadpanel:gst|%d|%d|%s|%s', mate.slot, set.no, set.name, pieces(set)))
+        if set.staff == true then -- (a line of its own, and only for a set that has it on: an older menu reads the others as ever)
+            say(player, string.format('squadpanel:gstaff|%d|%d|1', mate.slot, set.no))
+        end
+
         local fits, of, why = U.fit(player, mate, set, deps)
         say(player, string.format('squadpanel:gsf|%d|%d|%d|%d|%s', mate.slot, set.no, fits, of, short(why or '-')))
     end
@@ -341,6 +350,19 @@ function U.command(player, mate, args, deps)
 
             deps.say(player, string.format('squadpanel:gsv|%d|s|%d|%d|0|0', mate.slot, saved, refused))
             local _ = last
+        end
+    elseif what == 'staff' then
+        -- (2026-12-31, Discord squad-suggestions) "Use the matching elemental staff" of one set
+        local set = byNo(player, job, args[2])
+        if set == nil then
+            note = 'There is no such gear set.'
+        else
+            local done, why = G.setStaff(player, job, set.name, string.lower(tostring(args[3] or '')) ~= 'off')
+            if done then
+                tellBodies(player)
+            else
+                note = tostring(why):gsub('^%l', string.upper) .. '.'
+            end
         end
     elseif what == 'lock' then
         local S = swap()

@@ -351,6 +351,9 @@ enum class G_SELECT : uint16
     RANDOM_ANIMATION    = 19,
     BEST_AOE_WEAKNESS   = 20, // XI: Forever Offline (2026-11-29): the best -ga nuke of the enemy's weakest element (BestAoeAgainstWeakness)
     SQUAD_PICK          = 21, // XI: Forever Offline (2026-12-09): Lua picks the spell when the rule fires (SquadPickSpell; squad_smart.lua)
+    // XI: Forever Offline (2026-12-30): the Threnody of the element the enemy resists least, else the next weakest the Bard can
+    // sing (ThrenodyForWeakness, squad_threnody_pick.h)
+    THRENODY_MOB_WEAKNESS = 22,
 };
 
 enum class G_TP_TRIGGER : uint16
@@ -372,6 +375,9 @@ struct Predicate_t
 {
     G_CONDITION condition{};
     uint32      condition_arg;
+    // XI: Forever Offline (2026-12-31) the named member a condition is about (squad_cond_subject.h Subject::Member): 1 = the
+    // player, else the hash of the member's name; 0 for every other condition. It comes as the condition's third number.
+    uint32      subject_arg = 0;
 
     Predicate_t()
     : condition_arg(0)
@@ -381,6 +387,13 @@ struct Predicate_t
     Predicate_t(G_CONDITION _condition, uint32 _condition_arg)
     : condition(_condition)
     , condition_arg(_condition_arg)
+    {
+    }
+
+    Predicate_t(G_CONDITION _condition, uint32 _condition_arg, uint32 _subject_arg)
+    : condition(_condition)
+    , condition_arg(_condition_arg)
+    , subject_arg(_subject_arg)
     {
     }
 
@@ -621,6 +634,12 @@ public:
     {
         return m_Host->Master();
     }
+    // XI: Forever Offline (2026-12-31, review) the player a rule means by "you"; nullptr while a character's player is not
+    // found (gambits_host.h You)
+    auto You() const -> CCharEntity*
+    {
+        return m_Host->You();
+    }
     // XI: Forever Offline (2026-12-09, Discord Jaymz): the owner's side is in a fight: the owner, the player, a party member
     // or one of the player's mates is engaged (OUT_OF_COMBAT / ALSO_OUT_OF_COMBAT read it; before, only owner and player)
     auto PartyFighting() const -> bool;
@@ -682,6 +701,11 @@ private:
 
     auto ReadAlly() const -> AllyState;
     auto HoldGates() const -> uint32; // (the gates that count against the monster it fights)
+    // (2026-12-30) the plan row "Hold at hate" (squad_alliance.h HateHeld): what it read last, for which monster, and when
+    auto                      HateHoldNow(const CBattleEntity* PTarget, uint32 holdHate) const -> bool;
+    mutable bool              m_hateHeld{ false };
+    mutable uint32            m_hateHeldMob{ 0 };
+    mutable timer::time_point m_hateHeldAt{};
     // the party walks: the owner's own party (a trust's: its master's, as before), its whole alliance, the members a rule's
     // scope means now, and the number (1-3) of a party of the alliance
     void ForOwnParty(const std::function<void(CBattleEntity*)>& fn) const;
@@ -712,8 +736,8 @@ private:
     auto              MyTurn(const Gambit_t& gambit, CBattleEntity* target, timer::time_point tick) -> bool;
     void              ClaimTurn(const Gambit_t& gambit, CBattleEntity* target);
     // (the event another member was left the turn for, and since when: one for each kind of turn, squad::alliance::Turn)
-    std::array<uint32, 6>            m_turnWaitFor{};
-    std::array<timer::time_point, 6> m_turnWaitSince{};
+    std::array<uint32, 7>            m_turnWaitFor{};   // (one per squad::alliance::Turn; 2026-12-30: Dispel)
+    std::array<timer::time_point, 7> m_turnWaitSince{};
     void AfterSleepOnAdd(const Gambit_t& gambit, CBattleEntity* PAdd, int64_t now); // a sleep row cast on an add: marks, the report
     auto SomebodyFights(const CBattleEntity* PMob, bool othersOnly = false) const -> bool; // a member of the alliance is on this monster now
     bool m_holdPaused{ false }; // (the normal attacks are off for a hold; what they were before)
@@ -754,7 +778,7 @@ private:
     auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
     auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
-    auto PotentialCloserReady(const CBattleEntity* target, uint32 opener) const -> bool;       // opener: the weapon skill a rule names, 0 = the opening pick
+    auto PotentialCloserReady(const CBattleEntity* target, uint32 opener, uint32 partner = 0) const -> bool; // opener: the weapon skill a rule names, 0 = the opening pick; (2026-12-30) partner: the one member the rule names (squad_enemy_name.h IsPartner), 0 = anyone
     auto ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, uint32 only) const -> bool; // only: 0 = any
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     auto ReachesWithWeaponSkill(const CBattleEntity* target, uint32 only = 0) const -> bool; // only: 0 = any

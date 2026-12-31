@@ -96,6 +96,7 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/gambits_rule_note_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_enemy_name_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_enspell_pick_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_threnody_pick_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_weakness_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_follow_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_position_tests.cpp

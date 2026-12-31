@@ -80,7 +80,30 @@ TEST_CASE("F22 a condition's subject rides in its id's high bits", "[squad][f22]
     CHECK_FALSE(cs::UnknownSubject(0x3001));
     CHECK(cs::SubjectOf(0x4001) == cs::Subject::Pet); // the mate's own pet
     CHECK_FALSE(cs::UnknownSubject(0x4001));
-    CHECK(cs::UnknownSubject(0x5001)); // (a later subject this engine does not know: the condition is false)
+    // (2026-12-30) the party roles as subjects: 5 Tank, 6 Healer, 7 Melee, 8 Mage, 9 Ranged, with their squad_party_role.h bits
+    CHECK(cs::SubjectOf(0x5003) == cs::Subject::RoleTank);
+    CHECK(cs::SubjectOf(0x6003) == cs::Subject::RoleHealer);
+    CHECK(cs::SubjectOf(0x9003) == cs::Subject::RoleRanged);
+    CHECK(cs::BaseOf(0x6003) == 3);
+    CHECK_FALSE(cs::UnknownSubject(0x5001));
+    CHECK_FALSE(cs::UnknownSubject(0x9001));
+    CHECK(cs::Encode(3, cs::Subject::RoleHealer) == 0x6003);
+    CHECK(cs::RoleBitOf(cs::Subject::RoleTank) == 1);
+    CHECK(cs::RoleBitOf(cs::Subject::RoleMelee) == 2);
+    CHECK(cs::RoleBitOf(cs::Subject::RoleMage) == 4);
+    CHECK(cs::RoleBitOf(cs::Subject::RoleRanged) == 8);
+    CHECK(cs::RoleBitOf(cs::Subject::RoleHealer) == 16);
+    CHECK(cs::RoleBitOf(cs::Subject::Self) == 0);
+    CHECK(cs::RoleBitOf(cs::Subject::Target) == 0);
+    // (2026-12-31) 10: one named member of the squad (who it is travels beside the id); no role bit
+    CHECK(cs::SubjectOf(0xA003) == cs::Subject::Member);
+    CHECK(cs::BaseOf(0xA003) == 3);
+    CHECK_FALSE(cs::UnknownSubject(0xA001));
+    CHECK(cs::Encode(3, cs::Subject::Member) == 0xA003);
+    CHECK(cs::RoleBitOf(cs::Subject::Member) == 0);
+    CHECK(cs::UnknownSubject(0xB001)); // (a later subject this engine does not know: the condition is false)
+    CHECK(cs::SubjectOf(0xB001) == cs::Subject::Target);
+    CHECK(cs::UnknownSubject(0xF001));
     CHECK(cs::MaxConditions == 4);
 }
 

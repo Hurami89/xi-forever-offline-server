@@ -100,7 +100,9 @@ do
     local WHM, BLM = 3, 4
     local p = player({ SQUAD_AUTOATK_7 = 2, SQUAD_RESTFIGHT_7 = 20, SQUAD_RANGE_7 = 3, SQUAD_POS_7 = 1 })
     check(J.swapJobSettings(p, 7, WHM, BLM) == false, 'a job never used: nothing loaded')
-    check(p.vars.SQUAD_AUTOATK_7 == 2 and p.vars.SQUAD_RESTFIGHT_7 == 20, '... and the mate keeps what it had')
+    -- (2026-12-30, the owner: a job never used starts on the default; it kept what the mate had before.
+    -- test_squad_suggestions_1230.lua has the rest)
+    check(p.vars.SQUAD_AUTOATK_7 == 0 and p.vars.SQUAD_RESTFIGHT_7 == 0, '... and it starts on the default')
     p.vars.SQUAD_AUTOATK_7, p.vars.SQUAD_RESTFIGHT_7 = 1, 0 -- (the BLM's own choices: attacks on, no rest)
     check(J.swapJobSettings(p, 7, BLM, WHM) == true, 'back to WHM: its saved values are loaded')
     check(p.vars.SQUAD_AUTOATK_7 == 2 and p.vars.SQUAD_RESTFIGHT_7 == 20, 'WHM: Attack off and Rest 20 again')

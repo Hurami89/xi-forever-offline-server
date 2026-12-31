@@ -3039,6 +3039,12 @@ class SquadModule : public CPPModule
         // (2026-12-27, the optional jobs) the conditions PET_FAR_FROM_ENEMY (a luopan left behind) and NO_RUNE_FOR_CAST
         // (gambits_container.h)
         ::lua.set_function("SquadOptionalJobsEngine", []() -> int32 { return 1; });
+        // (2026-12-30, the squad suggestions) markers: "Best Threnody for its weakness" (G_SELECT::THRENODY_MOB_WEAKNESS,
+        // squad_threnody_pick.h); a party role as a condition's subject (squad_cond_subject.h RoleTank ... RoleRanged); the
+        // partner a SC_PARTNER_READY condition names (squad_enemy_name.h IsPartner)
+        ::lua.set_function("SquadThrenodyEngine", []() -> int32 { return 1; });
+        ::lua.set_function("SquadRoleSubjectEngine", []() -> int32 { return 1; });
+        ::lua.set_function("SquadScPartnerEngine", []() -> int32 { return 1; });
         // (2026-12-17) a member that rests runs its rules too (gambit_char_controller.cpp; bots.lua xi.bots.restRules)
         ::lua.set_function("SquadRestRulesEngine", []() -> int32 { return 1; });
         // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the
@@ -3066,6 +3072,9 @@ class SquadModule : public CPPModule
                            {
                                return 1;
                            });
+        // (2026-12-31, the owner) marker: one named member of the squad as a condition's subject (squad_cond_subject.h
+        // Subject::Member; the name comes as the condition's third number, lua_base_entity.cpp addGambit)
+        ::lua.set_function("SquadMemberSubjectEngine", []() -> int32 { return 1; });
         // ... and what the game data lets an action reach (the bits of xi::TargetType: 8 = the alliance, 32 = the dead), so the
         // Gambits editor can grey out a scope the engine would ignore. kind 0: a spell id, 1: an ability id, 2: a spell
         // family (any spell of it: a family shares its targets). 0 = not known.

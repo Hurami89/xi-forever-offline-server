@@ -797,6 +797,44 @@ do
     run(player, 'ui')
     check(T.said(player, '^squadpanel:alin|%-|hold|all|hold$') ~= nil, 'an order by hand for everyone: who all')
     c.orders = nil
+    -- (2026-12-30, Discord Jaymz) the primary target and an attack order on the same monster: one chip, the attack's, marked
+    -- "kill"; its end ends both
+    do
+        local killNow = { 901 }
+        A.kill = function() return killNow end
+        run(player, 'ui')
+        check(T.said(player, '^squadpanel:alin|%-|attack Wyvern Add|pt1|attack|kill$') ~= nil, 'same monster: one chip, the attack\'s, with the kill mark')
+        check(T.said(player, '^squadpanel:alin|kill off|') == nil, 'same monster: no chip of its own for the primary target')
+        check(plans.sameTarget(player, c) == 901, 'sameTarget: the monster both name')
+        killNow = { 900 }
+        run(player, 'ui')
+        check(T.said(player, '^squadpanel:alin|kill off|primary target: Fafnir|all|kill$') ~= nil and
+            T.said(player, '^squadpanel:alin|%-|attack Wyvern Add|pt1|attack$') ~= nil, 'two monsters: two chips as before')
+        check(plans.sameTarget(player, c) == nil, 'sameTarget: nil for two monsters')
+        killNow = { 900, 901 }
+        check(plans.sameTarget(player, c) == nil, 'sameTarget: nil for a kill order of several')
+
+        -- its end: the attack order goes (alliance_calls.lua C.endAttack, a stand-in here), and the primary target with it
+        killNow = { 901 }
+        local calls0, bots0, drop0 = rawget(xi.alliance, 'calls'), xi.bots, A.dropKill
+        local ordered, dropped, endedFor = true, nil, nil
+        xi.bots = { state = function(id) return (id == oriel.id and ordered) and { order = 901 } or {} end }
+        xi.alliance.calls = { endAttack = function(_, who) endedFor = who; local had = ordered; ordered = false; return had end }
+        A.dropKill = function(_, ids) dropped = ids; killNow = {} end
+        c.attackKill = 901
+        run(player, 'inforce off pt1 attack')
+        check(endedFor == 'pt1' and dropped ~= nil and dropped[901] == true and c.attackKill == nil,
+            'inforce off pt1 attack on the shared monster: the primary target ends too')
+        check(T.said(player, '^squadpanel:alin|.*attack') == nil and T.said(player, '^squadpanel:alin|kill off|') == nil,
+            '... and neither chip is said again')
+        -- an attack on another monster than the primary target: only the attack ends
+        ordered, dropped, killNow = true, nil, { 900 }
+        run(player, 'inforce off pt1 attack')
+        check(dropped == nil and T.said(player, '^squadpanel:alin|kill off|primary target: Fafnir|all|kill$') ~= nil,
+            'inforce off pt1 attack with another primary target: that one stays')
+        xi.alliance.calls, xi.bots, A.dropKill = calls0, bots0, drop0
+    end
+
     -- no more than plans.CHIPS chips
     A.kill = function() return {} end
     for i, e in ipairs(c.out) do c.calls[e.id] = { away = i } end

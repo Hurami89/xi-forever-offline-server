@@ -429,7 +429,9 @@ M.BOT_LISTENERS =
                 end
             end
 
-            accepted = pets.usePact(bot, aim, name, ruleIndex or 0)
+            -- (2026-12-30, Discord squad-suggestions) the rule's gear set: the engine holds its number in GAMBIT_GEAR_SET while it
+            -- asks (gambits_container.cpp GearSetScope); Pets.usePact puts the set on when the pact is really used
+            accepted = pets.usePact(bot, aim, name, ruleIndex or 0, bot:getLocalVar('GAMBIT_GEAR_SET'))
             -- A live physical weakness rule still wants its avatar while Rage is on recast.
             -- Let Auto see the request even when the pact cannot fire on this pass.
             if abilityId == S.WEAK_IDS.WEAK_PHYSICAL and prefs and prefs.choice == 0 and aim then

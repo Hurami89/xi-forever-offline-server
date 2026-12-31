@@ -22,6 +22,8 @@
 --   * Main, Sub and the ranged slot go first, in that order (a two-handed Main takes the Sub off, as the game does).
 --   * A weapon skill's set never changes a weapon: the TP would be gone before the weapon skill starts.
 --   * "Lock weapons" on a mate (SQUAD_GSLOCK_<card id> = 1): no set ever changes its Main, Sub or ranged slot.
+--   * (2026-12-31) A set with "Use the matching elemental staff" on: for a spell the staff of the spell's element that
+--     the body carries goes into Main over the set (the better one first), see "the elemental staff" below.
 --   * A piece it cannot wear now (job, level) or does not carry is left out: that slot shows the layer under it. A
 --     piece it does not carry at all is named to its player once per stay.
 --   * Never ammunition (a set cannot hold it), never the player's own character, never an invited bot, never a Classic
@@ -149,6 +151,13 @@ function S.rules(bot, gear)
 
     local s = state(bot)
     s.acts, s.index, s.modes = {}, {}, {}
+    -- (2026-12-31, review of the Blood Pact gear set) a Blood Pact that waits for its avatar keeps the NUMBER of its rule's
+    -- set (bots_pets.lua BOT_PACT_WAIT_GS), and the numbers start again here: that wait ends, so a set of the rules of before
+    -- is never worn for it. Its rule asks again at its next turn, with its new number.
+    pcall(function()
+        bot:setLocalVar('BOT_PACT_WAIT', 0)
+        bot:setLocalVar('BOT_PACT_WAIT_GS', 0)
+    end)
     -- (2026-12-15) the start of a cast and of a shot, told by the map server right after it has worked out the cast time
     -- and the aim time (magic_state.cpp, range_state.cpp): the start set comes off there (S.started)
     pcall(function()
@@ -459,6 +468,12 @@ local function withRule(bot, owner, mateId, layered)
         layered = overlay(layered, wearable(bot, piecesOf(owner, s.job, s.act.start, noWeapons)))
     end
 
+    -- (2026-12-31) the elemental staff of this spell (S.before chose it): a Main of its own on top, from the start of the
+    -- cast until the set comes off, so the weapon changes once. The Sub it does not go with comes off (overlay)
+    if s.act.staff ~= nil and not noWeapons then
+        layered = overlay(layered, wearable(bot, { [0] = s.act.staff }))
+    end
+
     return layered
 end
 
@@ -482,6 +497,121 @@ local function carried(bot, itemId)
     return nil
 end
 
+-----------------------------------
+-- the elemental staff (2026-12-31, Discord squad-suggestions; the owner's mockup: one box per gear set)
+--
+-- A gear set with "Use the matching elemental staff" on (squad_gearsets.lua set.staff): when a rule with that set casts a
+-- spell, the body wears the staff of the spell's element in Main, the better one first (Vulcan's before Fire Staff), if it
+-- CARRIES one and may wear it now (level 51, its job). The staff is laid over the set as a Main of its own, so the game's
+-- rule for a two-handed weapon takes the Sub off (a grip stays); the rest of the set is as it was. No such staff, or a
+-- spell without an element: the set's own Main and Sub. Never with Lock weapons, never for anything but a spell (a weapon
+-- skill's set changes no weapon at all). After the spell the set comes off as ever, and Main and Sub come back with it.
+--
+-- The staves are handed out by the kit out of a fight like a set's own pieces (squad_recruit_kit.lua K.swapNeed asks
+-- S.staffNeed): of each element the best one the mate has. "Has" is what a set's piece needs too: in its bag at gear
+-- level 3, given to the squad below that (or no unlock needed), or simply a staff the body holds already.
+-----------------------------------
+
+-- is "Use the matching elemental staff" on for this act (S.rule's { name, start })? The set the spell lands in says so; a
+-- rule with only a start set: that one
+local function staffSet(owner, job, a)
+    local G = sets()
+    local name = a and (a.name or a.start) or nil
+    local set = (G and name) and G.find(owner, job, name) or nil
+    return set ~= nil and set.staff == true
+end
+
+local function spellElement(spellId)
+    local get = rawget(_G, 'GetSpell')
+    if type(get) ~= 'function' or (tonumber(spellId) or 0) <= 0 then
+        return 0
+    end
+
+    local ok, element = pcall(function()
+        return get(spellId):getElement()
+    end)
+
+    return ok and tonumber(element) or 0
+end
+
+-- The staff this body wears for that spell, or nil: of the spell's element, the better one first, one it carries (worn or
+-- in a bag of its own) and may wear now.
+function S.staffPick(bot, spellId)
+    local G = sets()
+    for _, id in ipairs(G and G.stavesFor and G.stavesFor(spellElement(spellId)) or {}) do
+        if (tonumber(bot:getItemCount(id)) or 0) > 0 and mayWear(bot, id) and (bot:getEquipID(0) == id or carried(bot, id) ~= nil) then
+            return id
+        end
+    end
+
+    return nil
+end
+
+-- does the mate have this staff to be handed out? As a set's piece (squad_gearset_ui.lua U.fit / U.pieceProblem)
+local function staffHas(bot, owner, mateId, id)
+    if (tonumber(bot:getItemCount(id)) or 0) > 0 then
+        return true
+    end
+
+    local squad = rawget(xi, 'squad')
+    local bags = type(squad) == 'table' and squad.bagGear or nil
+    if type(bags) == 'table' and type(bags.on) == 'function' and bags.on(owner) then
+        local ok, stock = pcall(bags.stock, owner, mateId)
+        return ok and type(stock) == 'table' and (tonumber(stock[id]) or 0) >= 1
+    end
+
+    local needs = rawget(_G, 'squadGearNeedsUnlock')
+    if type(needs) == 'function' and needs() == false then
+        return true
+    end
+
+    local unlocks = rawget(_G, 'GetSquadUnlocks')
+    local okU, given = pcall(function()
+        return unlocks(owner:getID())
+    end)
+    if okU and type(given) == 'table' and given[id] then
+        return true
+    end
+
+    local all = rawget(_G, 'squadAllGearAllows')
+    local okA, allowed = pcall(function()
+        return all(owner, id)
+    end)
+
+    return okA and allowed == true
+end
+
+-- The staves the kit hands this body: { [item id] = 1 }, of each element the best one the mate has and may wear. Empty
+-- when no set its rules use has the box on, or with Lock weapons.
+function S.staffNeed(bot, owner, mateId)
+    local need = {}
+    local s = st[bot:getID()]
+    local G = sets()
+    if s == nil or s.job ~= bot:getMainJob() or owner == nil or G == nil or type(G.STAVES) ~= 'table' or locked(owner, mateId) then
+        return need
+    end
+
+    local on = false
+    for _, a in ipairs(s.acts) do
+        on = on or staffSet(owner, s.job, a)
+    end
+
+    if not on then
+        return need
+    end
+
+    for _, pair in pairs(G.STAVES) do
+        for _, id in ipairs(pair) do
+            if mayWear(bot, id) and staffHas(bot, owner, mateId, id) then
+                need[id] = 1
+                break
+            end
+        end
+    end
+
+    return need
+end
+
 local function itemName(itemId)
     local ok, name = pcall(function()
         return GetReadOnlyItem(itemId):getName()
@@ -499,6 +629,31 @@ local function missing(bot, owner, itemId)
     told[k] = true
     pcall(owner.printToPlayer, owner, string.format('%s does not carry %s of a gear set: that slot keeps what it wears.', bot:getName(), itemName(itemId)),
         xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3 or 0)
+end
+
+-- is this slot taken away by a piece it wears now, or would the piece that is to go into it take a worn piece away?
+local function coveredNow(bot, slot, id)
+    local info = itemInfo(id)
+    for _, other in ipairs(S.ORDER) do
+        local worn = other ~= slot and bot:getEquipID(other) or 0
+        if worn ~= 0 and (covers(itemInfo(worn), slot) or covers(info, other)) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- does this Sub go with the Main it wears now (a shield beside a two-handed weapon does not)?
+local function subGoes(bot, subId)
+    local sub = rawget(_G, 'squadSubConflict')
+    local main = bot:getEquipID(0)
+    if type(sub) ~= 'function' or main == 0 then
+        return true
+    end
+
+    local ok, why = pcall(sub, itemInfo(main), itemInfo(subId), nil)
+    return not (ok and why)
 end
 
 -- The body is dressed in base (its outfit) with the sets laid over it. base: layer 1 { [slot] = id }; target: all
@@ -530,6 +685,13 @@ function S.put(bot, owner, base, target)
         end
     end
 
+    -- (2026-12-31, review) what it wears in every slot before this pass: a piece that goes on can take ANOTHER slot's
+    -- piece off (a cloak the cap, a hat a cloak); see the end of this function
+    local before, heldWas, went = {}, {}, false
+    for _, slot in ipairs(S.ORDER) do
+        before[slot], heldWas[slot] = bot:getEquipID(slot), s.held[slot]
+    end
+
     for _, slot in ipairs(S.ORDER) do
         local want, now = target[slot], bot:getEquipID(slot)
         if slot == 1 and s.pair ~= nil and want == s.pair.sub then
@@ -550,6 +712,21 @@ function S.put(bot, owner, base, target)
 
             if bot:getEquipID(0) == want then
                 changed = changed + 1
+                -- (2026-12-31, found by the elemental staff's fight test: after the spell the mate stood with an empty Main) a
+                -- body may wear a weapon its outfit does not name (its starting gear, an outfit never saved). A set's Main,
+                -- or the staff, over that one: what it wore itself is remembered and put back when the set's piece comes off
+                -- (below), instead of the slot being left empty. The same for a Sub the two-handed Main took off.
+                s.under = s.under or {}
+                if base[0] ~= nil then
+                    s.under[0] = nil
+                elseif s.held[0] == nil and now ~= 0 then
+                    s.under[0] = now
+                end
+
+                if subWas ~= 0 and bot:getEquipID(1) == 0 and base[1] == nil and s.held[1] == nil then
+                    s.under[1], s.under.by = subWas, want
+                end
+
                 s.held[0] = base[0] == nil and want or nil
                 if subWas ~= 0 and bot:getEquipID(1) == 0 and target[1] == subWas then
                     s.pair = { main = want, sub = subWas }
@@ -571,6 +748,22 @@ function S.put(bot, owner, base, target)
 
             if bot:getEquipID(slot) == want then
                 changed = changed + 1
+                went = true
+                -- (2026-12-31) its own piece under a set's piece, as its own Main above: in every slot (a mate without an
+                -- outfit wears what the bots' own rule chose; a set's hat over its cap left the head bare after the spell)
+                s.under = s.under or {}
+                if base[slot] ~= nil then
+                    s.under[slot] = nil
+                    if slot == 1 then
+                        s.under.by = nil
+                    end
+                elseif s.held[slot] == nil and now ~= 0 then
+                    s.under[slot] = now
+                    if slot == 1 then
+                        s.under.by = nil
+                    end
+                end
+
                 s.held[slot] = base[slot] == nil and want or nil
             elseif base[slot] ~= nil and base[slot] ~= bot:getEquipID(slot) and want ~= base[slot] then
                 -- (the set's piece did not go on: the outfit's own piece belongs there)
@@ -588,6 +781,58 @@ function S.put(bot, owner, base, target)
             end
 
             s.held[slot] = nil
+            -- (2026-12-31) its own piece that was under the set's (see above) goes back
+            local under = s.under and s.under[slot] or nil
+            if under ~= nil then
+                local loc = (bot:getEquipID(slot) == 0 and mayWear(bot, under)) and carried(bot, under) or nil
+                if slot == 1 and loc ~= nil and not subGoes(bot, under) then
+                    -- (review) a two-handed Main is still on: the Sub stays remembered and waits for that Main to go
+                    s.under.by = bot:getEquipID(0)
+                else
+                    s.under[slot] = nil
+                    if loc ~= nil then
+                        pcall(bot.equipItem, bot, under, loc, slot)
+                    end
+                end
+            end
+        elseif slot == 1 and want == nil and now == 0 and s.under ~= nil and s.under[1] ~= nil and bot:getEquipID(0) ~= s.under.by then
+            -- (2026-12-31) ... and its own Sub, once the Main that took it off is gone
+            local under = s.under[1]
+            local loc = mayWear(bot, under) and carried(bot, under) or nil
+            if loc ~= nil and not subGoes(bot, under) then
+                -- (review) another two-handed Main took the first one's place: the Sub waits for that one to go
+                s.under.by = bot:getEquipID(0)
+            else
+                s.under[1], s.under.by = nil, nil
+                if loc ~= nil then
+                    pcall(bot.equipItem, bot, under, loc, 1)
+                end
+            end
+        end
+    end
+
+    -- (2026-12-31, review: a set's Vermillion Cloak over a mate without an outfit left its head bare after the spell) the
+    -- armour slots once more, for what happened in ANOTHER slot than the one a piece went into:
+    --   * a slot that held the body's own piece before this pass and is empty now, though nothing here took it off (no
+    --     layer names it, no set's piece was there): the piece that went on covers it. Remembered, as under a set's piece.
+    --   * a remembered piece whose slot is empty, wanted by no layer, and no longer covered by anything it wears (nor
+    --     covering anything itself): it goes back.
+    s.under = s.under or {}
+    for _, slot in ipairs(S.ORDER) do
+        if slot > 2 and bot:getEquipID(slot) == 0 and target[slot] == nil and s.held[slot] == nil then
+            local under = s.under[slot]
+            if under == nil then
+                if went and before[slot] ~= 0 and base[slot] == nil and heldWas[slot] == nil then
+                    s.under[slot] = before[slot]
+                end
+            elseif not coveredNow(bot, slot, under) then
+                s.under[slot] = nil
+                local loc = mayWear(bot, under) and carried(bot, under) or nil
+                if loc ~= nil then
+                    pcall(bot.equipItem, bot, under, loc, slot)
+                    changed = changed + 1
+                end
+            end
         end
     end
 
@@ -618,7 +863,9 @@ end
 
 -- gambit_char_controller.cpp, right before a body's action. kind: 'ma' spell, 'ja' ability, 'ra' ranged attack,
 -- 'ws' weapon skill; n: the number S.rule gave the set of the rule that runs
-function S.before(bot, kind, _, n)
+-- (2026-12-30) kind 'pact': a Blood Pact, from bots_pets.lua Pets.usePact (S.PACT_KIND below)
+-- (2026-12-31) the third argument is the spell's (ability's, weapon skill's) id: for a spell, the elemental staff
+function S.before(bot, kind, id, n)
     local s = st[bot:getID()]
     local a = s and s.job == bot:getMainJob() and s.acts[tonumber(n) or 0] or nil
     if a == nil then
@@ -630,7 +877,22 @@ function S.before(bot, kind, _, n)
         return false -- (a start set on a rule whose action has no start of its own: nothing to wear)
     end
 
+    -- (2026-12-31, review) a Blood Pact is not asked for by the engine but by bots_pets.lua, also while the body is in
+    -- another action (a pact that waited for its avatar): the set of a cast, a weapon skill or "Try on" that is on is never
+    -- replaced by a pact's. The pact waits (Pets.usePact) and asks again.
+    if kind == S.PACT_KIND and s.act ~= nil and s.act.kind ~= S.PACT_KIND then
+        return false
+    end
+
     s.act = { name = a.name, start = start, kind = kind, at = os.time(), phase = start and 'start' or 'run' }
+    -- (2026-12-31) "Use the matching elemental staff" on the rule's set: a spell only, never with Lock weapons
+    if kind == 'ma' then
+        local owner, mateId = card(bot)
+        if owner ~= nil and not locked(owner, mateId) and staffSet(owner, s.job, a) then
+            s.act.staff = S.staffPick(bot, id)
+        end
+    end
+
     S.apply(bot)
     return true
 end
@@ -651,9 +913,11 @@ function S.started(bot)
 end
 
 -- the action is over or was refused: the mode's set and the outfit again. true when a rule's set was on
-function S.after(bot)
+-- (2026-12-31, review) only: the kind whose set may be taken off (bots_pets.lua gives 'pact' for a refused Blood Pact: the
+-- set of another action that is on stays). The engine gives none: whatever is on comes off, as before.
+function S.after(bot, only)
     local s = st[bot:getID()]
-    if s == nil or s.act == nil then
+    if s == nil or s.act == nil or (only ~= nil and s.act.kind ~= only) then
         return false
     end
 
@@ -697,6 +961,12 @@ function S.acting(bot)
     return s ~= nil and s.act ~= nil
 end
 
+-- (2026-12-31, review) the kind of the action whose set is on now ('ma', 'ja', 'ra', 'ws', 'try', 'pact'), or nil
+function S.actKind(bot)
+    local s = st[bot:getID()]
+    return s ~= nil and s.act ~= nil and s.act.kind or nil
+end
+
 local function busy(bot)
     local f = rawget(_G, 'SquadActionBusy')
     if type(f) ~= 'function' then
@@ -711,6 +981,30 @@ local function busy(bot)
     return yes == true
 end
 
+-- (2026-12-30, Discord squad-suggestions: a gear set on a Blood Pact rule) kind 'pact': bots_pets.lua Pets.usePact calls
+-- S.before right before the Summoner uses the Blood Pact (not the engine: the avatar may have had to be called first), and
+-- S.after when the game refused it. The Summoner's own ability is over at once, but the avatar reads its Summoner's gear
+-- (Blood Pact damage, Summoning skill, the avatar's stats from gear) when the pact lands a moment later: the set stays on
+-- while the avatar is in the pact, at least PACT_SETTLE seconds (the avatar has not begun before that) and at most
+-- PACT_HOLD (an avatar that never got to use it: sent away, asleep, its target gone).
+S.PACT_KIND   = 'pact'
+S.PACT_SETTLE = 2
+S.PACT_HOLD   = 12
+S.PET_FREE    = { [0] = true, [1] = true, [16] = true } -- (getCurrentAction: none, attacking, roaming; squad_summoner.lua S.READY_ACTIONS)
+
+local function petBusy(bot)
+    local ok, yes = pcall(function()
+        local pet = bot:getPet()
+        if pet == nil then
+            return false
+        end
+
+        return not S.PET_FREE[pet:getCurrentAction()]
+    end)
+
+    return ok and yes == true
+end
+
 -- every think of a bot (bots.lua, through modules/custom/v2/wsset.lua WS.tick)
 function S.tick(bot)
     local s = st[bot:getID()]
@@ -722,6 +1016,16 @@ function S.tick(bot)
         -- (Try on: for its seconds, or until a fight begins)
         local okE, engaged = pcall(bot.isEngaged, bot)
         if os.time() >= s.act.till or (okE and engaged) then
+            S.after(bot)
+        end
+
+        return
+    end
+
+    if s.act ~= nil and s.act.kind == S.PACT_KIND then
+        -- (2026-12-30) a Blood Pact's set: until the avatar is done with the pact (see S.PACT_KIND above)
+        local age = os.time() - s.act.at
+        if age >= S.PACT_HOLD or (age >= S.PACT_SETTLE and busy(bot) ~= true and not petBusy(bot)) then
             S.after(bot)
         end
 

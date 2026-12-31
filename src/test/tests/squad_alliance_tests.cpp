@@ -114,6 +114,34 @@ TEST_CASE("alliance: the turn order", "[squad][alliance]")
     CHECK(ClaimSeconds(Turn::TwoHour) > ClaimSeconds(Turn::Stun));
     CHECK(TurnVar.size() == ClaimBy.size());
     CHECK(TurnVar.size() == ClaimUntil.size());
+
+    // (2026-12-30) the dispellers' order: a turn of its own, about one monster, with a wait before the next member goes
+    CHECK(static_cast<std::size_t>(Turn::Dispel) == TurnVar.size() - 1);
+    CHECK(std::string_view(TurnVar[static_cast<std::size_t>(Turn::Dispel)]) == "ALLY_TURN_DISPEL");
+    CHECK(ClaimSeconds(Turn::Dispel) > 0);
+    CHECK(PatienceMs(Turn::Dispel) > 0);
+    CHECK(TurnAsksAim(Turn::Dispel));
+}
+
+TEST_CASE("alliance: hold at hate holds from the on value and lets go below the off value", "[squad][alliance]")
+{
+    // (2026-12-30) the plan row "holdhate 80": on 80, off 60 in one var
+    const uint32_t var = 80 | (60 << 8);
+    CHECK(HoldHateOn(var) == 80);
+    CHECK(HoldHateOff(var) == 60);
+
+    CHECK_FALSE(HateHeld(false, false, true, 790, 1000, 80, 60)); // 79 %: free
+    CHECK(HateHeld(false, false, true, 800, 1000, 80, 60));       // 80 %: held
+    CHECK(HateHeld(true, false, true, 700, 1000, 80, 60));        // held, 70 %: still held (no flutter)
+    CHECK(HateHeld(true, false, true, 600, 1000, 80, 60));        // held, 60 %: still held
+    CHECK_FALSE(HateHeld(true, false, true, 590, 1000, 80, 60));  // held, 59 %: free again
+    CHECK_FALSE(HateHeld(false, false, true, 700, 1000, 80, 60)); // free, 70 %: stays free
+    CHECK(HateHeld(false, false, true, 5000, 1000, 80, 60));      // above the tank: held
+
+    CHECK_FALSE(HateHeld(true, true, true, 5000, 1000, 80, 60));  // a tank is never held
+    CHECK_FALSE(HateHeld(true, false, false, 5000, 1000, 80, 60)); // no tank stands: never held
+    CHECK_FALSE(HateHeld(true, false, true, 5000, 0, 80, 60));    // the tank has no enmity on it yet: never held
+    CHECK_FALSE(HateHeld(true, false, true, 5000, 1000, 0, 0));   // no row
 }
 
 TEST_CASE("alliance: the effects of ENEMY_EFFECTS in one argument", "[squad][alliance]")

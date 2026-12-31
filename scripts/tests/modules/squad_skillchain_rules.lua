@@ -22,13 +22,14 @@ describe('Squad skillchain conditions', function()
     end
 
     -- the mate fights for a few seconds with that one rule: did it act?
-    local function acts(mate, condition)
+    -- (2026-12-30) value: the condition's own value (SC_PARTNER_READY: the partner it names; 0 = anyone)
+    local function acts(mate, condition, value)
         local used = 0
         mate:addListener('ABILITY_USE', 'TEST_ABILITY', function()
             used = used + 1
         end)
 
-        mate:addGambit(ai.t.SELF, { condition, 0 }, { ai.r.JA, ai.s.SPECIFIC, xi.jobAbility.BOOST })
+        mate:addGambit(ai.t.SELF, { condition, value or 0 }, { ai.r.JA, ai.s.SPECIFIC, xi.jobAbility.BOOST })
         player:setCharVar('TrustEngageType', 1)
         mob:updateEnmity(player)
         player:engage(mob:getTargID())
@@ -215,5 +216,70 @@ describe('Squad skillchain conditions', function()
         partner:addGambit(ai.t.SELF, { skillchainOpen, 0 }, { ai.r.WS, ai.s.HIGHEST, 0 })
         partner:setTP(1000)
         assert(acts(mate, ai.c.SC_PARTNER_READY), 'Burning Blade (liquefaction) closes Combo')
+    end)
+
+    -- (2026-12-30, Discord Yurial) the rule names its partner: you (1), or a squad mate by name (the name's number,
+    -- squad_rulesets.lua R.partnerArg / squad_enemy_name.h). Only that member is asked; a name nobody has means anyone.
+    local rulesets = require('modules/custom/lua/squad_rulesets')
+
+    local function partnerOf(member)
+        local name = member:getPacketName()
+        if name == nil or name == '' then
+            name = member:getName()
+        end
+
+        return assert(rulesets.partnerArg(rulesets.plainName(name)), 'no number for the name ' .. tostring(name))
+    end
+
+    -- the card's name on the mate in the field, as squad.lua's call gives it (trust:renameEntity(mate.name, true)); the
+    -- test's own spawn leaves the Trust template's name on it
+    local function named(mate)
+        mate:renameEntity(string.format('Chain%d', squadSlot), true)
+
+        return mate
+    end
+
+    -- a Warrior that closes Combo with Burning Blade, ready
+    local function readyCloser()
+        local partner = named(spawnMate(xi.job.WAR, 15, xi.item.BRONZE_SWORD))
+        partner:addGambit(ai.t.SELF, { skillchainOpen, 0 }, { ai.r.WS, ai.s.HIGHEST, 0 })
+        partner:setTP(1000)
+
+        return partner
+    end
+
+    it('the named partner, ready, counts', function()
+        local mate    = spawnMate(xi.job.MNK, 5, xi.item.CESTI)
+        local partner = readyCloser()
+        -- the editor writes the card's name: the member in the field must carry it
+        assert(partnerOf(partner) == rulesets.partnerArg(rulesets.plainName(string.format('Chain%d', squadSlot))),
+            'the mate in the field does not carry its card\'s name: ' .. tostring(partner:getPacketName()) .. ' / ' .. tostring(partner:getName()))
+        assert(acts(mate, ai.c.SC_PARTNER_READY, partnerOf(partner)), 'the named Warrior is ready')
+    end)
+
+    it('a ready member that is not the named partner does not count', function()
+        local mate  = spawnMate(xi.job.MNK, 5, xi.item.CESTI)
+        local other = named(spawnMate(xi.job.MNK, 5, xi.item.CESTI)) -- named, without TP
+        readyCloser()
+        assert(not acts(mate, ai.c.SC_PARTNER_READY, partnerOf(other)), 'only the named partner is asked')
+    end)
+
+    it('"you" waits for the player, whoever else is ready', function()
+        local mate = spawnMate(xi.job.MNK, 5, xi.item.CESTI)
+        readyCloser()
+        player:setTP(0)
+        assert(not acts(mate, ai.c.SC_PARTNER_READY, rulesets.partnerArg('YOU')), 'the player has no TP')
+    end)
+
+    it('"you" is ready when the player has the TP', function()
+        local mate = spawnMate(xi.job.MNK, 5, xi.item.CESTI)
+        player:setTP(2000)
+        assert(acts(mate, ai.c.SC_PARTNER_READY, rulesets.partnerArg('YOU')), 'the player has 2000 TP')
+    end)
+
+    it('a partner that is not in the party means anyone', function()
+        local mate = spawnMate(xi.job.MNK, 5, xi.item.CESTI)
+        readyCloser()
+        assert(acts(mate, ai.c.SC_PARTNER_READY, rulesets.partnerArg('NOBODY_OF_THAT_NAME')), 'nobody has that name: as with no partner')
     end)
 end)

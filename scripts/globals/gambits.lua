@@ -183,6 +183,15 @@ ai.condition =
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)
 ai.SUBJECT_STEP = 0x1000
 ai.subject = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 } -- (PET: Gambits-only plan 2c, the mate's own pet)
+-- (XI: Forever Offline, 2026-12-30) a party role as the subject: true when any living member of the own party with that role meets it
+ai.subject.ROLE_TANK   = 5
+ai.subject.ROLE_HEALER = 6
+ai.subject.ROLE_MELEE  = 7
+ai.subject.ROLE_MAGE   = 8
+ai.subject.ROLE_RANGED = 9
+-- (XI: Forever Offline, 2026-12-31) one named member of the squad: { condition + 10 * ai.SUBJECT_STEP, argument, who } with
+-- who = 1 (the player) or the hash of the member's name; nobody of that name: false
+ai.subject.MEMBER = 10
 ai.c = ai.condition
 
 -- Reaction
@@ -228,6 +237,7 @@ ai.select =
     RANDOM_ANIMATION    = 19,
     BEST_AOE_WEAKNESS   = 20, -- (XI: Forever Offline, 2026-11-29) the best -ga nuke of the enemy's weakest element
     SQUAD_PICK          = 21, -- (XI: Forever Offline, 2026-12-09) the spell is picked by Lua when the rule fires (squad_smart.lua: Cure to fit, Remove ailment)
+    THRENODY_MOB_WEAKNESS = 22, -- (XI: Forever Offline, 2026-12-30) the Threnody of the enemy's weakest element, else the next weakest the Bard can sing
 }
 ai.s = ai.select
 

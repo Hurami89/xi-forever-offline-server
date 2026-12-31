@@ -34,6 +34,7 @@
 #include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/squad_alliance_on.h"
+#include "ai/helpers/squad_enemy_name.h"
 #include "ai/helpers/squad_fallen_target.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/magic_state.h"
@@ -462,6 +463,25 @@ public:
         }
 
         return m_PChar;
+    }
+
+    // XI: Forever Offline (2026-12-31, review) "you" in a rule: the player it answers to when that player is found; itself
+    // only when it answers to nobody (the player's own character); nobody while its player is in another zone or zoning
+    // (squad_enemy_name.h WhoIsYou). Master() above is not changed: its other callers want the character then.
+    auto You() const -> CCharEntity* override
+    {
+        auto* PLeader = Leader();
+        switch (squad::enemyname::WhoIsYou(PLeader != nullptr, m_PController->LeaderId(), m_PChar->id))
+        {
+            case squad::enemyname::YouIs::Player:
+                return PLeader;
+            case squad::enemyname::YouIs::Self:
+                return m_PChar;
+            case squad::enemyname::YouIs::Nobody:
+                break;
+        }
+
+        return nullptr;
     }
 
     // (alliances, review E5) the player it answers to. During its own tick: the one found at the tick's start. At any other time

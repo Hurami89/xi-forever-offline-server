@@ -36,6 +36,7 @@
 #include "squad_reaction.h"
 #include "squad_roll_pick.h"
 #include "squad_threat.h"
+#include "squad_threnody_pick.h"
 #include "squad_tp_rule.h"
 #include "squad_weakness.h"
 #include "trust_enmity_target.h"
@@ -161,6 +162,62 @@ auto EnspellForWeakness(CBattleEntity* POwner, CMobSpellContainer* spells) -> Ma
         {
             const auto e = static_cast<std::size_t>(i);
             return POwner->StatusEffectContainer->HasStatusEffect({ kEnspell[e], kEnspellII[e] });
+        },
+        [&](const int i)
+        {
+            const auto e = static_cast<std::size_t>(i);
+            best[e]      = spells->GetBestAvailable(kFamily[e]);
+            return best[e].has_value();
+        });
+    // clang-format on
+
+    if (element < 0)
+    {
+        return std::nullopt;
+    }
+
+    return best[static_cast<std::size_t>(element)];
+}
+
+// XI: Forever Offline (2026-12-30, Discord: "Best Threnody for its weakness") G_SELECT::THRENODY_MOB_WEAKNESS: the Threnody
+// of the element the enemy resists least, sung on that enemy; a Bard that cannot sing that one takes the next weakest, and
+// so on (squad_threnody_pick.h, the choice of "Best Enspell for its weakness" over all eight elements). Nothing while that
+// element's Threnody is already on the enemy; a Threnody of another element is replaced (they overwrite each other), so the
+// rule needs no condition: "Enemy: Always -> Best Threnody for its weakness".
+// Which Threnody is on: the effect's sub power is the magic evasion mod it lowers (enfeebling_song.lua, effects/threnody.lua).
+auto ThrenodyForWeakness(CBattleEntity* PEnemy, CMobSpellContainer* spells) -> Maybe<xi::Spell>
+{
+    if (PEnemy == nullptr || spells == nullptr || PEnemy->StatusEffectContainer == nullptr || PEnemy->isDead())
+    {
+        return std::nullopt;
+    }
+
+    // Fire, Ice, Wind, Earth, Thunder, Water, Light, Dark: the resistance mod, the Threnody family and the mod it lowers
+    static constexpr xi::Mod         kRank[squad::threnody::Elements]   = { xi::Mod::FIRE_RES_RANK, xi::Mod::ICE_RES_RANK, xi::Mod::WIND_RES_RANK,
+                                                                            xi::Mod::EARTH_RES_RANK, xi::Mod::THUNDER_RES_RANK, xi::Mod::WATER_RES_RANK,
+                                                                            xi::Mod::LIGHT_RES_RANK, xi::Mod::DARK_RES_RANK };
+    static constexpr xi::SpellFamily kFamily[squad::threnody::Elements] = { xi::SpellFamily::FireThrenody, xi::SpellFamily::IceThrenody, xi::SpellFamily::WindThrenody,
+                                                                            xi::SpellFamily::EarthThrenody, xi::SpellFamily::LightningThrenody, xi::SpellFamily::WaterThrenody,
+                                                                            xi::SpellFamily::LightThrenody, xi::SpellFamily::DarkThrenody };
+    static constexpr xi::Mod         kLowers[squad::threnody::Elements] = { xi::Mod::FIRE_MEVA, xi::Mod::ICE_MEVA, xi::Mod::WIND_MEVA,
+                                                                            xi::Mod::EARTH_MEVA, xi::Mod::THUNDER_MEVA, xi::Mod::WATER_MEVA,
+                                                                            xi::Mod::LIGHT_MEVA, xi::Mod::DARK_MEVA };
+
+    std::array<int16, squad::threnody::Elements> ranks{};
+    for (std::size_t i = 0; i < squad::threnody::Elements; ++i)
+    {
+        ranks[i] = PEnemy->getMod(kRank[i]);
+    }
+
+    const auto* PThrenody = PEnemy->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Threnody);
+    const auto  lowered   = PThrenody != nullptr ? static_cast<uint32>(PThrenody->GetSubPower()) : 0U;
+
+    std::array<Maybe<xi::Spell>, squad::threnody::Elements> best{}; // asked once per element
+    // clang-format off
+    const int element = squad::threnody::Pick(ranks,
+        [&](const int i)
+        {
+            return PThrenody != nullptr && lowered == static_cast<uint32>(kLowers[static_cast<std::size_t>(i)]);
         },
         [&](const int i)
         {
@@ -679,6 +736,23 @@ auto IsSleepSpell(CSpell* PSpell) -> bool
            family == xi::SpellFamily::HordeLullaby || PSpell->getID() == xi::Spell::Repose;
 }
 
+// (2026-12-30, Discord squad-suggestions "Dispel order") a spell that takes a buff off the enemy: Dispel, Magic Finale, and Blue
+// Magic's Blank Gaze and Geist Wall. Only these: a debuff (Slow, Paralyze, Dia ...) is not a dispel
+auto IsDispelSpell(CSpell* PSpell) -> bool
+{
+    switch (PSpell->getID())
+    {
+        case xi::Spell::Dispel:
+        case xi::Spell::Dispelga:
+        case xi::Spell::MagicFinale:
+        case xi::Spell::BlankGaze:
+        case xi::Spell::GeistWall:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // (2026-12-14) the kind of a sleep spell, for the alliance-wide "cannot sleep it": Sleep and Sleepga are dark, Repose and the
 // Lullabies light
 auto SleepKindOf(CSpell* PSpell) -> squad::alliance::SleepKind
@@ -890,7 +964,8 @@ auto RuleScopeWide(const Gambit_t& gambit) -> bool
 }
 
 // which list decides the order of an "in turn" rule: a two-hour by the 2hr role, a hate row by the tanks, a Raise by the
-// raisers, a Sleep by the sleepers, anything else (a Stun, a Silence, a Flourish on what the enemy starts) by the stunners
+// raisers, a Sleep by the sleepers, a Dispel by the dispellers (2026-12-30), anything else (a Stun, a Silence, a Flourish on what
+// the enemy starts) by the stunners
 auto RuleTurn(const Gambit_t& gambit) -> squad::alliance::Turn
 {
     namespace al = squad::alliance;
@@ -921,6 +996,11 @@ auto RuleTurn(const Gambit_t& gambit) -> squad::alliance::Turn
             if (IsSleepSpell(PSpell))
             {
                 return al::Turn::Sleep;
+            }
+
+            if (IsDispelSpell(PSpell))
+            {
+                return al::Turn::Dispel;
             }
         }
     }
@@ -2307,6 +2387,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             {
                 return SquadPickSpell(resolvedTarget, action.select_arg); // (2026-12-09) Cure to fit, Remove ailment
             }
+            else if (action.select == G_SELECT::THRENODY_MOB_WEAKNESS)
+            {
+                return ThrenodyForWeakness(resolvedTarget, Spells()); // (2026-12-30) none while that Threnody is on it
+            }
 
             return std::nullopt;
         };
@@ -2693,6 +2777,14 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     else if (action.select == G_SELECT::BEST_AOE_WEAKNESS)
                     {
                         if (auto spell_id = BestAoeAgainstWeakness(target))
+                        {
+                            executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
+                        }
+                    }
+                    else if (action.select == G_SELECT::THRENODY_MOB_WEAKNESS)
+                    {
+                        // (2026-12-30; not reached: ResolveMA already chose the Threnody; kept to the same choice for safety)
+                        if (auto spell_id = ThrenodyForWeakness(target, Spells()))
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
                         }
@@ -3333,6 +3425,52 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
         {
             namespace cs            = squad::condsubject;
             const auto     subject  = cs::SubjectOf(raw);
+            // XI: Forever Offline (2026-12-30, Discord Yurial: "Healer's MP below 35%") a party role as the subject: true when any
+            // living member of the owner's own party in this zone with that role (InRole: the role targets' roles) meets the
+            // condition, the owner included; nobody with the role = false. The rule's action stays on its own target.
+            if (const auto roleBit = cs::RoleBitOf(subject); roleBit != 0 && !cs::UnknownSubject(raw))
+            {
+                bool anyMeets = false;
+                ForOwnParty([&](CBattleEntity* PMember)
+                            {
+                                if (anyMeets || PMember == nullptr || PMember->isDead() || PMember->loc.zone != POwner->loc.zone || !InRole(PMember, roleBit))
+                                {
+                                    return;
+                                }
+
+                                PredicateGroup_t one(G_LOGIC::AND, { Predicate_t(static_cast<G_CONDITION>(cs::BaseOf(raw)), predicate.condition_arg) });
+                                anyMeets = CheckTrigger(PMember, gambit, predicateGroupIndex, one, dryRun);
+                            });
+                predicateResults.push_back(anyMeets);
+                continue;
+            }
+
+            // XI: Forever Offline (2026-12-31, the owner: "Kupipi: MP below 35% -> Convert") one named member as the subject:
+            // looked for each time among the owner's alliance (the owner included), by the player or by name as a skillchain
+            // partner is (squad_enemy_name.h). Nobody of that name, or the member dead or in another zone: false - the
+            // condition is never read on somebody else. Nothing is kept between ticks.
+            if (subject == cs::Subject::Member && !cs::UnknownSubject(raw))
+            {
+                const CBattleEntity* PNamed    = nullptr;
+                // (review) You(), not Master(): a character whose player is in another zone answers "itself" as its master,
+                // and "You: ..." would be read on the member. Then "you" is nobody and the condition is false
+                const auto*          PLeader   = You();
+                const uint32         wantedArg = predicate.subject_arg;
+                ForOwnAlliance([&](CBattleEntity* PMember)
+                               {
+                                   if (PNamed == nullptr && PMember != nullptr &&
+                                       squad::enemyname::IsNamedMember(wantedArg, PLeader != nullptr && PMember == PLeader, PMember->name, PMember->packetName))
+                                   {
+                                       PNamed = PMember;
+                                   }
+                               });
+
+                PredicateGroup_t one(G_LOGIC::AND, { Predicate_t(static_cast<G_CONDITION>(cs::BaseOf(raw)), predicate.condition_arg) });
+                predicateResults.push_back(PNamed != nullptr && !PNamed->isDead() && PNamed->loc.zone == POwner->loc.zone &&
+                                           CheckTrigger(PNamed, gambit, predicateGroupIndex, one, dryRun));
+                continue;
+            }
+
             CBattleEntity* PSubject = subject == cs::Subject::Self ? static_cast<CBattleEntity*>(POwner) : CombatEnemy();
             if (subject == cs::Subject::Pet)
             {
@@ -3873,7 +4011,8 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::SC_PARTNER_READY:
             {
                 // (Gambits-only plan, phase 2b) another party member is ready to close what this member opens now
-                predicateResults.push_back(PotentialCloserReady(POwner->GetBattleTarget(), ruleWeaponSkill(gambit)));
+                // (2026-12-30) the rule may name its partner (the argument: squad_enemy_name.h IsPartner); 0 = anyone, as before
+                predicateResults.push_back(PotentialCloserReady(POwner->GetBattleTarget(), ruleWeaponSkill(gambit), predicate.condition_arg));
                 continue;
             }
             case G_CONDITION::NOT_IN_MELEE_REACH:
@@ -5110,10 +5249,21 @@ auto CGambitsContainer::ReachesWithWeaponSkill(const CBattleEntity* target, cons
 // a weapon skill that reaches the enemy and a TP setting that closes (not an opener: OPENER / OPEN_AT_TP; AT_TP only once its own threshold is
 // reached). Its weapon skill must also form a skillchain with the one this member opens with: `opener`, or 0 = the opening
 // pick. Players (and bots) count when they have the TP: they choose their own weapon skills.
-auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const uint32 opener) const -> bool
+// (2026-12-30, Discord Yurial) `partner`: the one member a rule's condition names - the player ("you") or a squad mate by
+// name (squad_enemy_name.h IsPartner). Only that member is asked. A partner that is not in the alliance (dismissed, renamed,
+// a set shared by another player) names nobody: anyone counts, as with no partner.
+auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const uint32 opener, const uint32 partner) const -> bool
 {
     auto* PMaster = Master();
     if (PMaster == nullptr || target == nullptr)
+    {
+        return false;
+    }
+
+    // (2026-12-31, review) the partner is "you" and the player this member answers to is not found (another zone, zoning):
+    // nobody is asked. Master() is the member itself then, which the search below leaves out, so before this "you" fell back
+    // to anyone - a named partner who is away means "not ready", not "anyone" (only one who is not in the alliance at all does)
+    if (partner == squad::enemyname::PartnerYou && You() == nullptr)
     {
         return false;
     }
@@ -5135,6 +5285,20 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const 
 
     const std::list<xi::SkillchainType> resonance = propertiesOf(*opening);
 
+    // (2026-12-30) the member the rule names, looked for among everyone who could be asked; nullptr = anyone
+    const CBattleEntity* PNamed = nullptr;
+    if (partner != squad::enemyname::PartnerAnyone)
+    {
+        ForOwnAlliance([&](CBattleEntity* PMember)
+                       {
+                           if (PNamed == nullptr && PMember != nullptr && PMember != POwner &&
+                               squad::enemyname::IsPartner(partner, PMember == PMaster, PMember->name, PMember->packetName))
+                           {
+                               PNamed = PMember;
+                           }
+                       });
+    }
+
     bool ready = false;
     // XI: Forever Offline (alliances, 2026-12-13): any member of the alliance can close (design 6.1), not only the own party
     // clang-format off
@@ -5142,6 +5306,11 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target, const 
     {
         if (ready || PMember == nullptr || PMember == POwner || !PMember->isAlive() || PMember->loc.zone != POwner->loc.zone ||
             PMember->health.tp < 1000 || distance(PMember->loc.p, target->loc.p) > 20.0f)
+        {
+            return;
+        }
+
+        if (PNamed != nullptr && PMember != PNamed) // (2026-12-30) the rule names its partner: nobody else counts
         {
             return;
         }
@@ -6834,7 +7003,72 @@ auto CGambitsContainer::HoldGates() const -> uint32
 {
     namespace al        = squad::alliance;
     const auto* PTarget = POwner->GetBattleTarget();
-    return al::LiftedGates(POwner->GetLocalVar(al::VarGates), POwner->GetLocalVar(al::VarLift), PTarget != nullptr ? PTarget->id : 0);
+    uint32      gates   = al::LiftedGates(POwner->GetLocalVar(al::VarGates), POwner->GetLocalVar(al::VarLift), PTarget != nullptr ? PTarget->id : 0);
+    // (2026-12-30, Discord blitz; the owner) the plan row "Hold at hate": its damage waits while its hate is near the tank's
+    const uint32 holdHate = POwner->GetLocalVar(al::VarHoldHate);
+    if (holdHate == 0)
+    {
+        // (review) the row was turned off: forget the hold, or turning it on again starts held between the two limits
+        m_hateHeld = false;
+    }
+    else if (HateHoldNow(PTarget, holdHate))
+    {
+        gates |= al::Gate::HoldMelee | al::Gate::HoldMagic;
+    }
+
+    return gates;
+}
+
+// (2026-12-30) "Hold at hate" (squad_alliance.h HateHeld): is the owner's hate on the monster it fights near the tank's? Read at
+// most twice a second (HoldGates is asked several times a pass), and kept between reads: held from <on> %, free again below <off> %.
+auto CGambitsContainer::HateHoldNow(const CBattleEntity* PTarget, const uint32 holdHate) const -> bool
+{
+    namespace al        = squad::alliance;
+    const auto* PFought = dynamic_cast<const CMobEntity*>(PTarget);
+    if (PFought == nullptr || PFought->objtype != TYPE_MOB || PFought->isDead() || PFought->PEnmityContainer == nullptr)
+    {
+        m_hateHeld = false;
+        return false;
+    }
+
+    const auto now = timer::now();
+    if (m_hateHeldMob == PFought->id && now < m_hateHeldAt + std::chrono::milliseconds(500))
+    {
+        return m_hateHeld;
+    }
+
+    const bool before = m_hateHeldMob == PFought->id && m_hateHeld;
+    const auto tanks  = ActingMainTanks(PFought);
+    int64      mine   = 0;
+    int64      tank   = 0;
+    for (const auto& [id, entry] : *PFought->PEnmityContainer->GetEnmityList())
+    {
+        if (!entry.active)
+        {
+            continue;
+        }
+
+        const int64 enmity = static_cast<int64>(entry.CE) + entry.VE;
+        if (id == POwner->id)
+        {
+            mine = enmity;
+        }
+
+        for (const auto* PTank : tanks)
+        {
+            if (PTank->id == id)
+            {
+                tank = std::max(tank, enmity);
+            }
+        }
+    }
+
+    // (a tank is never held: whom "the tank" means now, and every other member of the tanks order, the off tanks)
+    const bool selfIsTank = std::ranges::find(tanks, static_cast<const CBattleEntity*>(POwner)) != tanks.end() || POwner->GetLocalVar(al::VarTank) != 0;
+    m_hateHeld            = al::HateHeld(before, selfIsTank, !tanks.empty(), mine, tank, al::HoldHateOn(holdHate), al::HoldHateOff(holdHate));
+    m_hateHeldMob         = PFought->id;
+    m_hateHeldAt          = now;
+    return m_hateHeld;
 }
 
 auto CGambitsContainer::ReadAlly() const -> AllyState
@@ -7715,7 +7949,7 @@ auto CGambitsContainer::TurnReady(const squad::alliance::Turn turn, const CBattl
 
     // (a member that rests, or one that is not in the fight for a turn on a monster, does not act on it: the next one must
     // not wait for it)
-    const bool onMonster = turn == al::Turn::Stun || turn == al::Turn::Sleep;
+    const bool onMonster = turn == al::Turn::Stun || turn == al::Turn::Sleep || turn == al::Turn::Dispel;
     if (POwner->animation == xi::Animation::Healing || (onMonster && !POwner->PAI->IsEngaged()))
     {
         return false;

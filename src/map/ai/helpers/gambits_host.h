@@ -68,6 +68,13 @@ public:
     virtual auto ScriptHolds(uint32 bit) -> bool = 0;
     // the real player this owner answers to: a trust's master; for a character, the real player of its party (or itself)
     virtual auto Master() const -> CCharEntity* = 0;
+    // XI: Forever Offline (2026-12-31, review) the player a rule means by "you" (a condition about You, the skillchain partner
+    // You): Master(), except that a character whose player is not found now (another zone, zoning) gives nullptr here -
+    // its Master() gives the character itself then. The player's own character gives itself.
+    virtual auto You() const -> CCharEntity*
+    {
+        return Master();
+    }
     // the spells the owner can cast now (a mob spell list; for a character, the spells it learned and may cast at its level)
     virtual auto Spells() -> CMobSpellContainer* = 0;
     // the ability's recast is running (by ability id, as the engine names abilities)

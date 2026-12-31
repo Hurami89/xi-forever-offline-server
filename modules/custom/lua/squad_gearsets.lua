@@ -21,6 +21,25 @@ G.NAME_MAX = 16     -- letters in a name
 G.SLOTS = { 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }
 G.WEAPON_SLOTS = { [0] = true, [1] = true, [2] = true }
 
+-- (2026-12-31, Discord squad-suggestions) "Use the matching elemental staff", a yes or no per set. It is kept WITH the
+-- set's pieces, in the one slot a set never holds (ammunition, 3), as a mark that is no item: the map server keeps and
+-- gives back any slot 0-15 (squad_gearsets.h), so no table and no C++ changes. A set saved before this has no mark: off.
+-- A server from before this drops the mark when it reads (slot 3 is not a set's) and when it next saves that set: off.
+G.STAFF_SLOT = 3
+G.STAFF_MARK = 65535
+-- the staves by the spell's element (xi.element): the better one first. All level 51, all jobs, two-handed
+-- (sql/item_equipment.sql, item_weapon.sql)
+G.STAVES = {
+    [1] = { 17546, 17545 }, -- fire: Vulcan's Staff, Fire Staff
+    [2] = { 17548, 17547 }, -- ice: Aquilo's Staff, Ice Staff
+    [3] = { 17550, 17549 }, -- wind: Auster's Staff, Wind Staff
+    [4] = { 17552, 17551 }, -- earth: Terra's Staff, Earth Staff
+    [5] = { 17554, 17553 }, -- thunder: Jupiter's Staff, Thunder Staff
+    [6] = { 17556, 17555 }, -- water: Neptune's Staff, Water Staff
+    [7] = { 17558, 17557 }, -- light: Apollo's Staff, Light Staff
+    [8] = { 17560, 17559 }, -- dark: Pluto's Staff, Dark Staff
+}
+
 local allowed = {}
 for _, slot in ipairs(G.SLOTS) do
     allowed[slot] = true
@@ -62,15 +81,17 @@ local function load(owner, job)
     for no, set in pairs(sets) do
         no = tonumber(no)
         if no and no >= 1 and no <= G.MAX and type(set) == 'table' then
-            local items = {}
+            local items, staff = {}, false
             for slot, id in pairs(type(set.items) == 'table' and set.items or {}) do
                 slot, id = tonumber(slot), tonumber(id)
                 if slot and allowed[slot] and id and id > 0 then
                     items[slot] = id
+                elseif slot == G.STAFF_SLOT and id == G.STAFF_MARK then
+                    staff = true
                 end
             end
 
-            clean[no] = { name = tostring(set.name or ''), items = items }
+            clean[no] = { name = tostring(set.name or ''), items = items, staff = staff }
         end
     end
 
@@ -96,7 +117,7 @@ function G.list(owner, job)
 
     local out = {}
     for no, set in pairs(sets) do
-        out[#out + 1] = { no = no, name = set.name, items = set.items }
+        out[#out + 1] = { no = no, name = set.name, items = set.items, staff = set.staff == true }
     end
 
     table.sort(out, function(a, b) return a.no < b.no end)
@@ -153,13 +174,22 @@ local function cleanItems(items)
     return out
 end
 
-local function write(owner, job, no, name, items)
+-- staff: the set's "Use the matching elemental staff" (G.STAFF_SLOT): written with the pieces, as the mark
+local function write(owner, job, no, name, items, staff)
     local save = fn('SaveSquadGearSet')
     if save == nil then
         return false, 'this server does not keep gear sets yet'
     end
 
-    local ok, done = pcall(save, idOf(owner), job, no, name, items)
+    local rows = items
+    if staff == true then
+        rows = { [G.STAFF_SLOT] = G.STAFF_MARK }
+        for slot, id in pairs(items) do
+            rows[slot] = id
+        end
+    end
+
+    local ok, done = pcall(save, idOf(owner), job, no, name, rows)
     G.forget(owner, job)
     if not ok or not done then
         return false, 'the set could not be saved'
@@ -168,8 +198,9 @@ local function write(owner, job, no, name, items)
     return true
 end
 
--- a new set, or one that is there already (by its name) with new pieces. -> the set { no, name, items } | nil, why
-function G.save(owner, job, name, items)
+-- a new set, or one that is there already (by its name) with new pieces. -> the set { no, name, items, staff } | nil, why
+-- staff: true or false; nil keeps what the set has (a new set: off)
+function G.save(owner, job, name, items, staff)
     local clean, why = G.cleanName(name)
     if clean == nil then
         return nil, why
@@ -184,8 +215,13 @@ function G.save(owner, job, name, items)
     for n, set in pairs(sets) do
         if key(set.name) == key(clean) then
             no, clean = n, set.name -- (its name stays as it was written)
+            if staff == nil then
+                staff = set.staff
+            end
         end
     end
+
+    staff = staff == true
 
     if no == nil then
         for n = 1, G.MAX do
@@ -201,12 +237,32 @@ function G.save(owner, job, name, items)
     end
 
     local pieces = cleanItems(items)
-    local ok, whyW = write(owner, job, no, clean, pieces)
+    local ok, whyW = write(owner, job, no, clean, pieces, staff)
     if not ok then
         return nil, whyW
     end
 
-    return { no = no, name = clean, items = pieces }
+    return { no = no, name = clean, items = pieces, staff = staff }
+end
+
+-- "Use the matching elemental staff" of a set, on or off. -> the set | nil, why
+function G.setStaff(owner, job, name, on)
+    local set = G.find(owner, job, name)
+    if set == nil then
+        return nil, 'there is no gear set of that name for this job'
+    end
+
+    local ok, why = write(owner, job, set.no, set.name, set.items, on == true)
+    if not ok then
+        return nil, why
+    end
+
+    return { no = set.no, name = set.name, items = set.items, staff = on == true }
+end
+
+-- the staves of a spell's element, the better one first: { hq, nq } | nil (no element, or none of the eight)
+function G.stavesFor(element)
+    return G.STAVES[tonumber(element) or 0]
 end
 
 -- one slot of a set: an item, or 0 = "no change" there. -> the set | nil, why
@@ -227,12 +283,12 @@ function G.setPiece(owner, job, name, slot, itemId)
     end
 
     items[slot] = itemId > 0 and itemId or nil
-    local ok, why = write(owner, job, set.no, set.name, items)
+    local ok, why = write(owner, job, set.no, set.name, items, set.staff)
     if not ok then
         return nil, why
     end
 
-    return { no = set.no, name = set.name, items = items }
+    return { no = set.no, name = set.name, items = items, staff = set.staff == true }
 end
 
 -- -> the set under its new name | nil, why. (The Rule Sets that name it are the caller's to change.)
@@ -252,12 +308,12 @@ function G.rename(owner, job, name, newName)
         return nil, string.format('there is a gear set "%s" for this job already', other.name)
     end
 
-    local ok, whyW = write(owner, job, set.no, clean, set.items)
+    local ok, whyW = write(owner, job, set.no, clean, set.items, set.staff)
     if not ok then
         return nil, whyW
     end
 
-    return { no = set.no, name = clean, items = set.items }
+    return { no = set.no, name = clean, items = set.items, staff = set.staff == true }
 end
 
 -- -> the copy | nil, why
@@ -274,7 +330,7 @@ function G.copy(owner, job, name, newName)
         return nil, string.format('there is a gear set "%s" for this job already', clean)
     end
 
-    return G.save(owner, job, clean, set.items)
+    return G.save(owner, job, clean, set.items, set.staff == true)
 end
 
 -- -> true | false, why

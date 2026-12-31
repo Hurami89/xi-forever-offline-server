@@ -748,6 +748,10 @@ local function subjectOf(kind, who, ctx)
         return kind, ctx.self, true
     elseif subject == 2 then
         return kind, ctx.mob, true
+    elseif subject == 10 then
+        -- (2026-12-31) one named member of the squad (squad_cond_subject.h Member): only the engine looks that member up.
+        -- Here nobody is found, so the condition is false; it is never read on the rule's own target instead
+        return kind, nil, true
     end
 
     return kind, who, true
@@ -2031,7 +2035,7 @@ end
 -- (unified AI, roadmap M4; B10: a bot puller with a fishing rod stared at its monster, and none pulled with Provoke or a
 -- spell) a bot camp puller opens on its monster as a squad mate puller does (trust_controller.cpp campPullSpell /
 -- hasRangedWeapon / the opener): the opener you chose for it (SQUAD_PULLOPEN_<bot id>: 0 Auto, 1 Ranged, 2 Spell,
--- 3 Provoke; SQUAD_PULLSPELL_<bot id> = a spell), else a pull spell it can cast, else a shot from a real ranged weapon (a bow
+-- 3 Provoke, 4 Pet (2026-12-30, squad_pet_pull.lua); SQUAD_PULLSPELL_<bot id> = a spell), else a pull spell it can cast, else a shot from a real ranged weapon (a bow
 -- or gun with its ammo, or a throwing weapon), at most 3 shots at one monster. What it cannot do falls back to Auto.
 -- p is the pull's own state (bots.lua campPullTurn). True while it opened (or waits for its try) from where it stands;
 -- false: it walks in and swings, as before.
@@ -2127,6 +2131,17 @@ function P.pullOpen(bot, leader, mob, p)
     end
 
     local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. settingsId(bot, leader))
+    -- (2026-12-30, Discord squad-suggestions) 4 Pet: a Summoner, Beastmaster or Puppetmaster sends its pet and waits for the
+    -- monster to turn on it (squad_pet_pull.lua). nil: no pet opener for this pull (another job, no pet, it failed): as Auto
+    if choice == 4 then
+        local okP, held = pcall(function()
+            return require('modules/custom/lua/squad_pet_pull').open(bot, mob, p, away, t)
+        end)
+        if okP and held ~= nil then
+            return held
+        end
+    end
+
     local spell, shoot = pullSpell(bot, leader), canShoot(bot) and BotShoot ~= nil
     local useProvoke = choice == 3 and provokeReady(bot) and (p.provokes or 0) < 3 -- (refused each time: as Auto)
     local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3
@@ -2177,6 +2192,22 @@ function P.pullOpen(bot, leader, mob, p)
 
     p.tryAt = t + PULL_TRY_S
     return true
+end
+
+-- (2026-12-30) the Pet opener's two questions of bots.lua campPullTurn (squad_pet_pull.lua): is the monster on the puller's
+-- own pet (its pull, not somebody else's), and the pet is called back on the way home
+function P.petPullHolds(bot, mob, p)
+    local ok, mine = pcall(function()
+        return require('modules/custom/lua/squad_pet_pull').holds(bot, mob, p)
+    end)
+
+    return ok and mine == true
+end
+
+function P.petPullBack(bot, p, t)
+    pcall(function()
+        require('modules/custom/lua/squad_pet_pull').back(bot, p, t)
+    end)
 end
 
 -- for the tests

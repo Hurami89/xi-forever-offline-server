@@ -3461,7 +3461,8 @@ local function campPullTurn(bot, st, leader, c)
     -- Do not restart it around the camp's pause or the party's readiness checks.
     if p and c.state == 'idle' and c.targetEnt == nil then
         local mob = GetMobByID(p.mob)
-        if mob and mob:isAlive() and mob:isEngaged() and mob:getTarget() and mob:getTarget():getID() == id then
+        if mob and mob:isAlive() and mob:isEngaged() and mob:getTarget() and (mob:getTarget():getID() == id or
+            ((p.petSent ~= nil or p.petWas) and partyPlay and partyPlay.petPullHolds and partyPlay.petPullHolds(bot, mob, p))) then -- (2026-12-30: or on its pet, a Pet opener)
             -- Its attacker is still following. Keep the identity with the
             -- resumed pull so forward marks wait for arrival at the camp.
             c.targetEnt = mob
@@ -3561,7 +3562,9 @@ local function campPullTurn(bot, st, leader, c)
 
     if p.phase == 'go' then
         if
-            mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id)
+            mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id) and
+            -- (2026-12-30, Pet opener) on the pet it sent: that is this pull, it turns for home below (squad_pet_pull.lua)
+            not ((p.petSent ~= nil or p.petWas) and partyPlay and partyPlay.petPullHolds and partyPlay.petPullHolds(bot, mob, p))
         then
             -- A rival reached it first. A pending attack still makes campNextPull
             -- wait. Keep the attack if our own party drew hate or holds the claim.
@@ -3652,6 +3655,11 @@ local function campPullTurn(bot, st, leader, c)
         if p.phase ~= 'back' then
             return true
         end
+    end
+
+    -- (2026-12-30, Pet opener) its pet comes home with it, the monster after the pet (squad_pet_pull.lua)
+    if (p.petSent ~= nil or p.petWas) and partyPlay and partyPlay.petPullBack then
+        partyPlay.petPullBack(bot, p, t)
     end
 
     -- back to camp with it on its tail (or too hurt: it drops the pull and runs)
@@ -4410,6 +4418,13 @@ think = function(bot, token)
         return
     end
 
+    -- (2026-12-30, the owner: "Run from area spells") a monster it fights casts a wide area spell (Meteor): it runs out of
+    -- its reach, the tank too, and comes back when the cast is over. Its whole turn (squad_dodge.lua)
+    if leader and xi.bots.dodge ~= nil and xi.bots.dodge(bot, st, leader) then
+        schedule(bot, token)
+        return
+    end
+
     -- (alliances) a member that kites a monster along its route, or walks one to a mark: its whole turn (alliance_marks.lua)
     if st.markRun and xi.alliance.marks.run(bot, st, leader) then
         schedule(bot, token)
@@ -4642,6 +4657,8 @@ think = function(bot, token)
                     -- (alliances) a position call placed it: away, at the side, in front, spread (alliance_marks.lua)
                 elseif xi.bots.campTankTurn(bot, st, camp, target) then
                     -- (2026-12-16, the owner) the camp's tank brings its monster back to the middle of the camp
+                elseif xi.bots.campFace ~= nil and xi.bots.campFace(bot, st, leader, camp, target) then
+                    -- (2026-12-30, the owner) Camp "Tank turns the monster away": it walks to the far side of it (squad_camp_face.lua)
                 elseif
                     bot:getLocalVar('SQUAD_POSITION') == 3 and
                     bot:getGambitsEnabled() and

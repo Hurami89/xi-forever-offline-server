@@ -52,6 +52,61 @@ TEST_CASE("squad enemy name: the number the server's Lua makes (R.nameHash, test
     REQUIRE(en::HashName("HUNDRED_FISTS") < en::HashModulus);
 }
 
+TEST_CASE("squad enemy name: the skillchain partner a rule names (2026-12-30)", "[squad][gambits]")
+{
+    const auto volker = en::HashName("VOLKER");
+    REQUIRE(en::PartnerAnyone == 0);
+    REQUIRE(en::PartnerYou == 1);
+    REQUIRE(volker > en::PartnerYou);
+    REQUIRE(en::HashName("YOU") > en::PartnerYou);
+    // anyone: every member; you: only the player the member answers to
+    REQUIRE(en::IsPartner(en::PartnerAnyone, false, "Volker", ""));
+    REQUIRE(en::IsPartner(en::PartnerYou, true, "Wildthing", ""));
+    REQUIRE_FALSE(en::IsPartner(en::PartnerYou, false, "Volker", ""));
+    // a name: the member's own name or the one players see, however it is written
+    REQUIRE(en::IsPartner(volker, false, "Volker", ""));
+    REQUIRE(en::IsPartner(volker, false, "trust_17", "Volker"));
+    REQUIRE_FALSE(en::IsPartner(volker, false, "Volker", "Bob")); // (a mate named Bob on the Volker template is not Volker)
+    REQUIRE_FALSE(en::IsPartner(volker, true, "Wildthing", ""));
+    REQUIRE_FALSE(en::IsPartner(volker, false, "Volkers", ""));
+}
+
+TEST_CASE("squad enemy name: the named member a condition is about (2026-12-31)", "[squad][gambits]")
+{
+    const auto kupipi = en::HashName("KUPIPI");
+    REQUIRE(kupipi > en::PartnerYou);
+    // no name names nobody (a partner's 0 means anyone; a condition about one member is never read on somebody else)
+    REQUIRE_FALSE(en::IsNamedMember(0, false, "Kupipi", ""));
+    REQUIRE_FALSE(en::IsNamedMember(0, true, "Wildthing", ""));
+    // you: only the player the member answers to
+    REQUIRE(en::IsNamedMember(en::PartnerYou, true, "Wildthing", ""));
+    REQUIRE_FALSE(en::IsNamedMember(en::PartnerYou, false, "Kupipi", ""));
+    REQUIRE_FALSE(en::IsNamedMember(en::PartnerYou, false, "You", ""));
+    // a name: a character by its own name, a called squad mate (a trust) by its packet name
+    REQUIRE(en::IsNamedMember(kupipi, false, "Kupipi", ""));
+    REQUIRE(en::IsNamedMember(kupipi, false, "trust_12", "Kupipi"));
+    REQUIRE_FALSE(en::IsNamedMember(kupipi, true, "Wildthing", ""));
+    REQUIRE_FALSE(en::IsNamedMember(kupipi, false, "Kupipo", ""));
+    // two mates of one job share the template's name: only the packet name decides
+    REQUIRE(en::IsNamedMember(en::HashName("BOB"), false, "Kupipi", "Bob"));
+    REQUIRE_FALSE(en::IsNamedMember(kupipi, false, "Kupipi", "Bob"));
+    REQUIRE_FALSE(en::IsNamedMember(en::HashName("BOB"), false, "Kupipi", "Kupipi"));
+}
+
+TEST_CASE("squad enemy name: who you is for a member that is a character (2026-12-31)", "[squad][gambits]")
+{
+    // the player it answers to is found: that player, whatever the ids
+    REQUIRE(en::WhoIsYou(true, 21, 34) == en::YouIs::Player);
+    REQUIRE(en::WhoIsYou(true, 0, 34) == en::YouIs::Player);
+    // it answers to nobody (the player's own character): itself
+    REQUIRE(en::WhoIsYou(false, 0, 34) == en::YouIs::Self);
+    REQUIRE(en::WhoIsYou(false, 34, 34) == en::YouIs::Self);
+    // it answers to a player who is not there now (another zone, zoning): nobody, never the member itself
+    REQUIRE(en::WhoIsYou(false, 21, 34) == en::YouIs::Nobody);
+    // and with nobody as "you", a condition about You matches no member, the owner included
+    REQUIRE_FALSE(en::IsNamedMember(en::PartnerYou, false, "Kupipi", ""));
+}
+
 TEST_CASE("squad enemy name: enmity in percent of the highest", "[squad][gambits]")
 {
     REQUIRE(en::HatePercent(8500, 10000) == 85);
