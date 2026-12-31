@@ -77,7 +77,7 @@ check(not squad:find('== 0 then\n%s*[%w:]+setMobMod%(xi%.mobMod%.TRUST_DISTANCE,
 check(has(space, 'S.cure   = 23'), 'healer cure-reach step-in follows the new reach (23)')
 
 -- D7 ------------------------------------------------------------------------------------------------------------------
-check(has(auraC, 'const float allyRange  = squadIndi ? std::max(aura_range, gambits::reach::SquadAreaRadius) : aura_range;'), 'D7: 20-yalm party aura')
+check(has(auraC, 'const float allyRange  = squadAura ? std::max(aura_range, gambits::reach::SquadAreaRadius) : aura_range;'), 'D7: 20-yalm party aura')
 check(has(auraC, 'distance(m_POwner->loc.p, PMember->loc.p) <= allyRange + PMember->modelHitboxSize'), 'D7: used for the party')
 check(has(auraC, 'distance(m_POwner->loc.p, PTarget->loc.p) <= aura_range + PTarget->modelHitboxSize'), 'D7: the enemy aura keeps 6')
 

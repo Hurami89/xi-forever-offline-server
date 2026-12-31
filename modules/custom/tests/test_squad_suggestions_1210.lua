@@ -181,7 +181,7 @@ do
     local a = assert(S:find('S.CAMP_REST_KEEP_MPP = 25', 1, true))
     local b = assert(S:find('\nend\n', S:find('function S.campRestMpLow', a, true), true))
     local avatar, between, byRules = true, 0, false
-    local Sx = { getSettings = function() return { between = between } end }
+    local Sx = { settingsNow = function() return { between = between } end }
     assert(load('local S, currentAvatar, petByRules = ...\n' .. S:sub(a, b + 4), '=campRestMpLow'))(Sx,
         function() return avatar end, function() return byRules end)
     local function smn(mp) return { getMaxMP = function() return 190 end, getMP = function() return mp end, getLocalVar = function() return 1 end } end
