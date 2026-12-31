@@ -211,7 +211,10 @@ do
     check(holds(ai.c.MAIN_JOB_IN, { 'PLD', 'NIN' }, member(xi.objType.PC, 13, 8)) and not holds(ai.c.MAIN_JOB_IN, { 'PLD', 'DRK' }, member(xi.objType.PC, 13, 8)), 'the main job')
     check(holds(ai.c.SUB_JOB_IN, { 'DRK' }, member(xi.objType.TRUST, 13, 8)) and not holds(ai.c.SUB_JOB_IN, { 'NIN' }, member(xi.objType.TRUST, 13, 8)), 'the support job')
     check(not holds(ai.c.SUB_JOB_IN, ALL, member(xi.objType.PC, 13, 0)), 'no support job: false')
-    check(not holds(ai.c.MAIN_JOB_IN, ALL, member(-1, 13, 8)), 'a monster: false')
+    for _, kind in ipairs({ 'MOB', 'PET', 'NPC' }) do
+        xi.objType[kind] = xi.objType[kind] or -#kind - string.byte(kind)
+        check(not holds(ai.c.MAIN_JOB_IN, ALL, member(xi.objType[kind], 13, 8)), 'a monster, a pet and an NPC: false')
+    end
 end
 
 realPrint(string.format('%d checks passed, %d failed', passed, failed))

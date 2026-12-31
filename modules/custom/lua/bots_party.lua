@@ -833,7 +833,8 @@ local function one(c, who, ctx)
         return foe ~= nil and foe.getEcosystem ~= nil and foe:getEcosystem() ~= value
     elseif C.MAIN_JOB_IN ~= nil and (kind == C.MAIN_JOB_IN or kind == C.SUB_JOB_IN) then
         -- (2026-12-31, Discord blitz) one of the ticked jobs (a bit per job id); players and squad mates only, as in the engine
-        local member = xi.objType ~= nil and (who:getObjType() == xi.objType.PC or who:getObjType() == xi.objType.TRUST)
+        local obj = who:getObjType()
+        local member = xi.objType ~= nil and obj ~= xi.objType.MOB and obj ~= xi.objType.PET and obj ~= xi.objType.NPC
         local job = member and (kind == C.MAIN_JOB_IN and who:getMainJob() or who:getSubJob()) or 0
         return (job or 0) > 0 and math.floor(value / 2 ^ job) % 2 == 1
     elseif C.WAKE ~= nil and kind == C.WAKE then
