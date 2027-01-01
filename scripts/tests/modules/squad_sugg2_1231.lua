@@ -8,6 +8,11 @@
 local spells = xi.magic.spell
 
 describe('Squad area sleep takes the add that covers the most', function()
+    -- (the engine keeps an area sleep off the fight only with Alliances on)
+    if not xi.squad or not xi.squad.alliancesOn() then
+        return
+    end
+
     -- Other West Ronfaure monsters for each case (index), so an earlier claim is not in the way (as squad_mixed_sleep.lua)
     local spawns = { 17186822, 17186842, 17186862, 17186847, 17186867 }
     local index = -1

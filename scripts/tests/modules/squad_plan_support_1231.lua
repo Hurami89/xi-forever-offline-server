@@ -5,6 +5,11 @@
 -- Use an isolated test database with SQUAD_ALLIANCES enabled. Run: xi_test --file squad_plan_support_1231
 -----------------------------------
 describe('Squad rules that ask the plan', function()
+    -- (a plan is a part of Alliances: with them off the engine reads none)
+    if not xi.squad or not xi.squad.alliancesOn() then
+        return
+    end
+
     local slot = 0
     local player, healer
 

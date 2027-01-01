@@ -15,6 +15,11 @@
 -- alliance var at all and the test says so. The clock is the real one (the engine reads the hate twice a second by the
 -- program's clock). Helpers: modules/custom/tests/lib_squad_fight.lua. Run: xi_test --file squad_v2_hold_hate
 -----------------------------------
+-- (minutes of real fighting: only when asked for, XI_TEST_DISPOSABLE_ALLIANCE=1)
+if os.getenv('XI_TEST_DISPOSABLE_ALLIANCE') ~= '1' or not xi.squad or not xi.squad.alliancesOn() then
+    return
+end
+
 local F = require('modules/custom/tests/lib_squad_fight')
 
 local SWORD  = { xi.item.MYTHRIL_SWORD, xi.slot.MAIN }

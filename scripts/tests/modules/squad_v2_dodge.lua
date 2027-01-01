@@ -20,6 +20,11 @@
 -- the walking it would have in 8 real seconds at its real speed. Nothing else is changed; the story says the numbers.
 -- Helpers: modules/custom/tests/lib_squad_fight.lua. Run: xi_test --file squad_v2_dodge
 -----------------------------------
+-- (minutes of real fighting: only when asked for, XI_TEST_DISPOSABLE_ALLIANCE=1)
+if os.getenv('XI_TEST_DISPOSABLE_ALLIANCE') ~= '1' then
+    return
+end
+
 local F = require('modules/custom/tests/lib_squad_fight')
 
 local METEOR    = xi.magic.spell.METEOR

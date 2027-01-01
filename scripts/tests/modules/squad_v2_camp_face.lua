@@ -12,6 +12,11 @@
 -- monster follows the tank only when the tank leaves its reach, and the tank's walk stays at its fighting distance.
 -- Helpers: modules/custom/tests/lib_squad_fight.lua. Run: xi_test --file squad_v2_camp_face
 -----------------------------------
+-- (minutes of real fighting: only when asked for, XI_TEST_DISPOSABLE_ALLIANCE=1)
+if os.getenv('XI_TEST_DISPOSABLE_ALLIANCE') ~= '1' then
+    return
+end
+
 local F = require('modules/custom/tests/lib_squad_fight')
 
 local SWORD  = { xi.item.MYTHRIL_SWORD, xi.slot.MAIN }
