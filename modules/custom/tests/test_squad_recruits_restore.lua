@@ -288,6 +288,7 @@ for id, e in pairs(st) do if e.mate == 31 then st[id], bots[id] = nil, nil end e
 -- 3. The limit of squadmates never stands in the way of a character that serves again
 -----------------------------------
 local q = newPlayer(24, 'Full')
+R.MAX_OWNED = 18 -- (this section fills a squad of 18)
 for i = 1, R.MAX_OWNED do
     local id = 16001000 + i
     bots[id] = { name = 'Mate' .. string.char(96 + i) }

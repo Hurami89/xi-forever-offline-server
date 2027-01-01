@@ -147,7 +147,12 @@ end
 check(src:find('slot >= 1 and slot <= MAX_SLOTS and findMate(squad, slot)', 1, true) ~= nil, '!squad order takes slots up to MAX_SLOTS')
 check(src:find("arg5 or '', arg6 or ''", 1, true) ~= nil, '!squad order reads every word')
 check(src:find("(wide and (table.concat(orderSlots, ',') .. ',')", 1, true) ~= nil, 'the menu line has commas once a slot is 10-18')
-check(src:find('local MAX_SLOTS = 18', 1, true) ~= nil, 'MAX_SLOTS is 18')
+check(src:find('local MAX_SLOTS = 36', 1, true) ~= nil, 'MAX_SLOTS is 36')
+do
+    local all = {}
+    for slot = 1, 36 do all[slot] = slot end
+    check(#('!squad order ' .. table.concat(all, ',')) <= 118, 'the order of a full squad fits one chat line')
+end
 check(not src:find("setCharVar('SQUAD_ORDER', tonumber(code))", 1, true), 'no digit-only save left')
 
 print(string.format('test_squad_order: %d passed, %d failed', passed, failed))

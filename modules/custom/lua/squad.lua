@@ -29,7 +29,7 @@ end
 -- The launcher's New mate uses the same number (MAX_SLOTS in launcher_squad.py): change both together.
 -- (2026-12-11, Squadmates V2: every recruit has a squad row) 18, was 9. The "call all" order is squad_mate.call_order
 -- (one digit per slot could not hold 10-18) and a mate's second XITrove bag is 100 + its slot (was 10 + slot).
-local MAX_SLOTS = 18        -- squad mates you can keep (2026-11-29: 9, was 7; Dugahst)
+local MAX_SLOTS = 36        -- squad mates you can keep (2027-01-01: 36, was 18; the whole order still fits one chat line)
 local MAX_ACTIVE = 5        -- a party holds 6 including you
 local MAX_LEVEL = 75        -- 75-era server
 local SUB_UNLOCK_LEVEL = 18 -- sub job unlocks at main level 18, like retail

@@ -182,6 +182,8 @@ check(calls == 3 and #R.of(41) == 1, 'unknown commit reloads link before next at
 local roster, made = {}, 0
 db, bots, vars = {}, {}, { SQUAD_BODYMODE = 1 }
 R.forgetState()
+check(R.MAX_OWNED == 36, 'the limit is 36')
+R.MAX_OWNED = 18 -- (this roster has 18 names)
 for i = 1, R.MAX_OWNED do
     local mate = { id = 200 + i, slot = i, name = 'Mira' .. string.char(96 + i), race = 1, face = 1,
         mjob = 1, sjob = 2, nation = 0, jobs = { [1] = { level = i + 1, exp = 20 * i } } }
