@@ -87,7 +87,7 @@ local function perkWorld(name)
 end
 
 R.STATE_PATH   = R.STATE_PATH or 'modules/custom/lua/squad_recruits_state.lua'
-R.MAX_OWNED    = 18  -- recruits one character may have (your party still has six places); 9 until 2026-12-10, the owner: "we're upping it to 18"
+R.MAX_OWNED    = 36  -- recruits one character may have, the same number as MAX_SLOTS in squad.lua (your party still has six places); 18 until 2027-01-01
 R.TICK_EVERY   = 5   -- seconds between passes
 R.TICK_BUSY    = 1   -- ... while a recruit is on its way in or out (2 until step 5b: design 9.1, a call in under 3 seconds)
 R.OWNER_GONE_S = 60  -- its owner is not in the world this long: it logs out (a zone change is much shorter)

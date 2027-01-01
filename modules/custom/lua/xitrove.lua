@@ -1037,7 +1037,7 @@ X.recruitOf = recruitOf
 
 -- the bag word of a request: 0 (the trove), or the id of the mate in that slot, nil = no such mate.
 --   -> mate id, nil, its name, the slot, the recruit character's id (nil: the mate's squad bag)
--- 101-118 are the squad bag of the mate in slot 1-18 (its recruit's overflow); 19-100 are no bag.
+-- 101-136 are the squad bag of the mate in slot 1-36 (its recruit's overflow); 37-100 are no bag.
 -- (2026-12-18) 200 is the account's craft storage (see "Craft storage" below), for brows, bitem, bput and btake.
 X.CRAFT    = 200
 X.CRAFT_ID = 4294967295 -- xitrove.cpp CraftMate

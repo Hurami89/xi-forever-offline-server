@@ -1869,7 +1869,8 @@ H.fillRandomSquad = function(player)
     local made = 0
     -- (2026-12-11) squads hold 18 now; (2026-12-14, Hurami: "fill all 18 slots") the random squad fills every one of
     -- them. A recruit needs a free slot for its card: release a mate to make room.
-    for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 18 do
+    -- (2027-01-01) a squad can hold more than 18 now: the random squad stays at 18.
+    for slot = 1, math.min((xi.squad and xi.squad.MAX_SLOTS) or 18, 18) do
         if not taken[slot] then
             local model = H.rollMateRace(player, { id = -1 })
             local name = newMateName(used, model)
