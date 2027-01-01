@@ -2534,8 +2534,8 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
     if
         type(f) ~= 'function' or
         (not fallen and ((place == nil and not back and leader:isEngaged()) or not willing)) or
-        leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() or
-        bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() -- ("stop" in party chat: partyOrder)
+        leader:getLocalVar('SQUAD_FIGHT_ON_HOLD') > (GetSimulationTime or os.time)() or
+        bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > (GetSimulationTime or os.time)() -- ("stop" in party chat: partyOrder)
     then
         return nil
     end
@@ -5527,7 +5527,7 @@ xi.bots.onTick = function()
 
     -- (alliances) and its members: each in the party it is lined up for (alliance_form.lua; nothing without an alliance)
     if xi.alliance and type(xi.alliance.form) == 'table' then
-        xi.alliance.form.tick(os.time())
+        xi.alliance.form.tick((GetSimulationTime or os.time)())
     end
 
     -- (2026-12-19) the bots of each player's party, kept over a log out (bots_party_keep.lua). After the alliance's pass:
@@ -8647,7 +8647,7 @@ xi.bots.partyOrder = function(player, text)
                 end
 
                 if not xi.bots.stopMember(player, member, st) then
-                    member:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30) -- (2026-12-12: as !squad stop, or "Defend the party" sends it back)
+                    member:setLocalVar('SQUAD_FIGHT_ON_HOLD', (GetSimulationTime or os.time)() + 30) -- (2026-12-12: as !squad stop, or "Defend the party" sends it back)
                 end
             elseif word == 'attack' then
                 local t = read.foe

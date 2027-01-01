@@ -135,6 +135,12 @@ void MapNetworking::handle_incoming_packet(ByteSpan buffer, const IPP& ipp)
 {
     TracyZoneScoped;
 
+    // This is the main-thread ingress, before login, rebinding, and packet dispatch.
+    if (scheduler_.isSimulationBlocked())
+    {
+        return;
+    }
+
     // find player session. May be null if there is a pending session for that char id
     MapSession* PSession = mapSessions_.getSessionByIPP(ipp);
 

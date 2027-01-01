@@ -45,8 +45,8 @@ describe('Squad models across parties', function()
         xi.recruits.forgetState()
     end)
 
-    local function create(slot)
-        local name = 'Sample' .. string.char(97 + slot, 97 + owner:getID() % 26)
+    local function create(slot, prefix)
+        local name = string.format('%s%s', prefix, string.char(97 + slot, 97 + owner:getID() % 26))
         local job = xi.job.WAR
         local mate = SaveSquadMate(owner:getID(), slot, { name = name, race = xi.race.HUME_M, face = 0, mjob = job })
         assert(mate and mate > 0, 'missing card at ' .. slot)
@@ -103,10 +103,10 @@ describe('Squad models across parties', function()
         checkPackets(expected)
     end
 
-    it('sends the owner both manual and rolled models beyond the first five', function()
+    local function buildAlliance(prefix)
         assert(#GetSquad(owner:getID()) == 0, 'use a fresh test world')
         for i = 1, 17 do
-            create(i)
+            create(i, prefix)
         end
 
         for i = 1, 5 do
@@ -123,6 +123,10 @@ describe('Squad models across parties', function()
         end
 
         assert(owner:getPartySize() == 6 and owner:getAllianceSize() == 18)
+    end
+
+    it('sends the owner both manual and rolled models beyond the first five', function()
+        buildAlliance('Sample')
         xi.test.world:skipTime(2)
         local manual = {}
         for _, card in ipairs(GetSquad(owner:getID())) do
@@ -149,5 +153,11 @@ describe('Squad models across parties', function()
         end
 
         refresh(rolls)
+    end)
+
+    it('checkpoints and resumes with all 17 New squad mates', function()
+        buildAlliance('Paused')
+        assert(xi.test.world:checkpointForPause(owner))
+        assert(owner:getPartySize() == 6 and owner:getAllianceSize() == 18)
     end)
 end)

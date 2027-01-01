@@ -799,6 +799,11 @@ auto CZone::followWeather(const xi::weather::WeatherSchedule& schedule) -> Task<
     while (!scheduler_.closeRequested())
     {
         co_await scheduler_.yieldFor(schedule.untilNext(earth_time::now()));
+        co_await scheduler_.waitWhileSimulationPaused();
+        if (scheduler_.closeRequested())
+        {
+            co_return;
+        }
 
         const auto& change = schedule.at(xi::weather::cycleMinute(earth_time::now()));
         if (change != weather_.latest())

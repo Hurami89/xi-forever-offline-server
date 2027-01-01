@@ -221,6 +221,29 @@ auto db::transaction(const Fn<void() const>& transactionFn) -> bool
     return true;
 }
 
+namespace db::detail
+{
+
+thread_local bool failOnStatementError = false;
+
+} // namespace db::detail
+
+auto db::checkedTransaction(const Fn<void() const>& transactionFn) -> bool
+{
+    return transaction(
+        [&]
+        {
+            const auto previous          = detail::failOnStatementError;
+            detail::failOnStatementError = true;
+            const auto restore           = xi::finally(
+                [previous]
+                {
+                    detail::failOnStatementError = previous;
+                });
+            transactionFn();
+        });
+}
+
 auto db::getTableColumnNames(const std::string& tableName) -> std::vector<std::string>
 {
     TracyZoneScoped;

@@ -36,5 +36,6 @@ auto GetVolatileServerVar(const std::string& var) -> int32;
 void SetVolatileServerVar(const std::string& var, int32 value, uint32 expiry = 0);
 
 void PersistVolatileServerVars();
+auto CheckpointVolatileServerVars() -> bool;
 
 } // namespace serverutils

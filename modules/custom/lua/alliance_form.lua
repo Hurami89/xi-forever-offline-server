@@ -41,6 +41,7 @@ require('modules/custom/lua/call_timer') -- (2026-12-19) xi.callTimer: the call/
 
 -- (published as xi.alliance.form at the end of this file: a load that stops half way leaves no table, and the hooks skip it)
 local F = type(A.form) == 'table' and A.form or {}
+local simulationTime = GetSimulationTime or GetSystemTime
 
 F.PARTY_MAX    = 6
 F.ALLIANCE_MAX = 18
@@ -441,7 +442,7 @@ F.wanted = function(bot)
         return false
     end
 
-    return r.awayAt == nil or GetSystemTime() - r.awayAt < F.GONE_AFTER
+    return r.awayAt == nil or simulationTime() - r.awayAt < F.GONE_AFTER
 end
 
 -- (2026-12-19, the owner's decision: "If someone logs out with their bots in the field, they should log back in and keep
@@ -481,7 +482,7 @@ F.endAway = function(owner, home)
 
     F.awayEnded[cid] = nil
     owner:setCharVar(F.FORMED_VAR, 0)
-    F.ended[cid] = { at = GetSystemTime(), home = home or 0, gone = {} }
+    F.ended[cid] = { at = simulationTime(), home = home or 0, gone = {} }
     owner:timer(F.LOGIN_NOTE * 1000, function(player)
         local ended = F.ended[cid]
         if ended == nil then
@@ -516,7 +517,7 @@ local function restoreComing(owner)
         return false
     end
 
-    F.restoreDue[cid] = GetSystemTime() + F.RESTORE_WAIT
+    F.restoreDue[cid] = simulationTime() + F.RESTORE_WAIT
     return true
 end
 
@@ -555,7 +556,7 @@ F.places = function(bot, owner)
 
     if r == nil or r.state == nil then
         local ended = F.endAway(owner)
-        if ended == nil or GetSystemTime() - ended.at > F.ENDED_FOR then
+        if ended == nil or simulationTime() - ended.at > F.ENDED_FOR then
             return false
         end
 
@@ -792,7 +793,7 @@ end
 
 F.raised = function(bot, st, leader)
     if leader ~= nil and F.weakness(bot, leader) == 'rest' then
-        st.allyRecover = GetSystemTime()
+        st.allyRecover = simulationTime()
     end
 end
 
@@ -930,7 +931,7 @@ F.turn = function(bot, st, leader)
     -- a spell of its rules is under way (bots.lua xi.bots.restRules): it does not walk or sit down in the middle of one
     local rulesFirst = type(xi.bots.restRules) == 'function' and xi.bots.restRules(bot, leader) or false
     if rulesFirst and xi.bots.isCasting(bot) then
-        st.restAgain = GetSystemTime() + xi.bots.REST_AGAIN
+        st.restAgain = simulationTime() + xi.bots.REST_AGAIN
         st.resting = nil
         return true
     end
@@ -1037,7 +1038,7 @@ F.turn = function(bot, st, leader)
     if
         bot:getAnimation() ~= xi.animation.HEALING and
         not xi.bots.isCasting(bot) and
-        GetSystemTime() >= (rulesFirst and st.restAgain or 0)
+        simulationTime() >= (rulesFirst and st.restAgain or 0)
     then
         BotHeal(id, true)
         st.resting = true
@@ -1646,7 +1647,7 @@ F.heldNow = function(controller, e)
             return nil
         end
 
-        local cid, now = controller:getID(), GetSystemTime()
+        local cid, now = controller:getID(), simulationTime()
         local read = F.squadRead[cid]
         if read == nil or read.at ~= now then
             read = { at = now, rows = GetSquad(cid) or {} }
@@ -3029,7 +3030,7 @@ end
 
 -- once a second, from the bots' heartbeat (bots.lua xi.bots.onTick). Nothing for a player without an alliance
 F.tick = function(t)
-    local now = t or GetSystemTime()
+    local now = t or simulationTime()
     -- (2026-12-19) a restore that is due: not inside a Mog House or a battlefield (nobody can come in there); it waits
     -- until he is out. Offline again before it came: his next log in plans it again (F.loginNote)
     for cid, due in pairs(F.restoreDue) do
@@ -3448,7 +3449,7 @@ F.add = function(controller, word, n, moving, id)
 
     local wasLeader = who.id ~= nil and old ~= nil and old ~= 1 and A.ensure(controller).leaders[old] == who.id
     if wasLeader then
-        r.leaderWait[old] = GetSystemTime() + F.LEAVE_WAIT
+        r.leaderWait[old] = simulationTime() + F.LEAVE_WAIT
     end
 
     local ok, whyNot = summon(controller, who)
@@ -3606,7 +3607,7 @@ F.kick = function(controller, word)
     end
 
     if w.party ~= 1 and A.ensure(controller).leaders[w.party] == who.id then
-        r.leaderWait[w.party] = GetSystemTime() + F.LEAVE_WAIT
+        r.leaderWait[w.party] = simulationTime() + F.LEAVE_WAIT
     end
 
     if w.kind == 'recruit' then
@@ -3629,7 +3630,7 @@ F.breakup = function(controller)
     local inGame = controller:checkSoloPartyAlliance() == 2 and type(BotAllianceBreakup) == 'function'
     if (r == nil or r.state == nil) and F.breaking[cid] ~= nil and inGame then
         BotAllianceBreakup(cid)
-        F.breaking[cid] = { at = GetSystemTime() }
+        F.breaking[cid] = { at = simulationTime() }
         return { 'The old alliance is still breaking up: the breakup was sent again.' }, true
     elseif
         (r == nil or r.state == nil) and
@@ -3668,7 +3669,7 @@ F.breakup = function(controller)
     local alone = #F.otherPlayers(controller) == 0
     local home = dissolve(r, controller)
     if alone and controller:checkSoloPartyAlliance() == 2 then
-        F.breaking[cid] = { at = GetSystemTime() }
+        F.breaking[cid] = { at = simulationTime() }
     end
 
     local lines = { 'The alliance has ended. The line-up is kept.' }
@@ -3830,7 +3831,7 @@ F.start = function(controller, restoring)
     local r =
     {
         id = cid, state = 'forming', want = {}, names = {}, issues = {}, said = {}, leaderWait = {}, seq = 0,
-        zone = controller:getZoneID(), deadline = GetSystemTime() + F.FORM_WAIT, hardDeadline = GetSystemTime() + 3 * F.FORM_WAIT,
+        zone = controller:getZoneID(), deadline = simulationTime() + F.FORM_WAIT, hardDeadline = simulationTime() + 3 * F.FORM_WAIT,
         restoring = restoring == true or nil,
     }
 
@@ -4020,7 +4021,7 @@ F.home = function(controller, n)
         if (n == nil or party == n) and m.leaving[id] == nil then
             local w = live and r.want[id] or nil
             if w ~= nil and w.party ~= 1 and A.ensure(controller).leaders[w.party] == id then
-                r.leaderWait[w.party] = GetSystemTime() + F.LEAVE_WAIT
+                r.leaderWait[w.party] = simulationTime() + F.LEAVE_WAIT
             end
 
             if w ~= nil then
@@ -4100,7 +4101,7 @@ A.lineup.bring = function(player)
                 lines[#lines + 1] = why
             elseif w ~= nil and w.party ~= n then
                 if w.party ~= 1 and A.ensure(player).leaders[w.party] == who.id then
-                    r.leaderWait[w.party] = GetSystemTime() + F.LEAVE_WAIT
+                    r.leaderWait[w.party] = simulationTime() + F.LEAVE_WAIT
                 end
 
                 w.party = n -- (the pass moves it)

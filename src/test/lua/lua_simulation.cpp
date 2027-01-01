@@ -40,8 +40,10 @@
 #include "map/map_constants.h"
 #include "map/map_engine.h"
 #include "map/map_networking.h"
+#include "map/map_session.h"
 #include "map/spawn_slot.h"
 #include "map/time_server.h"
+#include "map/utils/charutils.h"
 #include "map/utils/zoneutils.h"
 #include "map/zone.h"
 #include "map/zone_entities.h"
@@ -142,6 +144,35 @@ void CLuaSimulation::tickEntity(CLuaBaseEntity& entity) const
  *  Notes   : Ticks the world once.
  *            Does not affect Vana'diel time. See setVanaTime() for that.
  ************************************************************************/
+
+auto CLuaSimulation::checkpointForPause(CLuaBaseEntity& entity) const -> bool
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(entity.GetBaseEntity());
+    if (!PChar || !PChar->PSession || !PChar->loc.zone)
+    {
+        return false;
+    }
+
+    const auto account = db::preparedStmt("SELECT login FROM accounts WHERE id = ?", PChar->accid);
+    if (!account || !account->next())
+    {
+        return false;
+    }
+
+    auto&      session  = *PChar->PSession;
+    auto&      sessions = engine_->networking().sessions();
+    const auto original = session.client_ipp;
+    sessions.moveSession(&session, IPP(str2ip("127.0.0.1"), original.getPort()));
+    const auto restore = xi::finally(
+        [&]
+        {
+            sessions.moveSession(&session, original);
+            charutils::updateSession(&session, PChar, PChar->loc.zone);
+        });
+    charutils::updateSession(&session, PChar, PChar->loc.zone);
+    const auto* solo = engine_->hasSoloSession(account->get<std::string>("login"));
+    return solo == &session && engine_->pauseSimulation(PChar) && engine_->resumeSimulation();
+}
 
 void CLuaSimulation::skipTime(uint32 seconds) const
 {
@@ -818,6 +849,7 @@ void CLuaSimulation::Register()
     SOL_USERTYPE("CSimulation", CLuaSimulation);
     SOL_REGISTER("tick", CLuaSimulation::tick);
     SOL_REGISTER("tickEntity", CLuaSimulation::tickEntity);
+    SOL_REGISTER("checkpointForPause", CLuaSimulation::checkpointForPause);
     SOL_REGISTER("skipTime", CLuaSimulation::skipTime);
     SOL_REGISTER("getSteadyTime", CLuaSimulation::getSteadyTime);
     SOL_REGISTER("getLogs", CLuaSimulation::getLogs);

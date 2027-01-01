@@ -157,9 +157,9 @@ namespace
 
 // Bot ACCOUNTS start at 21000000 (that is what marks a bot). Bot CHARACTERS use 16000000-16777215: the game client
 // treats any id from 0x01000000 (16777216) up as an NPC or monster and will not invite it, so a character id must stay below.
-constexpr uint32 BotAccBase     = 21000000;
-constexpr uint32 BotCharBase    = 16000000;
-constexpr uint32 BotCharEnd     = 0x01000000;
+constexpr uint32 BotAccBase       = hardcoreutils::BotAccountBase;
+constexpr uint32 BotCharBase      = hardcoreutils::BotCharacterBase;
+constexpr uint32 BotCharEnd       = hardcoreutils::BotCharacterEnd;
 float            g_runYalmsPerSec = 5.0f;  // a player running at normal speed (BotSetRunSpeed; measured against yours by bots.lua)
 constexpr auto   StepInterval   = std::chrono::milliseconds(200);
 // How often a walking bot sends its position. The zone's own logic tick is 400 ms, far too coarse for a player

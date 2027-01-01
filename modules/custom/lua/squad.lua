@@ -1083,7 +1083,7 @@ local function eatIfNeeded(mob)
     end
 
     local level = mob:getMainLvl()
-    local now = GetSystemTime()
+    local now = (GetSimulationTime or GetSystemTime)()
     local mealId = mob:getLocalVar('SQUAD_FOOD_ID')
 
     if mealId ~= 0 and now >= mob:getLocalVar('SQUAD_FOOD_UNTIL') then
@@ -8822,7 +8822,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local any = false
         for _, trust in ipairs(squadTrusts(player)) do
             any = true
-            local mealId, left = trust:getLocalVar('SQUAD_FOOD_ID'), trust:getLocalVar('SQUAD_FOOD_UNTIL') - GetSystemTime()
+            local mealId, left = trust:getLocalVar('SQUAD_FOOD_ID'), trust:getLocalVar('SQUAD_FOOD_UNTIL') - (GetSimulationTime or GetSystemTime)()
             local name
             for _, meal in pairs(food.foods) do
                 if meal.id == mealId then
@@ -11008,7 +11008,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-11-30, !squad fighton) stop also calls off the party's fight for 30 s (trust_controller.cpp FightOnTarget)
             -- (2026-12-17) with plans they stay out until you order an attack or engage again (xi.bots.stopped), no 30 seconds
             if not xi.squad.plansOn(player) then
-                player:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30)
+                player:setLocalVar('SQUAD_FIGHT_ON_HOLD', (GetSimulationTime or os.time)() + 30)
             end
         end
         local result = xi.squad.attackOrder(player, stop)
@@ -14224,13 +14224,16 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     -- 2026-11-19: the game takes the Trusts away when you are knocked out. When you are back on your feet (a Raise, or the home point) the mates who
     -- were out come back by themselves a few seconds later, without the call timer.
     player:addListener('DEATH', 'SQUAD_DEATH_RETURN', function(dead)
-        local diedAt = os.time()
+        local diedAt = (GetSimulationTime or os.time)()
         if xi.squad.buffs then
             pcall(xi.squad.buffs.forgetAll, dead:getID()) -- (2026-12-05) after you die your mates come back with nothing on, as you do
         end
         dead:setLocalVar('SQUAD_DEATH_TOKEN', diedAt)
         local function poll(entity)
-            if entity:getLocalVar('SQUAD_DEATH_TOKEN') ~= diedAt or os.time() - diedAt > 1800 then
+            if
+                entity:getLocalVar('SQUAD_DEATH_TOKEN') ~= diedAt or
+                (GetSimulationTime or os.time)() - diedAt > 1800
+            then
                 return
             end
 

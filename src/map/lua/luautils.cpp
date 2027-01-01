@@ -27,6 +27,7 @@
 #include <common/filewatcher.h>
 #include <common/ipc.h>
 #include <common/logging.h>
+#include <common/pause_admission.h>
 #include <common/settings.h>
 #include <common/timer.h>
 #include <common/tombstone.h>
@@ -387,6 +388,20 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("SendToJailOffline", &luautils::SendToJailOffline);
     lua.set_function("DrawIn", &luautils::DrawIn);
     lua.set_function("GetSystemTime", &luautils::GetSystemTime);
+#ifndef _WIN32
+    const auto* controlSocket = std::getenv("XIFO_PAUSE_CONTROL_SOCKET");
+    if (controlSocket && *controlSocket && PauseAdmission::enabled() && mapIPP.getIPString() == "127.0.0.1")
+    {
+        // In-memory Lua deadlines share timer::now(), including when the phone suspends.
+        const auto epoch = earth_time::now() - std::chrono::floor<earth_time::duration>(timer::now().time_since_epoch());
+        lua.set_function("GetSimulationTime",
+                         [epoch]
+                         {
+                             const auto elapsed = std::chrono::floor<earth_time::duration>(timer::now().time_since_epoch());
+                             return earth_time::timestamp(epoch + elapsed);
+                         });
+    }
+#endif
     lua.set_function("LoadLinkshellConciergeSlots", &luautils::LoadLinkshellConciergeSlots);
     lua.set_function("SetLinkshellConciergeSlot", &luautils::SetLinkshellConciergeSlot);
     lua.set_function("DeleteLinkshellConciergeSlot", &luautils::DeleteLinkshellConciergeSlot);

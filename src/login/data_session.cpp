@@ -24,6 +24,7 @@
 #include "common/database.h"
 #include "common/ipc.h"
 #include "common/md52.h"
+#include "common/pause_admission.h"
 #include "common/utils.h"
 
 #include <asio/write.hpp>
@@ -309,6 +310,18 @@ void data_session::read_func()
         break;
         case 0xA2: // 162 : "Notifying lobby of current selections" pt 2
         {
+#ifndef _WIN32
+            PauseAdmission admission;
+            if (!admission.acquire(LOCK_SH))
+            {
+                if (auto viewSession = session.view_session.get())
+                {
+                    loginHelpers::generateErrorMessage(viewSession->buffer_.data(), loginErrors::errorCode::WORLD_IS_FULL);
+                    viewSession->do_write(0x24);
+                }
+                return;
+            }
+#endif
             // Some kind of magic regarding the blowfish keys
             uint8 key3[20] = {};
             std::memcpy(key3, buffer_.data() + 1, sizeof(key3));

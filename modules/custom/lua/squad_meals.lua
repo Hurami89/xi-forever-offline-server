@@ -831,7 +831,7 @@ M.uiLines = function(player, squad, slotArg, word, value, deps)
     for _, trust in ipairs(deps.trusts or {}) do
         if trust:getLocalVar('SQUAD_ID') == mate.id then
             eating = trust:getLocalVar('SQUAD_FOOD_ID')
-            left = eating ~= 0 and math.max(0, trust:getLocalVar('SQUAD_FOOD_UNTIL') - GetSystemTime()) or 0
+            left = eating ~= 0 and math.max(0, trust:getLocalVar('SQUAD_FOOD_UNTIL') - (GetSimulationTime or GetSystemTime)()) or 0
             if eating ~= 0 and left == 0 then
                 eating = 0
             end

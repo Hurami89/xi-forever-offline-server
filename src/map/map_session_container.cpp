@@ -29,6 +29,7 @@
 #include "entities/char_entity.h"
 
 #include "utils/charutils.h"
+#include "utils/hardcoreutils.h"
 #include "utils/petutils.h"
 #include "zone.h"
 
@@ -57,6 +58,11 @@ auto MapSessionContainer::createSession(IPP ipp) -> MapSession*
 auto MapSessionContainer::createPendingSession(uint32 charId) -> MapSession*
 {
     TracyZoneScoped;
+
+    if (scheduler_.isSimulationBlocked())
+    {
+        return nullptr;
+    }
 
     ShowDebugFmt("Creating pending session for character id {}", charId);
 
@@ -354,6 +360,52 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
 
             return false; // Keep
         });
+}
+
+void MapSessionContainer::tapAllSessions()
+{
+    TracyZoneScoped;
+
+    for (auto& [_, session] : sessions_)
+    {
+        if (session->forceLinkDead)
+        {
+            continue;
+        }
+        session->tapLastUpdate();
+        if (auto* PChar = session->PChar.get(); PChar != nullptr && PChar->isLinkDead)
+        {
+            db::preparedStmt("UPDATE char_flags SET disconnecting = 0 WHERE charid = ?", session->charID);
+            PChar->isLinkDead = false;
+            PChar->updatemask |= UPDATE_HP;
+        }
+    }
+
+    for (auto& [_, session] : pending_sessions_)
+    {
+        session->tapLastUpdate();
+    }
+}
+
+auto MapSessionContainer::soloPauseSession() const -> const MapSession*
+{
+    if (sessions_.size() != 1)
+    {
+        return nullptr;
+    }
+    const auto& session = *sessions_.begin()->second;
+    if (!session.PChar || !pending_sessions_.empty() || !session.hasSentGameOk ||
+        session.blowfish.status != BLOWFISH_ACCEPTED || session.shuttingDown ||
+        hardcoreutils::isBotPlayer(session.PChar.get()) ||
+        session.PChar->PSession != &session || session.PChar->id != session.charID ||
+        session.PChar->accid != session.accountID ||
+        session.forceLinkDead || session.PChar->isLinkDead || session.PChar->requestedZoneChange ||
+        session.PChar->requestedWarp != WarpRequest::None ||
+        session.client_ipp.getIPString() != "127.0.0.1")
+    {
+        return nullptr;
+    }
+    return &session;
 }
 
 void MapSessionContainer::shutdown()

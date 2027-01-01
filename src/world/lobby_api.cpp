@@ -22,6 +22,8 @@
 
 #include "lobby_api.h"
 
+#include "common/pause_admission.h"
+
 #include "common/database.h"
 #include "common/earth_time.h"
 #include "common/ipp.h"
@@ -587,6 +589,14 @@ auto enterWorld(const Hooks& hooks, const json& j) -> json
     {
         refuse(503, "no map server for the character's zone", ErrWorldServer);
     }
+
+#ifndef _WIN32
+    PauseAdmission admission;
+    if (!admission.acquire(LOCK_SH))
+    {
+        refuse(503, "world admission is temporarily closed", ErrWorldFull);
+    }
+#endif
 
     // A zone-out the next map server never saw, over two minutes old, is a session nobody has
     must(db::preparedStmt("DELETE FROM accounts_sessions WHERE accid = ? AND client_port = 0 AND last_zoneout_time <= SUBTIME(NOW(), '00:02:00')", accid));

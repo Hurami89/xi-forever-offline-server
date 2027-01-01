@@ -45,8 +45,8 @@ local EMOTES = { 'WAVE', 'LAUGH', 'THINK', 'YES', 'NO', 'BOW', 'CHEER', 'CLAP', 
 
 local cfg = { enabled = true, roster = 100, online = 50 }
 local data = nil
-local sessions = {}     -- [bot id] = os.time() the session ends
-local offSince = {}     -- [bot id] = os.time() it logged out
+local sessions = {}     -- [bot id] = simulation time the session ends
+local offSince = {}     -- [bot id] = simulation time it logged out
 local takenSpot = {}    -- ['zone:index'] = bot id
 local perZone = {}      -- [zone id] = online bots there (refreshed every second)
 local nextCreate, nextLogin, nextSay = 0, 0, 0
@@ -62,7 +62,7 @@ local function rnd(a, b)
 end
 
 local function now()
-    return os.time()
+    return (GetSimulationTime or os.time)()
 end
 
 -----------------------------------

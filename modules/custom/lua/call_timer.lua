@@ -824,6 +824,68 @@ local function botsOf(player)
     return ids
 end
 
+local function timerWasActive(timestamp, duration, before)
+    return timestamp > 0 and timestamp <= before and timestamp + duration > before
+end
+
+-- Keep Unix timestamps for saves and clock_guard. Only deadlines still active at pause start move.
+-- This runs before map traffic resumes, inside the same transaction as the recast update.
+T.onSimulationResume = function(player, before, after)
+    local delta = after - before
+    if delta <= 0 then
+        return
+    end
+
+    local hard = T.hardcore(player)
+    local floor = hard and T.HC_FALL_S or 0
+    local recruits = xi.recruits
+    local getSquad = rawget(_G, 'GetSquad') -- Bound by the optional squad C++ module.
+    local squad = getSquad and getSquad(player:getID()) or {}
+    local callWait = T.seconds(player)
+    for _, mate in ipairs(squad) do
+        local key = { mate = mate.id }
+        local called = read(player, key, 'call')
+        if timerWasActive(called, callWait, before) then
+            write(player, key, 'call', called + delta)
+        end
+
+        local wait = floor
+        local comesNew = recruits and recruits.comesNew and recruits.comesNew(player, mate)
+        if not comesNew and xi.squad and xi.squad.fallenWaitSeconds then
+            wait = math.max(wait, xi.squad.fallenWaitSeconds())
+        end
+
+        local fell = read(player, key, 'fall')
+        if timerWasActive(fell, wait, before) then
+            write(player, key, 'fall', fell + delta)
+        end
+    end
+
+    local fighting = T.realistic() == nil and T.fighting(player)
+    for id in pairs(botsOf(player)) do
+        local back = GetCharVar(id, T.BOT_BACK)
+        local heldByFight = fighting and back + T.FIGHT_HOLD_S > before
+        local validTrip = back > 0 and back <= before + T.maxTrip() + 60
+        if validTrip and (back > before or heldByFight) then
+            if GetCharVar(id, T.BOT_TRIP) == back then
+                SetCharVar(id, T.BOT_TRIP, back + delta)
+            end
+
+            SetCharVar(id, T.BOT_BACK, back + delta)
+        end
+
+        local called = GetCharVar(id, T.BOT_CALLED)
+        if timerWasActive(called, callWait, before) then
+            SetCharVar(id, T.BOT_CALLED, called + delta)
+        end
+
+        local fell = GetCharVar(id, T.BOT_FELL)
+        if timerWasActive(fell, floor, before) then
+            SetCharVar(id, T.BOT_FELL, fell + delta)
+        end
+    end
+end
+
 -- (entering a town) every trip of this player ends: the squad rows' call and fall times, and the call, fall and trip of
 -- the bots with it and of its recruits. Iron, Steel and Silver keep their floor after a fall. -> how many ended
 T.clearAll = function(player)

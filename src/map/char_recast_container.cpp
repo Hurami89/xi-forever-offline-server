@@ -53,19 +53,44 @@ void CCharRecastContainer::Add(xi::RecastType type, const xi::Recast id, timer::
 
     if (type == xi::RecastType::Ability)
     {
-        db::preparedStmt(
-            "INSERT INTO char_recast SET "
-            "charid = ?, "
-            "id = ?, "
-            "time = ?, "
-            "recast = ? "
-            "ON DUPLICATE KEY UPDATE "
-            "time = VALUES(time), "
-            "recast = VALUES(recast)",
-            m_PChar->id,
-            recast->ID,
-            earth_time::timestamp(timer::to_utc(recast->TimeStamp)),
-            static_cast<uint32>(timer::count_seconds(recast->RecastTime)));
+        persistAbility(recast->ID,
+                       earth_time::timestamp(timer::to_utc(recast->TimeStamp)),
+                       static_cast<uint32>(timer::count_seconds(recast->RecastTime)));
+    }
+}
+
+void CCharRecastContainer::persistAbility(const xi::Recast id, const uint32 started, const uint32 duration) const
+{
+    db::preparedStmt(
+        "INSERT INTO char_recast SET "
+        "charid = ?, "
+        "id = ?, "
+        "time = ?, "
+        "recast = ? "
+        "ON DUPLICATE KEY UPDATE "
+        "time = VALUES(time), "
+        "recast = VALUES(recast)",
+        m_PChar->id,
+        id,
+        started,
+        duration);
+}
+
+void CCharRecastContainer::checkpointAbilities() const
+{
+    const auto now = timer::now();
+    for (const auto& recast : RecastAbilityList)
+    {
+        if (recast.RecastTime > 0s && recast.TimeStamp + recast.RecastTime > now)
+        {
+            const auto start   = timer::to_utc(recast.TimeStamp);
+            const auto end     = start + std::chrono::floor<earth_time::duration>(recast.RecastTime);
+            const auto started = earth_time::timestamp(start);
+            // Rounding the deadline avoids truncating the fractional start and duration
+            // separately each time a persisted recast is loaded and checkpointed again.
+            const auto expires = earth_time::timestamp(std::chrono::round<std::chrono::seconds>(end));
+            persistAbility(recast.ID, started, expires - started);
+        }
     }
 }
 

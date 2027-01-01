@@ -105,6 +105,7 @@ struct PersistBatch
 
     // Write all pending changes (worker)
     void write();
+    void writeCheckpoint() const;
 };
 
 namespace persist

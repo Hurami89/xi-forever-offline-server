@@ -37,6 +37,8 @@ public:
     DISALLOW_COPY_AND_MOVE(CCharRecastContainer);
 
     void Check() override;
+    void checkpointAbilities() const;
+
     void Add(xi::RecastType type, xi::Recast id, timer::duration duration, timer::duration chargeTime, uint8 maxCharges) override;
     void Del(xi::RecastType type) override;
     void Del(xi::RecastType type, xi::Recast id) override;
@@ -50,5 +52,7 @@ protected:
     RecastList_t RecastLootList;
 
 private:
+    void persistAbility(xi::Recast id, uint32 started, uint32 duration) const;
+
     CCharEntity* m_PChar;
 };

@@ -19,13 +19,17 @@
 ===========================================================================
 */
 
+#include <common/pause_admission.h>
 #include <common/scheduler/scheduler.h>
 #include <common/scheduler/task_utils.h>
+#include <common/timer.h>
+#include <common/xi.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -717,3 +721,159 @@ TEST_CASE("Scheduler::stop can be called twice", "[scheduler]")
 
     CHECK(scheduler.closeRequested());
 }
+
+TEST_CASE("Simulation intervals park while the control loop stays responsive", "[scheduler][pause]")
+{
+    auto       scheduler = Scheduler(kWorkerThreads);
+    auto       ticks     = 0;
+    const auto interval  = scheduler.intervalOnMainThread(1ms, [&]
+                                                          {
+                                                             ++ticks;
+                                                          });
+    REQUIRE(pumpUntil(scheduler, [&]
+                      {
+                          return ticks > 0;
+                      }));
+
+    scheduler.beginSimulationPause();
+    const auto stoppedAt = ticks;
+    pumpFor(scheduler, 15ms);
+    CHECK(ticks == stoppedAt);
+    scheduler.setSimulationPaused(true);
+    pumpFor(scheduler, 15ms);
+    CHECK(ticks == stoppedAt);
+
+    scheduler.setSimulationPaused(false);
+    REQUIRE(pumpUntil(scheduler, [&]
+                      {
+                          return ticks > stoppedAt;
+                      }));
+    scheduler.setSimulationPaused(true);
+    pumpFor(scheduler, 15ms);
+    scheduler.stop();
+}
+
+TEST_CASE("Simulation clock compensates each pause exactly once", "[scheduler][pause]")
+{
+    const auto resetClock = xi::finally([]
+                                        {
+                                            timer::reset_offset();
+                                        });
+    for (const auto duration : { 1s, 1800s })
+    {
+        const auto end   = timer::clock::now();
+        const auto start = end - duration;
+        timer::freeze(start);
+        const auto frozen = timer::now();
+        CHECK(timer::now() == frozen);
+        CHECK(timer::to_utc(frozen + 120s) > earth_time::now() + 119s);
+        timer::thaw(duration);
+        CHECK(timer::now() >= frozen);
+        CHECK(timer::now() < frozen + 1s);
+    }
+}
+
+TEST_CASE("Simulation drain waits for an outstanding interval callback", "[scheduler][pause]")
+{
+    auto       scheduler   = Scheduler(kWorkerThreads);
+    bool       entered     = false;
+    bool       allowReturn = false;
+    bool       completed   = false;
+    const auto interval    = scheduler.intervalOnMainThread(
+        1ms,
+        [&]() -> Task<void>
+        {
+            entered = true;
+            while (!allowReturn)
+            {
+                co_await Scheduler::yieldFor(1ms);
+            }
+            completed = true;
+        });
+
+    REQUIRE(pumpUntil(scheduler, [&]
+                      {
+                          return entered;
+                      }));
+    scheduler.beginSimulationPause();
+    CHECK(scheduler.hasSimulationWorkInFlight());
+    CHECK_FALSE(completed);
+    allowReturn = true;
+    REQUIRE(pumpUntil(scheduler, [&]
+                      {
+                          return !scheduler.hasSimulationWorkInFlight();
+                      }));
+    CHECK(completed);
+}
+
+#ifndef _WIN32
+TEST_CASE("Pause admission is default-off and shared by both lobbies", "[pause]")
+{
+    const auto* previous      = std::getenv("XIFO_PAUSE_ADMISSION_LOCK");
+    const auto  previousValue = [previous]
+    {
+        if (previous)
+        {
+            return std::string(previous);
+        }
+
+        return std::string{};
+    }();
+    const auto restoreEnv = xi::finally(
+        [&]
+        {
+            if (previousValue.empty())
+            {
+                ::unsetenv("XIFO_PAUSE_ADMISSION_LOCK");
+            }
+            else
+            {
+                ::setenv("XIFO_PAUSE_ADMISSION_LOCK", previousValue.c_str(), 1);
+            }
+        });
+
+    REQUIRE(::unsetenv("XIFO_PAUSE_ADMISSION_LOCK") == 0);
+    PauseAdmission map;
+    PauseAdmission connect;
+    PauseAdmission world;
+    CHECK(connect.acquire(LOCK_SH));
+    CHECK_FALSE(map.acquire(LOCK_EX));
+    CHECK_FALSE(PauseAdmission::lobbyReady());
+
+    auto temp = (std::filesystem::temp_directory_path() / "xifo-pause-XXXXXX").string();
+    REQUIRE(::mkdtemp(temp.data()));
+    const auto path       = temp + "/admission";
+    const auto cleanFiles = xi::finally(
+        [&]
+        {
+            for (const auto* suffix : { "", ".lobby-v1", ".world-lobby-v1" })
+            {
+                std::filesystem::remove(path + suffix);
+            }
+            std::filesystem::remove(temp);
+        });
+    REQUIRE(::setenv("XIFO_PAUSE_ADMISSION_LOCK", path.c_str(), 1) == 0);
+    {
+        PauseAdmission connectMarker;
+        PauseAdmission worldMarker;
+        connectMarker.markLobbyReady();
+        worldMarker.markLobbyReady(".world-lobby-v1");
+        CHECK(PauseAdmission::lobbyReady());
+        CHECK(PauseAdmission::lobbyReady(".world-lobby-v1"));
+    }
+    CHECK_FALSE(PauseAdmission::lobbyReady());
+
+    REQUIRE(connect.acquire(LOCK_SH));
+    REQUIRE(world.acquire(LOCK_SH));
+    CHECK_FALSE(map.acquire(LOCK_EX));
+    connect.release();
+    CHECK_FALSE(map.acquire(LOCK_EX));
+    world.release();
+    REQUIRE(map.acquire(LOCK_EX));
+    CHECK_FALSE(connect.acquire(LOCK_SH));
+    CHECK_FALSE(world.acquire(LOCK_SH));
+    map.release();
+    CHECK(connect.acquire(LOCK_SH));
+    CHECK(world.acquire(LOCK_SH));
+}
+#endif

@@ -21,8 +21,10 @@
 
 #include <common/scheduler/scheduler.h>
 
+#include <map/entities/char_entity.h>
 #include <map/map_session.h>
 #include <map/map_session_container.h>
+#include <map/utils/hardcoreutils.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -69,4 +71,49 @@ TEST_CASE("Client sync wraps from 65535 to 1", "[map][session]")
     CHECK(isNewerSync(2, 65535));
     CHECK_FALSE(isNewerSync(65535, 1));
     CHECK_FALSE(isNewerSync(65535, 65535));
+}
+
+TEST_CASE("Solo pause requires a settled human network session", "[map][session][pause]")
+{
+    auto scheduler = Scheduler(1);
+    auto sessions  = MapSessionContainer(scheduler);
+    CHECK(sessions.soloPauseSession() == nullptr);
+
+    auto* session            = sessions.createSession(IPP(str2ip("127.0.0.1"), 12345));
+    session->PChar           = std::make_unique<CCharEntity>();
+    session->PChar->PSession = session;
+    session->PChar->id = session->charID = kCharId;
+    session->PChar->accid = session->accountID = 20000000;
+    session->blowfish.status                   = BLOWFISH_ACCEPTED;
+    CHECK(sessions.soloPauseSession() == nullptr);
+    session->hasSentGameOk = true;
+    REQUIRE(sessions.soloPauseSession() == session);
+
+    SECTION("a pending login")
+    {
+        REQUIRE(sessions.createPendingSession(kCharId - 1));
+        CHECK(sessions.soloPauseSession() == nullptr);
+    }
+    SECTION("a second network peer")
+    {
+        sessions.createSession(IPP(str2ip("127.0.0.1"), 12346));
+        CHECK(sessions.soloPauseSession() == nullptr);
+    }
+    SECTION("the same human is zoning out")
+    {
+        session->blowfish.status = BLOWFISH_PENDING_ZONE;
+        CHECK(sessions.soloPauseSession() == nullptr);
+    }
+    SECTION("a bot account in the network container")
+    {
+        session->PChar->accid = session->accountID = hardcoreutils::BotAccountBase;
+        CHECK(sessions.soloPauseSession() == nullptr);
+    }
+    SECTION("a pending session cannot open during the drain")
+    {
+        scheduler.beginSimulationPause();
+        CHECK(sessions.createPendingSession(kCharId - 1) == nullptr);
+        scheduler.setSimulationPaused(false);
+        REQUIRE(sessions.createPendingSession(kCharId - 1));
+    }
 }

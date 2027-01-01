@@ -1095,3 +1095,23 @@ TEST_CASE("db doesn't retry a statement when the connection drops mid-transactio
     REQUIRE(rset->next());
     CHECK(rset->get<uint32>("count") == 0);
 }
+
+TEST_CASE("A checkpoint rolls back when a legacy save statement fails", "[database][pause]")
+{
+    REQUIRE(db::preparedStmt("CREATE TEMPORARY TABLE pause_checkpoint_test (id INT PRIMARY KEY) ENGINE=InnoDB"));
+    const auto cleanup   = xi::finally([]
+                                       {
+                                         db::preparedStmt("DROP TEMPORARY TABLE pause_checkpoint_test");
+                                       });
+    const auto committed = db::checkedTransaction(
+        []
+        {
+            db::preparedStmt("INSERT INTO pause_checkpoint_test VALUES (1)");
+            db::preparedStmt("INSERT INTO pause_checkpoint_test VALUES (1)");
+        });
+    CHECK_FALSE(committed);
+    const auto rows = db::preparedStmt("SELECT id FROM pause_checkpoint_test");
+    REQUIRE(rows);
+    CHECK_FALSE(rows->next());
+    REQUIRE(db::preparedStmt("INSERT INTO pause_checkpoint_test VALUES (2)"));
+}

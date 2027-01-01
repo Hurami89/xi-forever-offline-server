@@ -94,7 +94,7 @@ auto GetVolatileServerVar(const std::string& name) -> int32
     return GetServerVar(name);
 }
 
-void PersistVolatileServerVars()
+static void WriteVolatileServerVars()
 {
     if (serverVarChanges.empty())
     {
@@ -116,8 +116,26 @@ void PersistVolatileServerVars()
             db::preparedStmt("INSERT INTO server_variables VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE value = ?, expiry = ?", name, value, varTimestamp, value, varTimestamp);
         }
     }
+}
+
+void PersistVolatileServerVars()
+{
+    WriteVolatileServerVars();
+    serverVarChanges.clear();
+}
+
+auto CheckpointVolatileServerVars() -> bool
+{
+    if (!serverVarChanges.empty() && !db::checkedTransaction([]
+                                                             {
+                                                                 WriteVolatileServerVars();
+                                                             }))
+    {
+        return false;
+    }
 
     serverVarChanges.clear();
+    return true;
 }
 
 void PersistServerVar(const std::string& name, int32 value, uint32 expiry /* = 0 */)
