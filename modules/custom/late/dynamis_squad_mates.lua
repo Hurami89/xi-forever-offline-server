@@ -18,51 +18,49 @@ require('modules/module_utils')
 -----------------------------------
 local m = Module:new('dynamis_squad_mates')
 
--- the player holding this squad mate's body, when that player may pass for it in this run; nil otherwise
-local function vouchingOwner(player, expectedStartTime, expectedZoneId, zoneExpiration, recheckPersonalGlass)
+-- A current personal glass still grants clearance while the owner is zoning.
+local function clearedMate(player, expectedStartTime, expectedZoneId, zoneExpiration, recheckPersonalGlass)
     local members = xi.v2 ~= nil and xi.v2.member or nil
     if members == nil or type(members.heldBy) ~= 'function' then
-        return nil
+        return false
     end
 
     local ownerId = tonumber(members.heldBy(player)) or 0
     if ownerId <= 0 or ownerId == player:getID() then
-        return nil
+        return false
     end
 
-    local owner = GetPlayerByID(ownerId)
     if
-        owner == nil or
-        owner:getZoneID() ~= player:getZoneID() or
-        owner:getZoneID() ~= expectedZoneId or
+        player:getZoneID() ~= expectedZoneId or
         (tonumber(expectedStartTime) or 0) == 0 or
         (tonumber(zoneExpiration) or 0) <= GetSystemTime()
     then
-        return nil
-    end
-
-    if xi.dynamis.isGM ~= nil and xi.dynamis.isGM(owner) then
-        return owner
+        return false
     end
 
     -- Admission may have restored the held body's own glass during grace.
     -- The ordinary check already accepts it. Keep that check responsible for
     -- refreshing its extension and only inspect the glass in the timer.
     if recheckPersonalGlass and #xi.dynamis.getMatchingGlasses(player, expectedZoneId, expectedStartTime) > 0 then
-        return owner
+        return true
+    end
+
+    local owner = GetPlayerByID(ownerId)
+    if not owner or owner:getZoneID() ~= expectedZoneId then
+        return false
+    end
+
+    if xi.dynamis.isGM ~= nil and xi.dynamis.isGM(owner) then
+        return true
     end
 
     -- read only (hasHourglass on the owner would eject the owner)
-    if #xi.dynamis.getMatchingGlasses(owner, expectedZoneId, expectedStartTime) > 0 then
-        return owner
-    end
-
-    return nil
+    return #xi.dynamis.getMatchingGlasses(owner, expectedZoneId, expectedStartTime) > 0
 end
 
 m:addOverride('xi.dynamis.hasHourglass', function(player, expectedStartTime, expectedZoneId, zoneExpiration)
-    local ok, owner = pcall(vouchingOwner, player, expectedStartTime, expectedZoneId, zoneExpiration)
-    if ok and owner ~= nil then
+    local ok, cleared = pcall(clearedMate, player, expectedStartTime, expectedZoneId, zoneExpiration)
+    if ok and cleared then
         return true
     end
 
@@ -81,7 +79,7 @@ m:addOverride('xi.dynamis.executeGracePeriodEject', function(player, zoneId)
         end
 
         local expiry = GetServerVariable(string.format('[DYNA]ExpirationTime_%s', zoneId))
-        return vouchingOwner(member, startTime, zoneId, expiry, true) ~= nil
+        return clearedMate(member, startTime, zoneId, expiry, true)
     end)
 end)
 

@@ -8,6 +8,7 @@
 --       Examples: !skipmissions cop 230      !skipmissions sandoria 10      !skipmissions zilart ARK_ANGELS
 -----------------------------------
 local logIdHelpers = require('scripts/globals/log_ids')
+local NONE = 65535 -- no mission at all: the whole log is done
 -----------------------------------
 ---@type TCommand
 local commandObj = {}
@@ -73,10 +74,24 @@ end
 commandObj.keyItemsIn = keyItemsIn -- (2026-11-26) also read by !resetmissions (scripts/commands/resetmissions.lua)
 
 -- (2026-11-25) the skip itself, also used by !skip (scripts/commands/skip.lua): every mission of the log before
--- missionId is marked done, missionId becomes the current one (65535 = none: the whole story is done), and the key items
--- those missions hand out are given, minus the ones a skipped mission takes back. Returns the count and the key items.
+-- missionId is marked done, missionId becomes the current one (65535 = the whole story is done; an expansion then keeps
+-- its last mission as the current one), and the key items those missions hand out are given, minus the ones a skipped
+-- mission takes back. Returns the count and the key items.
 commandObj.skip = function(targ, logId, missionId)
     local areaMissionIds = xi.mission.id[xi.mission.area[logId]]
+
+    -- (2026-12-31, I|IDragon: after "!skip cop" the menu said "no current missions" and Sagheera stayed shut) a whole
+    -- expansion: it ends with its last mission as the current one (The Last Verse, Eternal Mercenary, Lest We Forget),
+    -- as in normal play. "None" is 0 there, the first mission, and Promathia keeps no done-marks: the server counts
+    -- every mission below the current one as done, so all of it was lost.
+    if missionId >= NONE and logId > xi.mission.log_id.WINDURST then
+        for _, id in pairs(areaMissionIds or {}) do
+            if type(id) == 'number' and id < NONE and (missionId >= NONE or id > missionId) then
+                missionId = id
+            end
+        end
+    end
+
     -- the missions of this log that exist on this server, in order
     local skipped = {}
     local files   = {}
@@ -122,7 +137,7 @@ commandObj.skip = function(targ, logId, missionId)
     if ahead then
         targ:addMission(logId, current)
         targ:setMissionStatus(logId, status)
-    else
+    elseif missionId < NONE then
         targ:addMission(logId, missionId)
     end
 

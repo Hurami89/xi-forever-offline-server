@@ -47,6 +47,20 @@ inline void registerGroups(compatibility::Protocol& p)
     registerC2S(p);
 }
 
+// Legacy clients support jobs through SCH. Login, job list and Status
+// must use the same main and support job mapping.
+inline constexpr uint8 kLastJob = 20;
+
+inline constexpr auto clampMainJob(const uint8 job) -> uint8
+{
+    return job > kLastJob ? 1 : job; // WAR
+}
+
+inline constexpr auto clampSubJob(const uint8 job) -> uint8
+{
+    return job > kLastJob ? 0 : job;
+}
+
 // The server keeps TP as 0-3000. Legacy clients store it as a percent (0-300).
 // Any TP above 0 is sent as at least 1.
 inline auto tpPercent(const uint32 tp) -> uint32

@@ -45,9 +45,8 @@ describe('Squad models across parties', function()
         xi.recruits.forgetState()
     end)
 
-    local function create(slot, prefix)
-        local name = string.format('%s%s', prefix, string.char(97 + slot, 97 + owner:getID() % 26))
-        local job = xi.job.WAR
+    local function create(slot, job, prefix)
+        local name = string.format('%s%c%c', prefix, 97 + slot, 97 + owner:getID() % 26)
         local mate = SaveSquadMate(owner:getID(), slot, { name = name, race = xi.race.HUME_M, face = 0, mjob = job })
         assert(mate and mate > 0, 'missing card at ' .. slot)
         cards[slot] = mate
@@ -67,6 +66,11 @@ describe('Squad models across parties', function()
         local state = assert(xi.bots.state(id))
         state.token, state.thoughtAt = nil, nil
         local bot = assert(GetPlayerByID(id))
+        if bot:getMainJob() ~= job then
+            bot:unlockJob(job)
+            bot:changeJob(job)
+        end
+
         bot:setLevel(30)
         bot:setUnkillable(true)
     end
@@ -103,10 +107,10 @@ describe('Squad models across parties', function()
         checkPackets(expected)
     end
 
-    local function buildAlliance(prefix)
+    local function formAlliance(jobs, prefix)
         assert(#GetSquad(owner:getID()) == 0, 'use a fresh test world')
         for i = 1, 17 do
-            create(i, prefix)
+            create(i, jobs[i] or xi.job.WAR, prefix)
         end
 
         for i = 1, 5 do
@@ -125,9 +129,66 @@ describe('Squad models across parties', function()
         assert(owner:getPartySize() == 6 and owner:getAllianceSize() == 18)
     end
 
-    it('sends the owner both manual and rolled models beyond the first five', function()
-        buildAlliance('Sample')
+    it('honors support for party one from party three when the local healer is out of MP', function()
+        formAlliance({ [1] = xi.job.PLD, [3] = xi.job.WHM, [16] = xi.job.WHM }, 'Healpt')
         xi.test.world:skipTime(2)
+
+        local tank = assert(GetPlayerByID(ids[1]))
+        local localHealer = assert(GetPlayerByID(ids[3]))
+        local spare = assert(GetPlayerByID(ids[16]))
+        for _, id in ipairs(ids) do
+            local bot = assert(GetPlayerByID(id))
+            bot:setGambitsEnabled(true)
+            bot:removeAllGambits()
+            bot:updateHealth()
+            bot:setHP(bot:getMaxHP())
+        end
+
+        assert(tank:getMainJob() == xi.job.PLD and spare:getMainJob() == xi.job.WHM)
+        localHealer:setMP(0)
+        spare:setMP(spare:getMaxMP())
+        spare:setLocalVar('SQUAD_REST_RULES', 1)
+        local spell = xi.magic.spell.CURE_II
+        if not spare:hasSpell(spell) then
+            spare:addSpell(spell)
+        end
+
+        local healed
+        spare:addListener('MAGIC_USE', 'CURE_PT_ONE', function(_, target, used)
+            if used:getID() == spell then
+                healed = target:getID()
+            end
+        end)
+        tank:setHP(math.floor(tank:getMaxHP() * 0.30))
+        local start = tank:getHP()
+        spare:addGambit(ai.t.PARTY_LOWEST_HPP, { ai.c.HPP_LT, 45 }, { ai.r.MA, ai.s.SPECIFIC, spell })
+        for _ = 1, 6 do
+            xi.test.world:skipTime(1)
+            xi.test.world:tick()
+        end
+
+        assert(not healed and tank:getHP() == start, 'an own-party rule crossed parties without a support order')
+        tank:setLocalVar('ALLY_PARTY', 1)
+        spare:setLocalVar('ALLY_PARTY', 3)
+        spare:setLocalVar('ALLY_SUPPORT', 1)
+        for _ = 1, 15 do
+            xi.test.world:skipTime(1)
+            xi.test.world:tick()
+            if healed then
+                break
+            end
+        end
+
+        spare:removeListener('CURE_PT_ONE')
+        local report = spare:getGambitReports()[1] or {}
+        assert(healed == tank:getID() and tank:getHP() > start,
+            string.format('party three Cure failed, target %s, reason %s, MP %d', tostring(healed), tostring(report.reason), spare:getMP()))
+    end)
+
+    it('sends the owner both manual and rolled models beyond the first five', function()
+        formAlliance({}, 'Sample')
+        xi.test.world:skipTime(2)
+
         local manual = {}
         for _, card in ipairs(GetSquad(owner:getID())) do
             assert(cards[card.slot] == card.id)
@@ -156,7 +217,7 @@ describe('Squad models across parties', function()
     end)
 
     it('checkpoints and resumes with all 17 New squad mates', function()
-        buildAlliance('Paused')
+        formAlliance({}, 'Paused')
         assert(xi.test.world:checkpointForPause(owner))
         assert(owner:getPartySize() == 6 and owner:getAllianceSize() == 18)
     end)

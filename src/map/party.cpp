@@ -52,6 +52,35 @@
 namespace
 {
 
+// Keep the 0x076 reply and the regular broadcast in the same order as GROUP_TBL.
+void AppendPartyTrusts(CParty& party, CCharEntity* PChar, uint8 j)
+{
+    const auto* PLeader = party.GetLeader();
+    const auto listTrusts = [&](const CBattleEntity* PMember)
+    {
+        const auto* PCharMember = dynamic_cast<const CCharEntity*>(PMember);
+        if (PCharMember == nullptr || PCharMember->getZone() != PChar->getZone())
+        {
+            return;
+        }
+
+        for (auto* PTrust : PCharMember->PTrusts)
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PTrust, j);
+            j++;
+        }
+    };
+
+    listTrusts(PLeader);
+    for (const auto* PMember : party.members)
+    {
+        if (PMember != PLeader)
+        {
+            listTrusts(PMember);
+        }
+    }
+}
+
 void ApplyLevelSync(CCharEntity* PChar, uint8 syncLevel)
 {
     // Level Sync clears buffs even if the player's level stays the same.
@@ -1053,9 +1082,7 @@ void CParty::ReloadParty()
             trustCount = static_cast<CCharEntity*>(PLeader)->PTrusts.size();
         }
 
-        // FFXI Offline (co-op): do members other than the leader have trusts (squad mates) out? Stock only knows
-        // the leader's, so the squad mates of a second player were in nobody's party list. While only the leader
-        // has trusts out, everything below is sent exactly as before.
+        // Pass the receiving player to GROUP_TBL only when another member has Trusts.
         bool othersHaveTrusts = false;
         for (const auto* PMember : members)
         {
@@ -1089,19 +1116,6 @@ void CParty::ReloadParty()
                 if (PPartyMember)
                 {
                     PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PPartyMember, j, memberinfo.flags, PChar->getZone());
-
-                    // Inject the party leader's trusts into the party list
-                    // (FFXI Offline: only while no other member has trusts out; otherwise they are listed below)
-                    CBattleEntity* PLeader = GetLeader();
-                    if (PLeader != nullptr && !othersHaveTrusts)
-                    {
-                        for (auto* PTrust : static_cast<CCharEntity*>(PLeader)->PTrusts)
-                        {
-                            j++;
-                            // trusts don't persist over zonelines, so we know their zone has be the same as the leader.
-                            PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PTrust, j);
-                        }
-                    }
                 }
                 else
                 {
@@ -1111,35 +1125,11 @@ void CParty::ReloadParty()
                 j++;
             }
 
-            // FFXI Offline (co-op): another member has trusts (squad mates) out too. Every trust in this player's
-            // zone is then listed once, after the players and in the order of the party table sent above
-            // (GP_SERV_COMMAND_GROUP_TBL): the leader's, then the other members'. Players and trusts together
-            // never pass six (IsFull, and the squad's own check), so the numbers stay within the list.
-            if (othersHaveTrusts)
+            // Mirror GROUP_TBL even when only the leader has Trusts. Insert each visible
+            // Trust once after all players, never once per player in the loop above.
+            if (trustCount != 0 || othersHaveTrusts)
             {
-                const auto listTrusts = [&](const CBattleEntity* PMember)
-                {
-                    const auto* PCharMember = dynamic_cast<const CCharEntity*>(PMember);
-                    if (PCharMember == nullptr || PCharMember->getZone() != PChar->getZone())
-                    {
-                        return;
-                    }
-
-                    for (auto* PTrust : PCharMember->PTrusts)
-                    {
-                        PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PTrust, j);
-                        j++;
-                    }
-                };
-
-                listTrusts(PLeader);
-                for (const auto* PMember : members)
-                {
-                    if (PMember != PLeader)
-                    {
-                        listTrusts(PMember);
-                    }
-                }
+                AppendPartyTrusts(*this, PChar, j);
             }
         }
     }
@@ -1155,7 +1145,8 @@ void CParty::ReloadPartyMembers(CCharEntity* PChar)
     }
 
     PChar->ReloadPartyDec();
-    PChar->pushPacket<GP_SERV_COMMAND_GROUP_TBL>(this);
+    const auto* PLeader = m_PAlliance ? nullptr : GetLeader();
+    PChar->pushPacket<GP_SERV_COMMAND_GROUP_TBL>(this, PLeader && PChar->getZone() == PLeader->getZone(), m_PAlliance ? nullptr : PChar);
 
     int alliance = 0;
 
@@ -1184,6 +1175,11 @@ void CParty::ReloadPartyMembers(CCharEntity* PChar)
             PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(memberinfo.id, memberinfo.name, memberinfo.flags, j, zoneid);
         }
         j++;
+    }
+
+    if (!m_PAlliance)
+    {
+        AppendPartyTrusts(*this, PChar, j);
     }
 }
 

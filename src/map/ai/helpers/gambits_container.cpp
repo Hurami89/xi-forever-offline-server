@@ -2808,6 +2808,15 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 {
                     target = POwner;
                 }
+                else if (POwner->objtype == TYPE_PC && (PAbility->getID() == xi::JobAbility::Reward || PAbility->getID() == xi::JobAbility::Sic))
+                {
+                    // These self + pet abilities use the pet's range. The enemy can be much farther away.
+                    target = POwner->PPet;
+                    if (target == nullptr || target->isDead())
+                    {
+                        continue;
+                    }
+                }
                 else if ((validTargets & xi::TargetType::Enemy) == xi::TargetType::None &&
                          (validTargets & (xi::TargetType::PlayerParty | xi::TargetType::PlayerAlliance | xi::TargetType::Player | xi::TargetType::Npc)) != xi::TargetType::None && target != nullptr &&
                          target->objtype != TYPE_MOB)
