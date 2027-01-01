@@ -27,6 +27,10 @@ local SETS =
     {
         { on = true, target = 'SELF', conds = { { 'TP_GTE', 1000 } }, action = { 'sata', 'VIPER_BITE' } },
     } },
+    { num = 3, id = 'test.sata.tank', name = 'A player tank', job = 'THF', rules =
+    {
+        { on = true, target = 'SELF', conds = { { 'TP_GTE', 1000 }, { 'SC_AVAILABLE', of = 'ENEMY' } }, action = { 'sata', 'BEST' } },
+    } },
 }
 
 describe('Squad V2: Sneak Attack and Trick Attack before a weapon skill that closes #exhaustive', function()
@@ -35,7 +39,7 @@ describe('Squad V2: Sneak Attack and Trick Attack before a weapon skill that clo
     before_each(function()
         F.startClock()
         F.useRuleSets(SETS)
-        player = F.player()
+        player = nil
     end)
 
     after_each(function()
@@ -44,11 +48,22 @@ describe('Squad V2: Sneak Attack and Trick Attack before a weapon skill that clo
     end)
 
     local function start(num)
+        if num == 3 then
+            -- Settle the recruit on the controller's clock before opening the chain.
+            F.startClock(true)
+            xi.recruits.forgetState()
+            player = F.player({ job = xi.job.PLD, level = 47 })
+            local jobs = require('modules/custom/lua/squad_jobs')
+            assert(jobs.setRole(player, nil, 17), 'could not assign a player tank')
+        else
+            player = F.player()
+        end
+
         F.monster(player, 'Forest_Hare') -- (the player goes to it, so the mate comes there)
-        m   = F.mate(player, { job = xi.job.THF, set = num, gear = { { xi.item.BRONZE_KNIFE, xi.slot.MAIN } } })
+        m   = F.mate(player, { job = xi.job.THF, level = num == 3 and 47 or 75, set = num, gear = { { xi.item.BRONZE_KNIFE, xi.slot.MAIN } } })
         mob = F.monster(player, 'Forest_Hare')
         assert(F.engage(player, m, mob), 'the thief does not fight' .. F.story())
-        m.body():setSkillLevel(xi.skill.DAGGER, 2690)
+        m.body():setSkillLevel(xi.skill.DAGGER, num == 3 and 1400 or 2690)
         m.at = {}
         m.body():addListener('ABILITY_USE', 'TEST_SATA_JA', function(_, _, ability)
             m.at[#m.at + 1] = ability:getID() == SA and 'SA' or ability:getID() == TA and 'TA' or tostring(ability:getID())
@@ -84,6 +99,20 @@ describe('Squad V2: Sneak Attack and Trick Attack before a weapon skill that clo
         end)
         return table.concat(m.at, ' ')
     end
+
+    it('uses Trick Attack for a Best close with a PLD47 player assigned to Tank', function()
+        start(3)
+        assert(player:getMainJob() == xi.job.PLD and player:getMainLvl() == 47)
+        local thief = m.body()
+        assert(thief:getMainLvl() == 47)
+        assert(SquadPreferWeaponSkills(thief, { xi.weaponskill.VIPER_BITE }) == 1)
+        mob:addEnmity(thief, 8000, 8000)
+        round(xi.skillchainType.LIQUEFACTION, 4)
+        assert(player:getLocalVar('SQUAD_ROLE') == 17, 'player tank role was lost')
+        assert(xi.bots.trickAnchor(thief, mob, thief):getID() == player:getID(), 'tank out of reach')
+        local did = untilWs(12)
+        assert((did == 'SA TA WS' or did == 'TA SA WS') and m.wsAfter <= LATEST, 'did ' .. did .. F.story())
+    end)
 
     it('closes with both, every time', function()
         start(1)

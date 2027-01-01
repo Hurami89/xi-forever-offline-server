@@ -30,11 +30,13 @@ describe('Squad physical Trick Attack', function()
         end
 
         assert(anchor() == pld:getID(), 'expected tank role')
+        assert(xi.bots.trickAnchor(thief, mob, thief):getID() == pld:getID(), 'tank receives hate from the thief')
         pld:setLocalVar('SQUAD_ROLE', 18)
         assert(anchor() == war:getID(), 'expected attack target fallback')
         pld:setLocalVar('SQUAD_ROLE', 1)
         pld.actions:move(x - 6, y, z)
         assert(anchor() == war:getID(), 'tank is outside melee range')
+        assert(xi.bots.trickAnchor(thief, mob, thief):getID() == thief:getID(), 'no receiver in range')
         mob:respawn()
     end)
 end)

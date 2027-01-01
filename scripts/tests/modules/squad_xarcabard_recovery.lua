@@ -205,6 +205,41 @@ describe('Xarcabard mate hourglass recovery', function()
         assert(#member.items == 1 and member:getLocalVar('Received_Eject_Warning') == 0)
     end)
 
+    it('keeps a personal run glass valid when the owner zones during grace', function()
+        local party = run()
+        party:warn()
+        local member = party.member
+        member.addItem = party.owner.addItem
+        party.dyna.makeGlass(member, party.zone, party.started, party.finish)
+        party.owner.zone = xi.zone.XARCABARD
+        for _ = 1, 3 do
+            assert(party:check(), 'normal clearance check refused the restored glass')
+        end
+
+        member.timers[30000](member)
+        assert(not member.removed, 'stale grace timer removed a member holding the current glass')
+        assert(member:getLocalVar('Received_Eject_Warning') == 0)
+    end)
+
+    it('does not keep a restored personal glass for an expired or replaced run', function()
+        for _, cause in ipairs({ 'expired', 'replaced' }) do
+            local party = run()
+            party:warn()
+            local member = party.member
+            member.addItem = party.owner.addItem
+            party.dyna.makeGlass(member, party.zone, party.started, party.finish)
+            party.owner.zone = xi.zone.XARCABARD
+            if cause == 'expired' then
+                party.finish = 199
+            else
+                party.started = 101
+            end
+
+            member.timers[30000](member)
+            assert(member.removed, cause)
+        end
+    end)
+
     it('rejects old personal glasses when the owner also has no current glass', function()
         local party = run()
         party:warn()

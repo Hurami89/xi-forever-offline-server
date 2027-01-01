@@ -167,6 +167,7 @@ xi.dynamis.dynamisTick = function(zone)
     debugTickPrint('Expiration Variable: ' .. zoneExpiration)
 
     local zoneTimeRemaining = xi.dynamis.getDynaTimeRemaining(zoneExpiration)
+    local expired           = zoneExpiration > 0 and zoneTimeRemaining == 0
     debugTickPrint('Zone Time Remaining: ' .. zoneTimeRemaining)
 
     -- Player counts and timers
@@ -201,6 +202,7 @@ xi.dynamis.dynamisTick = function(zone)
         -- Check every 10 seconds to prevent excessive checks
         -- Check for valid hourglass to prevent players from just holding onto an old hourglass and re-entering after time expires
         if
+            not expired and
             not xi.dynamis.isGM(player) and
             player:getLocalVar('[DYNA]NextHourglassCheck') < currentTime
         then
@@ -215,12 +217,9 @@ xi.dynamis.dynamisTick = function(zone)
     onDynamisZoneTick(zone)
 
     -- Time has finally expired - goodbye players o7
-    if
-        zoneExpiration > 0 and
-        zoneTimeRemaining <= 1
-    then
+    if expired then
         debugTickPrint('Ejecting All Players -> Time Expired')
-        xi.dynamis.ejectAllPlayers(zone)
+        xi.dynamis.ejectAllPlayers(zone, true)
 
         -- After ejecting everyone run the cleanup it it hasnt ran already
         if
@@ -451,17 +450,22 @@ xi.dynamis.despawnAll = function(zone)
     end
 end
 
+local function sendTimeRemaining(player, seconds)
+    if seconds <= 0 then
+        return
+    end
+
+    local text    = zones[player:getZoneID()].text
+    local minutes = seconds >= 60 and 1 or 0
+    local amount  = minutes == 1 and math.floor(seconds / 60) or seconds
+    local message = amount == 1 and text.DYNAMIS_TIME_UPDATE_1 or text.DYNAMIS_TIME_UPDATE_2
+    player:messageSpecial(message, amount, minutes)
+end
+
 xi.dynamis.dynamisTimeWarning = function(zone, zoneExpiration)
-    local zoneId        = zone:getID()
-    local playersInZone = zone:getPlayers()
-    local timeRemaining = math.floor((xi.dynamis.getDynaTimeRemaining(zoneExpiration) / 60))
-    local ID            = zones[zoneId]
-    for _, player in pairs(playersInZone) do
-        if timeRemaining <= 2 then
-            player:messageSpecial(ID.text.DYNAMIS_TIME_UPDATE_1, timeRemaining, 1) -- Send 1 minute warning.
-        else
-            player:messageSpecial(ID.text.DYNAMIS_TIME_UPDATE_2, timeRemaining, 1) -- Send [3/10] minutes warning.
-        end
+    local seconds = xi.dynamis.getDynaTimeRemaining(zoneExpiration)
+    for _, player in pairs(zone:getPlayers()) do
+        sendTimeRemaining(player, seconds)
     end
 end
 
@@ -490,9 +494,7 @@ end
 
 xi.dynamis.zoneOnZoneInEra = function(player, prevZone)
     local zoneId         = player:getZoneID()
-    local zoneExpiration = GetServerVariable(string.format('[DYNA]ExpirationTime_%s', zoneId))
     local info           = xi.dynamis.dynaInfoEra[zoneId]
-    local ID             = zones[zoneId]
 
     xi.dynamis.debugPrint(string.format('------------xi.dynamis.zoneOnZoneInEra------------'))
     if xi.dynamis.resetEjectState then
@@ -509,11 +511,12 @@ xi.dynamis.zoneOnZoneInEra = function(player, prevZone)
         player:setPos(unpack(info.entryPos))
     end
 
-    local expirationTime = xi.dynamis.getDynaTimeRemaining(zoneExpiration)
-    xi.dynamis.debugPrint(string.format('expirationTime calculation: %s | zoneExpiration: %s | currentTime: %s', tostring(expirationTime), tostring(zoneExpiration), tostring(GetSystemTime())))
-    -- Send message letting player know how long they have.
+    -- Re-read the deadline after the delay. The run may have ended or gained time.
     player:timer(5000, function(playerArg)
-        playerArg:messageSpecial(ID.text.DYNAMIS_TIME_UPDATE_2, math.floor(utils.clamp(expirationTime, 0, expirationTime) / 60), 1)
+        if playerArg:getZoneID() == zoneId then
+            local deadline = GetServerVariable(string.format('[DYNA]ExpirationTime_%s', zoneId))
+            sendTimeRemaining(playerArg, xi.dynamis.getDynaTimeRemaining(deadline))
+        end
     end)
 
     -- Update hourglass if player has one - will only update endTime if it was extended (zoneExpiration > current endTime)

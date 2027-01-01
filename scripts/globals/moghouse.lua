@@ -267,7 +267,10 @@ xi.moghouse.onMoghouseZoneEvent = function(player, prevZone)
         local prevZoneId                            = player:getPreviousZone()
         local prevZoneLineID                        = player:getPreviousZoneLineID()
         local moghouseEntrance                      = zoneId == prevZoneId and moghouseZoneLines[prevZoneLineID] or 1
-        local x, y, z, r, randomizedAxis, randomMax = unpack(xi.moghouse.exits[zoneId][moghouseEntrance])
+        -- A saved Markets entrance can survive a transfer to a one-door
+        -- district. Use that district's default instead of unpacking nil.
+        local exits                                 = xi.moghouse.exits[zoneId]
+        local x, y, z, r, randomizedAxis, randomMax = unpack(exits[moghouseEntrance] or exits[1])
         local randomOffset                          = math.randomInt(-randomMax * 1000, randomMax * 1000) -- offset -/+ from center point
         local offsetValue                           = randomOffset / 1000 -- 0.000 - N.N00 variance
 

@@ -1038,6 +1038,57 @@ do
     check(unseenSet[id] == false, 'a free bot may be detected again without another recruit tick')
     check(noShareSet[id] == false, 'a free bot may win drops again without another recruit tick')
 end
+-- The kill message is one share. V2 moves the other shares on a later pass.
+-- The owner sees six party members but all eighteen alliance members.
+do
+    local alliance, party, onlineRows = { owner }, { owner }, {}
+    owner.getAlliance = function() return alliance end
+    owner.getParty = function() return party end
+    owner.getZoneID = function() return 100 end
+    owner.gil = 0
+    BotList = function() return onlineRows end
+    serverVars[M.PERK_VAR .. 'noShare'] = 1
+    for i = 1, 17 do
+        local id = 16000100 + i
+        local mate = newBody(id, 'Member' .. i, 1, 0, { [1] = 30 })
+        mates[i] = {charid=21, slot=i,name=mate:getName(),race=6,face=3,mjob=1,sjob=0}
+        jobs[i] = { [1]={level=30,exp=0} }
+        mate.engaged, mate.gil = true, 100 + i
+        mate.getGil = function() return mate.gil end
+        mate.delGil = function(_, amount)
+            assert(amount <= mate.gil)
+            mate.gil = mate.gil - amount
+            return true
+        end
+        mate.getTreasurePool = function() return { getItems = function() return {} end } end
+        st[id] = { owner = owner:getID(), out = 1, mate = i, built = 1, off = 0, name = mate:getName() }
+        players[id], onlineRows[id] = mate, { online = true, zone = 100 }
+        alliance[#alliance + 1] = mate
+        if i <= 5 then party[#party + 1] = mate end
+    end
+
+    local now = clock + 200
+    R.tick(now)
+    check(owner.gil == 0, 'pre-existing gil belongs to the recruits')
+    local share = 1732
+    for _, who in ipairs(alliance) do
+        who.gil = who.gil + share
+    end
+    R.tick(now + R.TICK_EVERY)
+    check(owner.gil == 18 * share, 'the leader receives one share plus seventeen transfers')
+    for i = 1, 17 do
+        check(alliance[i + 1].gil == 100 + i, 'member ' .. i .. ' retains only the starting balance')
+    end
+    R.tick(now + 2 * R.TICK_EVERY)
+    check(owner.gil == 18 * share, 'a second tick cannot pay the same shares again')
+    serverVars[M.PERK_VAR .. 'noShare'] = 2
+    for _, who in ipairs(alliance) do
+        who.gil = who.gil + share
+    end
+    R.tick(now + 3 * R.TICK_EVERY)
+    check(owner.gil == 19 * share, 'with Gil and drops off the owner keeps one new share')
+    check(alliance[18].gil == 117 + share, 'with the perk off a third-party member keeps its new share')
+end
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_perks: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

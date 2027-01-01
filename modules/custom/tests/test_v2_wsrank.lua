@@ -89,6 +89,17 @@ local h2h = entity({ main = 0, skillType = 1, skill = 100, level = 30, hp = 400,
 check('hand-to-hand: D + skill * 0.11 + 3', near(W.body(h2h).main, 14))
 check('score: at least 1 (no damage)', W.score(h2h, ID.starlight) == 1)
 check('score: 0 for a weapon skill without data', W.score(h2h, 9999) == 0)
+-- Cross-check every ranked Great Katana row against the actual game enum.
+-- Availability, unlocks and combat execution are checked by the map server.
+do
+    dofile('scripts/enum/weaponskill.codegen.lua')
+    local sam = entity({ main = 75, skillType = 10, skill = 300, level = 75, hp = 1000, stats = { [8] = 65 } })
+    for id = 144, 158 do
+        local ws = D.WS[id]
+        check('Tachi id and score ' .. id, ws and ws.skill == 'great_katana' and
+            xi.weaponskill[ws.name:upper()] == id and W.score(sam, id) > 0)
+    end
+end
 check('score: whole number', W.score(entity({ main = 30, level = 60, hp = 900, stats = { [8] = 41 } }), 32) == math.floor((30 + 8.2) * 2))
 
 -- 3. the order RefreshWeaponSkills makes (a mirror of gambit_char_controller.cpp) and the engine's "Best" ---------------

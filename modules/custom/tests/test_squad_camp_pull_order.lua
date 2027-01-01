@@ -53,6 +53,8 @@ local function char(id, name, card)
     function e:getMP() return self.mp end
     function e:getMaxMP() return 100 end
     function e:getMainJob() return 3 end
+    function e:getSubJob() return 0 end
+    function e:getSubLvl() return 0 end
     function e:getLocalVar() return 0 end
     function e:isEngaged() return false end
     bots[id] = e

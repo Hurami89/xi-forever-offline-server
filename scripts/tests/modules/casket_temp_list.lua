@@ -14,7 +14,7 @@ describe('Blue casket temporary choices', function()
         xi.test.world:tick()
     end
 
-    local function choose(label)
+    local function prompt(label)
         local line
         for _, packet in ipairs(player.packets:getIncoming()) do
             if packet.type == 0x017 and packet.data[4] == 12 then
@@ -23,7 +23,11 @@ describe('Blue casket temporary choices', function()
         end
 
         assert(line and line:find('"' .. label .. '"', 1, true), 'missing ' .. label .. ' in ' .. tostring(line))
-        local title = assert(line:match('^"([^"]+)"'))
+        return assert(line:match('^"([^"]+)"'))
+    end
+
+    local function choose(label, title)
+        title = title or prompt(label)
         local text = string.format('GMTELL(_CUSTOM_MENU): Question(%s): Result (%s)', title, label)
         local size = math.ceil((21 + #text + 1) / 4) * 4
         local reply = ffi.new('uint8_t[?]', size)
@@ -77,6 +81,70 @@ describe('Blue casket temporary choices', function()
         chest:resetLocalVars()
         chest:setStatus(xi.status.DISAPPEAR)
     end)
+
+    it('ignores a delayed Take all reply without consuming the new Choose menu', function()
+        player.packets:clear()
+        xi.caskets.onTrigger(player, chest)
+        tick()
+        local old = prompt('Take all')
+        player.packets:clear()
+        xi.caskets.onTrigger(player, chest)
+        tick()
+        local current = prompt('Choose')
+        assert(old ~= current)
+        choose('Take all', old)
+        assert(chest:getLocalVar('[caskets]TEMP1') == xi.item.POTION)
+        assert(chest:getLocalVar('[caskets]TEMP3') == xi.item.ETHER)
+        choose('Choose', current)
+        choose('Ether')
+        checkGrant(xi.item.ETHER)
+        assert(chest:getLocalVar('[caskets]TEMP1') == xi.item.POTION)
+        choose('Leave the rest')
+    end)
+
+    for _, example in ipairs({
+        { xi.zone.GARLAIGE_CITADEL, 17596738, xi.item.BOTTLE_OF_GNOSTICS_DRINK, 'Garlaige' },
+        { xi.zone.THE_ELDIEME_NECROPOLIS, 17576280, xi.item.PAIR_OF_LUCID_WINGS_I, 'Necropolis' },
+    }) do
+        for _, auto in ipairs({ 0, 7 }) do
+            it(example[4] .. ' grants only the reported temporary item, XITrove drops = ' .. auto, function()
+                chest:resetLocalVars()
+                chest:setStatus(xi.status.DISAPPEAR)
+                player:gotoZone(example[1])
+                XiTroveTest.reset()
+                XiTroveTest.setEnabled(true)
+                XiTroveTest.coopGuestTable(false)
+                assert(XiTroveInfo(player).ok)
+                account = XiTroveTest.accid(player)
+                XiTroveCraft(player, auto)
+                chest = assert(GetNPCByID(example[2]))
+                chest:resetLocalVars()
+                chest:setPos(player:getPos())
+                chest:setStatus(xi.status.NORMAL)
+                chest:setLocalVar('[caskets]SPAWNSTATUS', 1)
+                chest:setLocalVar('[caskets]LOOT_TYPE', 1)
+                chest:setLocalVar('[caskets]PARTYID', player:getLeaderID())
+                chest:setLocalVar('[caskets]ITEMS_SET', 1)
+                chest:setLocalVar('[caskets]TEMP1', xi.item.DUSTY_ELIXIR)
+                chest:setLocalVar('[caskets]TEMP2', example[3])
+                chest:setLocalVar('[caskets]TEMP3', xi.item.DAEDALUS_WING)
+                local before = player:getFreeSlotsCount(xi.inv.TEMP_ITEMS)
+                player.packets:clear()
+                xi.caskets.onTrigger(player, chest)
+                tick()
+                choose('Choose')
+                assert(player:getFreeSlotsCount(xi.inv.TEMP_ITEMS) == before)
+                local label = GetReadOnlyItem(example[3]):getName():gsub('_', ' ')
+                choose(label:sub(1, 1):upper() .. label:sub(2))
+                checkGrant(example[3])
+                assert(player:getFreeSlotsCount(xi.inv.TEMP_ITEMS) == before - 1)
+                assert(chest:getLocalVar('[caskets]TEMP1') == xi.item.DUSTY_ELIXIR)
+                assert(chest:getLocalVar('[caskets]TEMP3') == xi.item.DAEDALUS_WING)
+                assert(#XiTroveTest.troveRows(account) == 0)
+                choose('Leave the rest')
+            end)
+        end
+    end
 
     for _, auto in ipairs({ 0, 7 }) do
         it('takes one Necropolis reward before sorting, XITrove drops = ' .. auto, function()

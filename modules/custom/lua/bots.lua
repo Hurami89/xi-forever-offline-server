@@ -153,7 +153,9 @@ local thiefSpots = {}
 -- Physical Trick Attack only. Prefer an assigned tank in the thief's party
 -- when one is in position. Keep the original anchor if no such tank exists.
 xi.bots.trickAnchor = function(bot, target, current)
-    if not current or current:getID() == bot:getID() or not bot.getPartyWithTrusts then
+    -- Having hate is a reason to transfer it. The thief itself is never
+    -- a receiver, but an assigned party tank can still stand in line.
+    if not current or not bot.getPartyWithTrusts then
         return current
     end
 
@@ -532,7 +534,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
         else
             spot = thiefSpot(bot, target, 1, leader)
         end
-    elseif other and (bot:hasStatusEffect(xi.effect.TRICK_ATTACK) or taReady) then
+    elseif (other or (tanking and not free)) and (bot:hasStatusEffect(xi.effect.TRICK_ATTACK) or taReady) then
         local receiver = not free and xi.bots.trickAnchor(bot, target, tank) or nil
         local want = receiver and thiefSpot(bot, target, 2, leader, receiver) or nil
         local bp   = bot:getPos()

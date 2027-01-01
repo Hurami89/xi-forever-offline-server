@@ -37,21 +37,7 @@ void registerS2C_00(compatibility::Protocol& p);
 namespace
 {
 
-// Legacy protocol is targeted at Wings of the Goddess
-// We need to ensure that SoA jobs are never sent
-constexpr uint8  kLastJob  = 20; // SCH
-constexpr uint32 kJobMask  = (1u << (kLastJob + 1)) - 1;
-constexpr uint8  kFallback = 1;
-
-auto clampMainJob(const uint8 job) -> uint8
-{
-    return job > kLastJob ? kFallback : job;
-}
-
-auto clampSubJob(const uint8 job) -> uint8
-{
-    return job > kLastJob ? 0 : job;
-}
+constexpr uint32 kJobMask = (1u << (kLastJob + 1)) - 1;
 
 // Mounts do not exist yet, so we must turn everything into
 // 1: rental chocobo

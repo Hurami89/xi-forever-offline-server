@@ -268,6 +268,17 @@ do
     end
 
     check(seen > 10, string.format('(all Stock Alliance sets: %d)', seen))
+    local checked = 0
+    for i, rule in ipairs(sets.alliance.RUN.rules) do
+        local name = rule.action[2]
+        if rule.target == 'TARGET' and (name == 'PROVOKE' or name == 'FLASH') then
+            local ally, party = rows(rule), rows(sets.sets.RUN.rules[i])
+            check(ally.any and ally.turns == nil and ally.loose == nil and party.turns ~= nil,
+                  'RUN ' .. rule.id .. ' ' .. name .. ' respects the alliance tank and retains party behavior')
+            checked = checked + 1
+        end
+    end
+    check(checked == 3, 'Stock Alliance RUN has two Provoke rows and Flash')
     RS.memberRules = {}
     check(GM2.hateRows(who) == nil, 'rules not known here: nothing to say')
     RS.memberRules = kept

@@ -555,6 +555,36 @@ b = bot({ job = xi.job.WAR, lvl = 30 })
 handler(b, C.CALL)
 check(b:getLocalVar('SQUAD_PET_DONE') == 0, 'request: a job with no pet: done = 0')
 
+-- Qu'Bia Arena, Undying Promise. A level 75 BST now capped at 40 has no
+-- target yet. Exercise the member's real listener with the generated pet IDs.
+do
+    local previous, previousMisc = xi.petId, xi.zoneMisc
+    dofile(SERVER .. '/scripts/enum/pet_id.codegen.lua')
+    xi.zoneMisc = { PET = 1 }
+    local function capped(allowed)
+        local mate = bot({ job = xi.job.BST, lvl = 40, engine = true, vars = copy(RULED) })
+        function mate:getMainJobLvl() return 75 end
+        function mate:canUseMisc(flag) return allowed and flag == xi.zoneMisc.PET end
+        return mate
+    end
+    local mate = capped(true)
+    handler(mate, C.CALL)
+    local id = mate.spawned[1]
+    check(mate:getLocalVar('SQUAD_PET_DONE') == 1 and not mate:getTarget() and
+        (id == xi.petId.BEETLE_FAMILIAR or id == xi.petId.ANTLION_FAMILIAR), 'BST 40: automatic jug before engagement')
+    handler(mate, C.CALL)
+    check(mate:getLocalVar('SQUAD_PET_DONE') == 0 and #mate.spawned == 1, 'BST 40: no duplicate on retry')
+    mate = capped(true)
+    handler(mate, C.CALL + petRule.WHICH_STEP * sabo)
+    check(mate:getLocalVar('SQUAD_PET_DONE') == 0 and #mate.spawned == 0, 'BST 40: capped jug respects the current level')
+    handler(mate, C.CALL + petRule.WHICH_STEP * hare)
+    check(mate:getLocalVar('SQUAD_PET_DONE') == 1 and mate.spawned[1] == xi.petId.HARE_FAMILIAR, 'BST 40: named jug before engagement')
+    mate = capped(false)
+    handler(mate, C.CALL)
+    check(mate:getLocalVar('SQUAD_PET_DONE') == 0 and #mate.spawned == 0, 'BST 40: pet-prohibited zone still refuses')
+    xi.petId, xi.zoneMisc = previous, previousMisc
+end
+
 -- 9. the rule build's listener is put on a bot, not reported as unsupported
 local leader = bot({ id = 1, job = xi.job.WAR })
 b = bot({ id = 1002, job = xi.job.DRG })

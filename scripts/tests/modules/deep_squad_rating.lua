@@ -2,6 +2,30 @@
 -- Disposable xi_test only. The sync case adds two squad unlocks.
 -----------------------------------
 describe('Deep squad gear selection', function()
+    it('picks and wears Evoker spats over Vendor slops on a level 75 Summoner', function()
+        assert(os.getenv('XI_TEST_DISPOSABLE_SPIRE') == '1', 'requires a disposable DB')
+        local job, slot = xi.job.SMN, xi.slot.LEGS
+        local owner = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE, job = job, level = 75 })
+        local spats, slops = xi.item.EVOKERS_SPATS, 15618
+        local a, b = GetSquadItemInfo(spats), GetSquadItemInfo(slops)
+        assert(a.avatarAccuracy == 10)
+        assert(SQUAD_GEAR_SCORE.rate(a, job, 75) > SQUAD_GEAR_SCORE.rate(b, job, 75))
+        UnlockSquadItem(owner:getID(), spats)
+        UnlockSquadItem(owner:getID(), slops)
+        local card = assert(SaveSquadMate(owner:getID(), 1, { name = 'Spatstest', race = xi.race.HUME_M, mjob = job }))
+        SetSquadJob(card, job, 75, 0)
+        SetSquadEquip(card, job, slot, slops)
+        local mate = { id = card, mjob = job, sjob = 0, race = xi.race.HUME_M,
+            jobs = { [job] = { level = 75 } }, equip = { [job] = { [slot] = slops } } }
+        squadAutoEquip(owner, mate)
+        local outfit = mate.equip[job]
+        DeleteSquadMate(owner:getID(), 1)
+        assert(outfit[slot] == spats, 'unexpected leg piece ' .. tostring(outfit[slot]))
+        owner:addItem(spats)
+        local _, missing = xi.recruits.kit.wear(owner, { [slot] = outfit[slot] }, true)
+        assert(missing == 0 and owner:getEquipID(slot) == spats)
+    end)
+
     it('keeps the crossbow and picks bolts even when bullets score higher', function()
         assert(os.getenv('XI_TEST_DISPOSABLE_SPIRE') == '1', 'requires a disposable DB')
         local owner = xi.test.world:spawnPlayer({ zone = xi.zone.WEST_RONFAURE, job = xi.job.RNG, level = 40 })

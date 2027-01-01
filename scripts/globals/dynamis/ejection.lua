@@ -111,10 +111,23 @@ xi.dynamis.ejectPlayer = function(player, forceEject)
     end
 end
 
-xi.dynamis.ejectAllPlayers = function(zone)
+xi.dynamis.ejectAllPlayers = function(zone, expired)
     xi.dynamis.debugPrint('Ejecting all players from Dynamis zone: ' .. tostring(zone:getID()))
     local playersInZone = zone:getPlayers()
     for _, player in pairs(playersInZone) do
-        xi.dynamis.ejectPlayer(player) -- Runs the ejectPlayer function per player.
+        if not expired then
+            xi.dynamis.ejectPlayer(player)
+        elseif
+            player:getCurrentRegion() == xi.region.DYNAMIS and
+            player:getLocalVar(ejectCutsceneQueuedVar) == 0
+        then
+            -- Run expiry is final. Cancel any pending missing-glass grace timer
+            -- and keep cleanup from sending a second clearance warning.
+            local zoneId = zone:getID()
+            xi.dynamis.resetEjectState(player)
+            player:setLocalVar(ejectWarningVar, 1)
+            player:messageSpecial(zones[zoneId].text.DYNAMIS_TIME_EXPIRED)
+            xi.dynamis.performEjectActions(player, zoneId, ejectWarningTimer)
+        end
     end
 end
