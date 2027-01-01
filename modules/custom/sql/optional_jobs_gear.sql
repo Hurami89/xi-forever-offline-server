@@ -188,7 +188,7 @@ UPDATE `item_equipment` SET `level` = 75, `ilevel` = 0, `jobs` = 2097152, `slot`
 UPDATE `item_weapon` SET `ilvl_skill` = 0, `ilvl_parry` = 0, `ilvl_macc` = 0, `delay` = 489, `dmg` = 90 WHERE `itemId` = 20753;
 DELETE FROM `item_mods` WHERE `itemId` = 20753;
 DELETE FROM `item_latents` WHERE `itemId` = 20753;
-INSERT INTO `item_mods` (`itemId`,`modId`,`value`) VALUES (20753,27,5), (20753,161,-500);  -- Epeolatry: DMG:90 Delay:489 Enmity+5 Physical damage taken -5%
+INSERT INTO `item_mods` (`itemId`,`modId`,`value`) VALUES (20753,27,8), (20753,161,-1000), (20753,110,10), (20753,355,61);  -- Epeolatry: DMG:90 Delay:489 Enmity+8 Physical damage taken -10% Parrying skill +10 "Dimidiation"
 UPDATE `item_equipment` SET `level` = 70, `ilevel` = 0, `jobs` = 1048576, `slot` = 4 WHERE `itemId` = 21461;
 UPDATE `item_weapon` SET `ilvl_skill` = 0, `ilvl_parry` = 0, `ilvl_macc` = 0, `delay` = 999, `dmg` = 0 WHERE `itemId` = 21461;
 DELETE FROM `item_mods` WHERE `itemId` = 21461;
