@@ -63,6 +63,22 @@ xi = {}
 world.spell_scrolls = false
 check(squadScrollsOn(normal) == false, 'no hardcore module: the world\'s switch')
 
+local module = 'modules/custom/lua/squad_config'
+local good = package.preload[module]
+package.preload[module] = function()
+    error('interrupted launcher write')
+end
+check(squadScrollsOn(normal) == nil, 'a read error must defer permanent learning')
+package.preload[module] = function()
+    -- An empty Lua file returns no table.
+end
+check(squadScrollsOn(normal) == nil, 'an empty file must defer permanent learning')
+package.preload[module] = good
+world.spell_scrolls = 'false'
+check(squadScrollsOn(normal) == nil, 'a malformed switch must defer permanent learning')
+world.spell_scrolls = true
+check(squadScrollsOn(normal) == true, 'a new read recovers without a server restart')
+
 -- the Gambits catalog asks with the player
 local gs = readAll(ROOT .. '/modules/custom/lua/gambits_squad.lua')
 check(gs:find('pcall(squadScrollsOn, player)', 1, true) ~= nil, 'gambits_squad.lua: the catalog asks the player\'s own rule')

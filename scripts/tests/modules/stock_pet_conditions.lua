@@ -68,6 +68,37 @@ describe('Player Beastmaster stock conditions', function()
         assert(pet:getTarget() and pet:getTarget():getID() == target:getID(), 'Fight did not use the current enemy')
     end)
 
+    it('orders a jug to fight, uses Sic and spends one biscuit through the stock player rules', function()
+        local target = start()
+        player:removeListener('TEST_PET_STOCK')
+        player:equipItem(food, nil, xi.slot.AMMO)
+        assert(player:getEquipID(xi.slot.AMMO) == food)
+        local owner = assert(GetPlayerByID(player:getID()))
+        local member = require('modules/custom/lua/gambits_member')
+        assert(member.install(owner, owner), 'could not install stock player rules')
+        assert(player:getLocalVar('SQUAD_PET_RULES') == 3, 'stock pet rows missing')
+        -- Call Beast briefly starts the same recast as Sic. Check the actual ability.
+        local sicUsed = false
+        owner:addListener('ABILITY_USE', 'STOCK_JUG_SIC', function(_, _, ability)
+            if ability:getID() == xi.jobAbility.SIC then
+                sicUsed = true
+            end
+        end)
+
+        player:addGambit(ai.t.SELF, { ai.c.HAS_PET, 0 }, { ai.r.JA, ai.s.SPECIFIC, xi.jobAbility.SIC })
+        ticks(10)
+        assert(pet:getTarget() and pet:getTarget():getID() == target:getID(), 'stock Fight missed the enemy')
+        -- Fight and Reward share a wall-clock delay. Simulated ticks do not advance it.
+        player:setLocalVar('GAMBIT_PET_NEXT', 0)
+        pet:setHP(math.floor(pet:getMaxHP() / 4))
+        local hp = pet:getHP()
+        ticks(16)
+        assert(player:getItemCount(food) == 1 and pet:getHP() > hp, string.format(
+            'stock Reward failed, HP %d to %d, food %d', hp, pet:getHP(), player:getItemCount(food)))
+        local sic = GetAbility(xi.jobAbility.SIC)
+        assert(sicUsed, string.format('Sic failed for a jug, ability flags %s', sic:getAddType()))
+    end)
+
     it('uses Reward from a pet HP condition only after equipping food', function()
         start()
         pet:setHP(math.floor(pet:getMaxHP() / 4))

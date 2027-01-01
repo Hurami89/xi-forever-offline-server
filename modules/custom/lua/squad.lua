@@ -6959,7 +6959,21 @@ function squadScrollsOn(player)
         package.loaded['modules/custom/lua/squad_config'] = nil
         return require('modules/custom/lua/squad_config')
     end)
-    return ok and type(c) == 'table' and c.spell_scrolls == true
+    -- A stock server without a launcher file uses the default. A partial file
+    -- must not grant spells permanently. bots_party.learn retries a nil rule.
+    if not ok then
+        if tostring(c):find("module 'modules/custom/lua/squad_config' not found", 1, true) then
+            return false
+        end
+
+        return nil
+    end
+
+    if type(c) ~= 'table' or (c.spell_scrolls ~= nil and type(c.spell_scrolls) ~= 'boolean') then
+        return nil
+    end
+
+    return c.spell_scrolls == true
 end
 
 -- a spell scroll given to the squad: true when it was dealt with here (learned, or why not)
