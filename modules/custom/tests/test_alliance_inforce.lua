@@ -422,6 +422,19 @@ check(C.orderOf('stay') == 'here' and select(2, C.orderOf('to ledge')) == 'ledge
     'C.orderOf: a row read back as an order and a value (a mark by its name)')
 check(plans.rowFields('pt2 join order') == 'pt2|join|join|order' and plans.rowFields('follow') == 'all|place|follow|normal' and
     plans.rowFields('koten and mira stand back 15') == 'koten_and_mira|away|standback|15' and plans.rowFields('keep asleep it') == 'all|keepasleep|keepasleep|on', 'aldf fields: who, kind, id, value: ' .. plans.rowFields('koten and mira stand back 15'))
+-- (2027-01-02, blitz) the bots' own words in a tactic's list: the row says who it is for, as any other row
+local wordRows =
+{
+    ['emma 2hr'] = 'emma|once|twohour|on', ['2hr'] = 'all|once|twohour|on', ['all 2hr'] = 'all|once|twohour|on',
+    ['pt2 attack'] = 'pt2|once|attack|on', ['healers stop'] = 'healers|once|stop|on', ['koten and mira 2hr'] = 'koten_and_mira|once|twohour|on',
+    ['emma get up'] = 'emma|once|getupnow|on', ['hold 2hr'] = 'all|hold2hr|hold2hr|on', ['emma hold 2hr'] = 'emma|hold2hr|hold2hr|on',
+    ['emma stop casting'] = 'emma|hold|hold|magic', ['emma dances'] = 'all|-|-|-',
+}
+for call, want in pairs(wordRows) do
+    local got = plans.rowFields(call)
+    check(got == want, string.format('alto fields of "%s": %s, not %s', call, want, got))
+end
+check(C.rowKey('emma 2hr', true) == nil and C.rowKey('emma attack') == nil, 'how a call is made is as before: no key for these words')
 -- the conflict rule (D11): one row per who and kind; a narrower who is no conflict
 check(C.rowKey('defend on') == C.rowKey('defend off') and C.rowKey('pt2 defend off') ~= C.rowKey('defend on') and C.rowKey('follow far') == C.rowKey('to marks') and
     C.rowKey('getup safe') == '|getup' and C.rowKey('rest off') == '|rest' and C.rowKey('stand back 15') == '|away', 'D11: the keys of the new rows')

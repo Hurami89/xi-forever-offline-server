@@ -7309,6 +7309,14 @@ plans.rowFields = function(call)
 
     local okR, _, kind, _, who = pcall(calls.rowKey, call, true)
     local okO, id, value = pcall(calls.orderOf, call)
+    if okR and kind == nil and type(calls.wordOrder) == 'function' then
+        -- (2027-01-02) "emma 2hr", "pt2 attack", "healers stop": who it is for, and which order
+        local okW, whoW, idW = pcall(calls.wordOrder, call)
+        if okW and idW ~= nil then
+            kind, who, id, value = 'once', whoW, idW, 'on'
+        end
+    end
+
     local shown = okR and who ~= nil and who ~= '' and string.gsub(who, ' ', '_') or 'all'
     return string.format('%s|%s|%s|%s', shown, okR and kind or '-', okO and id or '-', okO and value or '-')
 end
