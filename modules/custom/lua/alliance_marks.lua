@@ -2269,7 +2269,8 @@ M.kiteTurn = function(bot, st, leader)
     end
 
     -- a plain "stop" (it holds the member back for a while) ends the kite too
-    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > now or st.stopped ~= nil then
+    local holdNow = GetSimulationTime and GetSimulationTime() or now
+    if bot:getLocalVar('SQUAD_FIGHT_ON_HOLD') > holdNow or st.stopped ~= nil then
         endKite(bot, leader, k.phase == 'run' and 'kite off, bringing it back' or 'kite off')
 
         return false

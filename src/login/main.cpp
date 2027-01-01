@@ -19,6 +19,7 @@
 ===========================================================================
 */
 
+#include "common/pause_admission.h"
 #include "connect_application.h"
 
 // openssl applink.c prevents issues with debug vs release vs threaded/single threaded .dlls at runtime
@@ -32,6 +33,10 @@ auto main(int argc, char** argv) -> int
 {
     const auto connectApp = std::make_unique<ConnectApplication>(argc, argv);
 
+#ifndef _WIN32
+    PauseAdmission lobby;
+    lobby.markLobbyReady();
+#endif
     connectApp->run();
 
     return 0;

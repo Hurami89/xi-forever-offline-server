@@ -127,11 +127,12 @@ describe('Squad models across parties', function()
         end
 
         assert(owner:getPartySize() == 6 and owner:getAllianceSize() == 18)
-        xi.test.world:skipTime(2)
     end
 
     it('honors support for party one from party three when the local healer is out of MP', function()
         formAlliance({ [1] = xi.job.PLD, [3] = xi.job.WHM, [16] = xi.job.WHM }, 'Healpt')
+        xi.test.world:skipTime(2)
+
         local tank = assert(GetPlayerByID(ids[1]))
         local localHealer = assert(GetPlayerByID(ids[3]))
         local spare = assert(GetPlayerByID(ids[16]))
@@ -186,6 +187,8 @@ describe('Squad models across parties', function()
 
     it('sends the owner both manual and rolled models beyond the first five', function()
         formAlliance({}, 'Sample')
+        xi.test.world:skipTime(2)
+
         local manual = {}
         for _, card in ipairs(GetSquad(owner:getID())) do
             assert(cards[card.slot] == card.id)
@@ -211,5 +214,11 @@ describe('Squad models across parties', function()
         end
 
         refresh(rolls)
+    end)
+
+    it('checkpoints and resumes with all 17 New squad mates', function()
+        formAlliance({}, 'Paused')
+        assert(xi.test.world:checkpointForPause(owner))
+        assert(owner:getPartySize() == 6 and owner:getAllianceSize() == 18)
     end)
 end)

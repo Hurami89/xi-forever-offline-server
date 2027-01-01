@@ -91,6 +91,11 @@ void PersistBatch::add(CCharEntity* PChar, const IsLogout logout)
     PChar->takeCharVarChanges(charVars);
 }
 
+void PersistBatch::writeCheckpoint() const
+{
+    writeRows(*this);
+}
+
 void PersistBatch::write()
 {
     TracyZoneScoped;

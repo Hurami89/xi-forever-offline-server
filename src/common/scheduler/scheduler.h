@@ -51,6 +51,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #ifdef TRACY_ENABLE
 #include <tracy/Tracy.hpp>
@@ -247,6 +248,8 @@ public:
 
         closeRequested_.store(true, std::memory_order_relaxed);
 
+        cancelPauseWaiters();
+
         // NOTE: The order of operations is important here
 
         mainContext_.stop();
@@ -261,6 +264,63 @@ public:
     [[nodiscard]] auto closeRequested() const noexcept -> bool
     {
         return closeRequested_.load(std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] auto isSimulationPaused() const noexcept -> bool
+    {
+        return simulationPaused_.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] auto isSimulationBlocked() const noexcept -> bool
+    {
+        return drainingSimulation_ || isSimulationPaused();
+    }
+
+    // Main-thread only. Park new intervals while existing callbacks drain.
+    void beginSimulationPause()
+    {
+        drainingSimulation_ = true;
+    }
+
+    // Main-thread only. A suspended simulation callback may still have
+    // work to do after an await, so pause admission must wait for its return.
+    [[nodiscard]] auto hasSimulationWorkInFlight() const noexcept -> bool
+    {
+        return inFlightSimulation_ != 0;
+    }
+
+    // Must be called on the mainContext_ thread.
+    void setSimulationPaused(const bool paused)
+    {
+        simulationPaused_.store(paused, std::memory_order_release);
+        drainingSimulation_ = false;
+        if (!paused)
+        {
+            cancelPauseWaiters();
+        }
+    }
+
+    // Suspends the calling main-thread coroutine until simulation resumes or shutdown is requested.
+    [[nodiscard]] auto waitWhileSimulationPaused() -> Task<bool>
+    {
+        if (!isSimulationBlocked())
+        {
+            co_return false;
+        }
+
+        while (isSimulationBlocked() && !closeRequested())
+        {
+            auto waiter = std::make_shared<asio::steady_timer>(mainContext_, asio::steady_timer::time_point::max());
+            pauseWaiters_.push_back(waiter);
+            const auto [ec] = co_await waiter->async_wait(asio::as_tuple(detail::recycled(asio::use_awaitable)));
+            std::ignore     = ec;
+            if ((co_await asio::this_coro::cancellation_state).cancelled() != asio::cancellation_type::none)
+            {
+                co_return true;
+            }
+        }
+
+        co_return true;
     }
 
     // spawnOnWorkerThread
@@ -338,12 +398,34 @@ public:
                             co_return;
                         }
 
+                        if (this->isSimulationBlocked())
+                        {
+                            co_await this->waitWhileSimulationPaused();
+                            if ((co_await asio::this_coro::cancellation_state).cancelled() != asio::cancellation_type::none || this->closeRequested())
+                            {
+                                co_return;
+                            }
+
+                            // Re-seed with the original random phase so zone timers stay staggered on resume.
+                            deadline = std::chrono::steady_clock::now() + phase;
+                            continue;
+                        }
+
                         if constexpr (detail::IsInvocableReturnsVoid<T>)
                         {
                             fn();
                         }
                         else
                         {
+                            ++inFlightSimulation_;
+                            struct InFlight
+                            {
+                                std::size_t& count;
+                                ~InFlight()
+                                {
+                                    --count;
+                                }
+                            } inFlight{ inFlightSimulation_ };
                             co_await fn();
                         }
 
@@ -529,12 +611,28 @@ private:
         co_await timer.async_wait(detail::recycled(asio::use_awaitable));
     }
 
+    void cancelPauseWaiters()
+    {
+        for (const auto& weakWaiter : pauseWaiters_)
+        {
+            if (const auto waiter = weakWaiter.lock())
+            {
+                waiter->cancel();
+            }
+        }
+        pauseWaiters_.clear();
+    }
+
     std::thread::id mainThreadId_{ std::this_thread::get_id() };
 
     std::atomic<bool> closeRequested_{ false };
+    std::atomic<bool> simulationPaused_{ false };
+    std::size_t       inFlightSimulation_{ 0 };
+    bool              drainingSimulation_{ false };
 
     asio::io_context                                           mainContext_;
     asio::executor_work_guard<asio::io_context::executor_type> mainGuard_;
+    std::vector<std::weak_ptr<asio::steady_timer>>             pauseWaiters_;
 
     asio::thread_pool workerPool_;
 };

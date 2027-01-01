@@ -49,6 +49,8 @@ public:
     auto getSessionsByIP(uint32 ip) -> std::vector<MapSession*>;
 
     void cleanupSessions(IPP mapIPP);
+    void tapAllSessions();
+    auto soloPauseSession() const -> const MapSession*;
     void shutdown();
 
     void destroySession(IPP ipp);

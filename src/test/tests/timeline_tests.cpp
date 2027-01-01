@@ -42,14 +42,14 @@ class ScopedTimeOffset
 {
 public:
     explicit ScopedTimeOffset(const timer::duration offset)
-    : saved_(timer::time_offset)
+    : saved_(timer::time_offset.load(std::memory_order_relaxed))
     {
         timer::add_offset(offset);
     }
 
     ~ScopedTimeOffset()
     {
-        timer::time_offset = saved_;
+        timer::time_offset.store(saved_, std::memory_order_relaxed);
     }
 
     ScopedTimeOffset(const ScopedTimeOffset&)                    = delete;
@@ -58,7 +58,7 @@ public:
     auto operator=(ScopedTimeOffset&&) -> ScopedTimeOffset&      = delete;
 
 private:
-    timer::duration saved_;
+    const timer::duration::rep saved_;
 };
 
 // Appends a marker each time it runs, and never asks to stop repeating.

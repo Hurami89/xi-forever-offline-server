@@ -26,6 +26,14 @@
 #include <common/macros.h>
 #include <common/timer.h>
 
+#ifndef _WIN32
+#include <asio/local/stream_protocol.hpp>
+#endif
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+
 #include "map_config.h"
 #include "zone.h"
 
@@ -38,6 +46,8 @@ class IPCClient;
 class MapNetworking;
 class MapStatistics;
 class CZone;
+class CCharEntity;
+struct MapSession;
 
 //
 // Exposed globals
@@ -93,6 +103,8 @@ public:
     // TODO: gameState()
 
 private:
+    friend class CLuaSimulation;
+
     Application& application_;
     Scheduler&   scheduler_;
 
@@ -110,4 +122,23 @@ private:
     std::unique_ptr<IPCClient>     ipcClient_;
     std::atomic<timer::time_point> watchdogLastUpdate_;
     MapConfig&                     config_;
+
+    bool                   worldPaused_{ false };
+    timer::time_point      pauseStartedSteady_{};
+    auto                   saveCheckpointOnMainThread(const CCharEntity* expectedHuman) -> bool;
+    auto                   hasSoloSession(const std::string& login) -> const MapSession*;
+    auto                   pauseSimulation(CCharEntity* expectedHuman) -> bool;
+    auto                   resumeSimulation() -> bool;
+    earth_time::duration   pauseTimerRemainder_{};
+    earth_time::time_point pauseStartedEarth_{};
+    CCharEntity*           pauseOwner_{};
+
+#ifndef _WIN32
+    std::string                                             pauseControlSocketPath_;
+    std::unique_ptr<asio::local::stream_protocol::acceptor> pauseControlAcceptor_;
+    auto                                                    pauseTopologyReady() const -> bool;
+    void                                                    startPauseControlServer();
+    auto                                                    acceptPauseControlLoop() -> Task<void>;
+    auto                                                    handlePauseControlClient(asio::local::stream_protocol::socket socket) -> Task<void>;
+#endif
 };

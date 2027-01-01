@@ -60,7 +60,7 @@ end
 
 -- the clock the squad's food uses (squad.lua eatIfNeeded: SQUAD_FOOD_UNTIL)
 local function sysNow()
-    local f = rawget(_G, 'GetSystemTime')
+    local f = GetSimulationTime or GetSystemTime
     return type(f) == 'function' and f() or os.time()
 end
 
@@ -138,7 +138,7 @@ function B.tick(mob)
         return
     end
 
-    local now = os.time()
+    local now = (GetSimulationTime or os.time)()
     if now < (call(mob, 'getLocalVar', 'SQUAD_BUFFS_AT') or 0) then
         return
     end
@@ -174,7 +174,7 @@ function B.restore(player, trust, mate)
         return 0
     end
 
-    local now = os.time()
+    local now = (GetSimulationTime or os.time)()
     local age = math.max(0, now - (snap.at or now))
     if age > B.MAX_AGE_SECS then
         B.forget(ownerId, mateId)

@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 
 #include "cbasetypes.h"
@@ -37,12 +38,18 @@ using clock      = std::chrono::steady_clock;
 using duration   = clock::duration;
 using time_point = clock::time_point;
 
-inline const time_point start_time = clock::now();
-inline duration         time_offset{ 0 };
+inline const time_point           start_time = clock::now();
+inline std::atomic<duration::rep> time_offset{ 0 };
+inline std::atomic<duration::rep> frozen_at{ 0 };
 
 inline auto now() -> time_point
 {
-    return clock::now() + time_offset;
+    const auto frozen = frozen_at.load(std::memory_order_acquire);
+    if (frozen != 0)
+    {
+        return time_point{ duration{ frozen } };
+    }
+    return clock::now() + duration{ time_offset.load(std::memory_order_relaxed) };
 }
 
 inline auto get_uptime() -> duration
@@ -67,12 +74,25 @@ inline auto from_utc(const earth_time::time_point& utc_tp = earth_time::now()) -
 
 inline void add_offset(const duration& additional_offset)
 {
-    time_offset += additional_offset;
+    time_offset.fetch_add(additional_offset.count(), std::memory_order_relaxed);
+}
+
+// Only the simulation thread changes the clock. Readers may run on workers.
+inline void freeze(const time_point& started)
+{
+    frozen_at.store((started.time_since_epoch() + duration{ time_offset.load(std::memory_order_relaxed) }).count(),
+                    std::memory_order_release);
+}
+
+inline void thaw(const duration& paused)
+{
+    add_offset(-paused);
+    frozen_at.store(0, std::memory_order_release);
 }
 
 inline void reset_offset()
 {
-    time_offset = duration{ 0 };
+    time_offset.store(0, std::memory_order_relaxed);
 }
 
 // Gets the Earth milliseconds of a duration.

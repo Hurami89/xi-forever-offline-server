@@ -21,10 +21,16 @@
 
 #include "world_application.h"
 
+#include "common/pause_admission.h"
+
 auto main(int argc, char** argv) -> int
 {
     const auto worldApp = std::make_unique<WorldApplication>(argc, argv);
 
+#ifndef _WIN32
+    PauseAdmission lobby;
+    lobby.markLobbyReady(".world-lobby-v1");
+#endif
     worldApp->run();
 
     return 0;

@@ -21,12 +21,20 @@
 
 #include "map_engine.h"
 
+#include "char_recast_container.h"
+#include "lua/lua_base_entity.h"
+#include "packets/s2c/0x063_miscdata_status_icons.h"
+#include "packets/s2c/0x119_abil_recast.h"
+
+#include "common/pause_admission.h"
 #include "map_progress.h"
+#include "map_session.h"
 
 #include "common/debug.h"
 #include "common/huffman.h"
 #include "common/ipp.h"
 #include "common/logging.h"
+#include "common/lua.h"
 #include "common/settings.h"
 #include "common/timer.h"
 #include "common/utils.h"
@@ -42,6 +50,7 @@
 #include "map_statistics.h"
 #include "mob_spell_list.h"
 #include "monstrosity.h"
+#include "party.h"
 #include "persist_batch.h"
 #include "roe.h"
 #include "spell.h"
@@ -64,6 +73,7 @@
 #include "utils/fishingutils.h"
 #include "utils/gardenutils.h"
 #include "utils/guildutils.h"
+#include "utils/hardcoreutils.h"
 #include "utils/instanceutils.h"
 #include "utils/itemutils.h"
 #include "utils/mobutils.h"
@@ -78,7 +88,15 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <cstdlib>
+#include <filesystem>
 #include <thread>
+#include <utility>
+
+#ifndef _WIN32
+#include <asio/read_until.hpp>
+#include <asio/write.hpp>
+#include <sys/stat.h>
+#endif
 
 #ifdef _WIN32
 #include <io.h>
@@ -95,6 +113,23 @@ MapEngine::MapEngine(Application& application, MapConfig& config)
 
 MapEngine::~MapEngine()
 {
+#ifndef _WIN32
+    if (pauseControlAcceptor_)
+    {
+        asio::error_code ec;
+        pauseControlAcceptor_->close(ec);
+        pauseControlAcceptor_.reset();
+    }
+    if (!pauseControlSocketPath_.empty())
+    {
+        std::error_code ec;
+        std::filesystem::remove(pauseControlSocketPath_, ec);
+    }
+#endif
+    if (worldPaused_)
+    {
+        resumeSimulation();
+    }
     networking_->sessions().shutdown();
     itemutils::FreeItemList();
     battleutils::FreeWeaponSkillsList();
@@ -327,6 +362,10 @@ auto MapEngine::init() -> Task<void>
         scheduler_.postToWorkerThread(sampleProgress());
     }
 
+#ifndef _WIN32
+    startPauseControlServer();
+#endif
+
     // If this was a "--rebuild-navmeshes" run, we're using xi_map more like a tool. So, bail
     // out now.
     if (config_.rebuildNavmeshes)
@@ -351,7 +390,7 @@ auto MapEngine::init() -> Task<void>
 // normal work that resumed while the watchdog was flushing the log.
 auto MapEngine::sampleProgress() -> Task<void>
 {
-    map_progress::Sampler sampler{ timer::now(), {} };
+    map_progress::Sampler sampler{ timer::clock::now(), {} };
     while (!scheduler_.closeRequested())
     {
         co_await scheduler_.yieldFor(1s);
@@ -360,7 +399,7 @@ auto MapEngine::sampleProgress() -> Task<void>
             co_return;
         }
 
-        const auto now       = timer::now();
+        const auto now       = timer::clock::now();
         const auto heartbeat = watchdogLastUpdate_.load();
         const auto previous  = sampler.previous;
         if (heartbeat != timer::time_point{} && sampler.due(now, heartbeat))
@@ -369,7 +408,12 @@ auto MapEngine::sampleProgress() -> Task<void>
             const auto age   = std::chrono::duration_cast<std::chrono::milliseconds>(now - heartbeat).count();
             const auto gap   = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous).count();
             ShowInfoFmt("[map-progress] age={}ms sampleGap={}ms sequence={} last={} zone={} char={}",
-                        std::max<int64>(0, age), gap, point.sequence, magic_enum::enum_name(point.step), point.zone, map_progress::subject.load(std::memory_order_relaxed));
+                        std::max<int64>(0, age),
+                        gap,
+                        point.sequence,
+                        magic_enum::enum_name(point.step),
+                        point.zone,
+                        map_progress::subject.load(std::memory_order_relaxed));
         }
     }
 }
@@ -384,7 +428,7 @@ auto MapEngine::watchdogUpdater() -> Task<void>
         // We do this because if the main thread is blocked severely enough to trigger the watchdog,
         // your server is degraded - likely beyond repair.
         map_progress::mark(map_progress::Step::Heartbeat);
-        watchdogLastUpdate_ = timer::now();
+        watchdogLastUpdate_ = timer::clock::now();
         co_await scheduler_.yieldFor(kMainThreadBacklogThreshold);
     }
 }
@@ -399,15 +443,23 @@ auto MapEngine::watchdogWatcher() -> Task<void>
         period *= 2;
     }
 
-    const auto periodMs = (period > 0) ? std::chrono::milliseconds(period) : 2000ms;
+    const auto periodMs = [period]
+    {
+        if (period > 0)
+        {
+            return std::chrono::milliseconds(period);
+        }
 
-    watchdogLastUpdate_ = timer::now();
+        return 2000ms;
+    }();
+
+    watchdogLastUpdate_ = timer::clock::now();
 
     // Run "forever"
     while (!scheduler_.closeRequested())
     {
         const auto lastUpdate = watchdogLastUpdate_.load();
-        if ((timer::now() - lastUpdate) >= periodMs)
+        if ((timer::clock::now() - lastUpdate) >= periodMs)
         {
             if (debug::isRunningUnderDebugger())
             {
@@ -558,3 +610,444 @@ auto MapEngine::config() const -> MapConfig&
 {
     return config_;
 }
+
+namespace
+{
+
+auto isActiveCharacter(const CCharEntity* PChar) -> bool
+{
+    return PChar->status != xi::Status::Disappear && PChar->status != xi::Status::Shutdown;
+}
+
+auto isPrivateBotSession(const CCharEntity* PChar) -> bool
+{
+    return hardcoreutils::isBotPlayer(PChar) && hardcoreutils::isBotPlayerId(PChar->id) &&
+           PChar->PSession && PChar->PSession->client_ipp == IPP{};
+}
+
+} // namespace
+
+auto MapEngine::saveCheckpointOnMainThread(const CCharEntity* expectedHuman) -> bool
+{
+    TracyZoneScoped;
+
+    constexpr auto            fields = CharPersist::Position | CharPersist::Effects | CharPersist::Equip | CharPersist::Look;
+    PersistBatch              batch;
+    std::vector<CCharEntity*> characters;
+
+    zoneutils::ForEachZone(
+        [&](CZone* PZone)
+        {
+            PZone->ForEachChar(
+                [&](CCharEntity* PChar)
+                {
+                    if (isActiveCharacter(PChar))
+                    {
+                        characters.push_back(PChar);
+                    }
+                });
+        });
+
+    if (std::ranges::count(characters, expectedHuman) != 1 ||
+        std::ranges::any_of(characters, [expectedHuman](const CCharEntity* PChar)
+                            {
+                                return PChar != expectedHuman && !isPrivateBotSession(PChar);
+                            }))
+    {
+        return false;
+    }
+
+    if (!serverutils::CheckpointVolatileServerVars())
+    {
+        return false;
+    }
+
+    const auto committed = db::checkedTransaction(
+        [&]
+        {
+            const auto human = db::preparedStmt(
+                "SELECT chars.charid FROM chars JOIN char_stats USING (charid) JOIN char_jobs USING (charid) "
+                "JOIN char_exp USING (charid) WHERE chars.charid = ? AND chars.accid = ? FOR UPDATE",
+                expectedHuman->id,
+                expectedHuman->accid);
+            if (!human || !human->next() || expectedHuman->GetMJob() == xi::Job::NONE ||
+                std::to_underlying(expectedHuman->GetMJob()) >= MAX_JOBTYPE ||
+                std::to_underlying(expectedHuman->GetSJob()) >= MAX_JOBTYPE)
+            {
+                throw std::runtime_error("Missing required character data for pause checkpoint");
+            }
+
+            const auto* party = expectedHuman->PParty;
+            for (auto* PChar : characters)
+            {
+                const auto* memberParty = PChar->PParty;
+                if (PChar == expectedHuman ||
+                    (party && memberParty &&
+                     (party == memberParty || (party->m_PAlliance && party->m_PAlliance == memberParty->m_PAlliance))))
+                {
+                    charutils::SaveCharStats(PChar);
+                    charutils::SaveCharExp(PChar, PChar->GetMJob());
+                }
+
+                if (PChar == expectedHuman)
+                {
+                    charutils::SavePlayTime(PChar);
+                    charutils::SaveCharJob(PChar, PChar->GetMJob());
+                    if (PChar->GetSJob() != xi::Job::NONE)
+                    {
+                        charutils::SaveCharJob(PChar, PChar->GetSJob());
+                    }
+                    charutils::SaveEminenceData(PChar);
+                }
+
+                static_cast<const CCharRecastContainer&>(*PChar->PRecastContainer).checkpointAbilities();
+                PChar->setPersist(fields);
+                batch.add(PChar, IsLogout::No);
+            }
+            batch.writeCheckpoint();
+        });
+
+    if (!committed)
+    {
+        for (auto* PChar : characters)
+        {
+            PChar->setPersist(fields);
+            for (const auto& row : batch.charVars)
+            {
+                if (row.charid == PChar->id)
+                {
+                    PChar->setVolatileCharVar(row.name, row.value, row.expiry);
+                }
+            }
+        }
+        return false;
+    }
+
+    ShowInfoFmt("Checkpoint saved for one human and {} bot character(s)", characters.size() - 1);
+    return true;
+}
+
+auto MapEngine::hasSoloSession(const std::string& login) -> const MapSession*
+{
+    const auto* session = networking_->sessions().soloPauseSession();
+    if (!session || login.empty() || std::ranges::any_of(login, [](const unsigned char c)
+                                                         {
+                                                             return c < 32 || c > 126;
+                                                         }))
+    {
+        return nullptr;
+    }
+
+    std::size_t humans        = 0;
+    bool        foundExpected = false;
+    zoneutils::ForEachZone(
+        [&](CZone* PZone)
+        {
+            PZone->ForEachChar(
+                [&](CCharEntity* PChar)
+                {
+                    if (isActiveCharacter(PChar) && !isPrivateBotSession(PChar))
+                    {
+                        ++humans;
+                        foundExpected |= PChar == session->PChar.get();
+                    }
+                });
+        });
+    if (humans != 1 || !foundExpected)
+    {
+        return nullptr;
+    }
+
+    const auto account = db::preparedStmt("SELECT id FROM accounts WHERE login = ? LIMIT 1", login);
+    if (!account || !account->next() || account->get<uint32>("id") != session->accountID)
+    {
+        return nullptr;
+    }
+
+    const auto admitted = db::preparedStmt(
+        "SELECT charid, accid, client_addr, client_port FROM accounts_sessions "
+        "WHERE NOT (accid >= ? AND charid >= ? AND charid < ? AND client_addr = 0 AND client_port = 0) LIMIT 2",
+        hardcoreutils::BotAccountBase,
+        hardcoreutils::BotCharacterBase,
+        hardcoreutils::BotCharacterEnd);
+    if (!admitted || admitted->rowsCount() != 1 || !admitted->next() ||
+        admitted->get<uint32>("accid") != session->accountID ||
+        admitted->get<uint32>("charid") != session->charID ||
+        admitted->get<uint32>("client_addr") != session->client_ipp.getIP() ||
+        admitted->get<uint16>("client_port") != session->client_ipp.getPort())
+    {
+        return nullptr;
+    }
+
+    return session;
+}
+
+auto MapEngine::pauseSimulation(CCharEntity* expectedHuman) -> bool
+{
+    if (!saveCheckpointOnMainThread(expectedHuman))
+    {
+        return false;
+    }
+
+    pauseStartedSteady_ = timer::clock::now();
+    pauseStartedEarth_  = earth_time::now();
+    pauseOwner_         = expectedHuman;
+    worldPaused_        = true;
+    timer::freeze(pauseStartedSteady_);
+    scheduler_.setSimulationPaused(true);
+    return true;
+}
+
+auto MapEngine::resumeSimulation() -> bool
+{
+    if (!worldPaused_)
+    {
+        return !scheduler_.isSimulationBlocked();
+    }
+
+    const auto paused     = timer::clock::now() - pauseStartedSteady_;
+    const auto earthNow   = earth_time::now();
+    const auto startEpoch = earth_time::timestamp(pauseStartedEarth_);
+    const auto endEpoch   = earth_time::timestamp(earthNow);
+    const auto wallSeconds = std::max(0s, std::chrono::seconds{ static_cast<int64>(endEpoch) - startEpoch });
+    const auto wallPaused  = std::max(earth_time::duration::zero(), earthNow - pauseStartedEarth_);
+    const auto available   = wallPaused + pauseTimerRemainder_;
+    const auto shift       = std::min(wallSeconds, std::chrono::floor<std::chrono::seconds>(available));
+    pauseTimerRemainder_   = std::min(available - shift, earth_time::duration{ 1s });
+    const auto resumeEpoch = startEpoch + static_cast<uint32>(shift.count());
+    timer::thaw(paused);
+    worldPaused_ = false;
+
+    const auto committed = db::checkedTransaction(
+        [&]
+        {
+            zoneutils::ForEachZone(
+                [](CZone* PZone)
+                {
+                    PZone->ForEachChar(
+                        [](CCharEntity* PChar)
+                        {
+                            if (isActiveCharacter(PChar))
+                            {
+                                static_cast<const CCharRecastContainer&>(*PChar->PRecastContainer).checkpointAbilities();
+                            }
+                        });
+                });
+
+            const sol::optional<sol::table> callTimer = lua["xi"]["callTimer"];
+            if (!callTimer)
+            {
+                return;
+            }
+
+            const sol::object callback = (*callTimer)["onSimulationResume"];
+            if (callback.is<sol::protected_function>())
+            {
+                const auto onResume = callback.as<sol::protected_function>();
+                const auto result   = onResume(CLuaBaseEntity(pauseOwner_), startEpoch, resumeEpoch);
+                if (!result.valid())
+                {
+                    const sol::error error = result;
+                    throw std::runtime_error(error.what());
+                }
+            }
+        });
+    if (!committed)
+    {
+        ShowError("Pause resume persistence failed, stopping the map server");
+        if (!scheduler_.closeRequested())
+        {
+            application_.requestExit();
+        }
+        return false;
+    }
+
+    auto* owner = std::exchange(pauseOwner_, nullptr);
+    if (!scheduler_.closeRequested())
+    {
+        scheduler_.setSimulationPaused(false);
+        networking_->sessions().tapAllSessions();
+        owner->pushPacket<GP_SERV_COMMAND_MISCDATA::STATUS_ICONS>(owner);
+        owner->pushPacket<GP_SERV_COMMAND_ABIL_RECAST>(owner);
+    }
+    ShowInfoFmt("World simulation resumed (compensated {}ms)", timer::count_milliseconds(paused));
+    return true;
+}
+
+#ifndef _WIN32
+auto MapEngine::pauseTopologyReady() const -> bool
+{
+    if (!PauseAdmission::lobbyReady() || !PauseAdmission::lobbyReady(".world-lobby-v1"))
+    {
+        return false;
+    }
+
+    const auto ipp   = networking_->ipp();
+    const auto zones = db::preparedStmt("SELECT zoneid FROM zone_settings WHERE zoneip <> ? OR zoneport <> ? LIMIT 1",
+                                        ipp.getIPString(),
+                                        ipp.getPort());
+    return zones && zones->rowsCount() == 0;
+}
+
+void MapEngine::startPauseControlServer()
+{
+    const char* ctlPath = std::getenv("XIFO_PAUSE_CONTROL_SOCKET");
+    if (ctlPath == nullptr || *ctlPath == '\0' || config_.lazyZones ||
+        config_.ipp.getIPString() != "127.0.0.1" ||
+        config_.rebuildNavmeshes || config_.isTestServer || !PauseAdmission::enabled())
+    {
+        return;
+    }
+
+    try
+    {
+        const asio::local::stream_protocol::endpoint endpoint(ctlPath);
+        auto                                         acceptor = std::make_unique<asio::local::stream_protocol::acceptor>(scheduler_.mainContext());
+        acceptor->open(endpoint.protocol());
+        acceptor->bind(endpoint);
+        pauseControlSocketPath_ = ctlPath;
+        if (::chmod(ctlPath, 0600) != 0)
+        {
+            throw std::system_error(errno, std::generic_category(), "chmod pause socket");
+        }
+        acceptor->listen();
+        pauseControlAcceptor_ = std::move(acceptor);
+        scheduler_.postToMainThread(acceptPauseControlLoop());
+        ShowInfoFmt("Pause control socket listening at {}", pauseControlSocketPath_);
+    }
+    catch (const std::exception& e)
+    {
+        ShowWarningFmt("Failed to bind pause control socket '{}': {}", pauseControlSocketPath_, e.what());
+        if (!pauseControlSocketPath_.empty())
+        {
+            std::error_code ec;
+            std::filesystem::remove(pauseControlSocketPath_, ec);
+            pauseControlSocketPath_.clear();
+        }
+    }
+}
+
+auto MapEngine::acceptPauseControlLoop() -> Task<void>
+{
+    while (pauseControlAcceptor_ && pauseControlAcceptor_->is_open() && !scheduler_.closeRequested())
+    {
+        auto [ec, socket] = co_await pauseControlAcceptor_->async_accept(asio::as_tuple(detail::recycled(asio::use_awaitable)));
+        if (ec)
+        {
+            if (ec == asio::error::operation_aborted || scheduler_.closeRequested())
+            {
+                break;
+            }
+            ShowWarningFmt("Pause control accept error: {}", ec.message());
+            co_await scheduler_.yieldFor(100ms);
+            continue;
+        }
+        scheduler_.postToMainThread(handlePauseControlClient(std::move(socket)));
+    }
+}
+
+auto MapEngine::handlePauseControlClient(asio::local::stream_protocol::socket socket) -> Task<void>
+{
+    PauseAdmission admission;
+    bool           ownsPause = false;
+    bool           draining  = false;
+    std::string    buffer;
+    try
+    {
+        while (!scheduler_.closeRequested())
+        {
+            const auto [readEc, bytes] = co_await asio::async_read_until(
+                socket, asio::dynamic_buffer(buffer, 128), '\n', asio::as_tuple(detail::recycled(asio::use_awaitable)));
+            if (readEc)
+            {
+                break;
+            }
+
+            const auto command = buffer.substr(0, bytes - 1);
+            buffer.erase(0, bytes);
+            std::string_view reply = "REFUSED\n";
+            if (command == "CAPABILITIES" && pauseTopologyReady())
+            {
+                reply = "XIFO_SOLO_LEASE_1\n";
+            }
+            else if (command.starts_with("STATUS "))
+            {
+                reply = "INELIGIBLE\n";
+                if (!scheduler_.isSimulationBlocked() && pauseTopologyReady() && hasSoloSession(command.substr(7)))
+                {
+                    reply = "ELIGIBLE\n";
+                }
+            }
+            else if (command.starts_with("PAUSE ") && !ownsPause &&
+                     admission.acquire(LOCK_EX))
+            {
+                const auto login = command.substr(6);
+                if (!scheduler_.isSimulationBlocked() && pauseTopologyReady() && hasSoloSession(login))
+                {
+                    draining = true;
+                    scheduler_.beginSimulationPause();
+                    const auto deadline = timer::clock::now() + 2s;
+                    while (scheduler_.hasSimulationWorkInFlight() && !scheduler_.closeRequested() &&
+                           timer::clock::now() < deadline)
+                    {
+                        co_await scheduler_.yieldFor(5ms);
+                    }
+                    if (!scheduler_.closeRequested() && !scheduler_.hasSimulationWorkInFlight() && pauseTopologyReady())
+                    {
+                        if (const auto* session = hasSoloSession(login))
+                        {
+                            ownsPause = pauseSimulation(session->PChar.get());
+                        }
+                    }
+                    if (!ownsPause)
+                    {
+                        scheduler_.setSimulationPaused(false);
+                    }
+                    draining = false;
+                }
+                if (ownsPause)
+                {
+                    ShowInfo("World simulation paused");
+                    reply = "PAUSED\n";
+                }
+                else
+                {
+                    admission.release();
+                }
+            }
+            else if (command == "RESUME" && ownsPause)
+            {
+                const auto resumed = resumeSimulation();
+                ownsPause          = false;
+                if (!resumed)
+                {
+                    co_return;
+                }
+                admission.release();
+                reply = "RUNNING\n";
+            }
+
+            const auto [writeEc, written] = co_await asio::async_write(
+                socket, asio::buffer(reply.data(), reply.size()), asio::as_tuple(detail::recycled(asio::use_awaitable)));
+            if (writeEc)
+            {
+                break;
+            }
+        }
+    }
+    catch (const std::exception& error)
+    {
+        ShowWarningFmt("Pause control failed: {}", error.what());
+    }
+    if (ownsPause)
+    {
+        resumeSimulation();
+    }
+    else if (draining)
+    {
+        scheduler_.setSimulationPaused(false);
+    }
+
+    co_return;
+}
+#endif

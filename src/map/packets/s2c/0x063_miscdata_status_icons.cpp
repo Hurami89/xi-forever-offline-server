@@ -48,9 +48,9 @@ GP_SERV_COMMAND_MISCDATA::STATUS_ICONS::STATUS_ICONS(const CCharEntity* PChar)
                 if (PEffect.GetDuration() > 0s && !PEffect.HasEffectFlag(xi::StatusEffectFlag::HideTimer))
                 {
                     // this value overflows, but the client expects the overflowed timestamp and corrects it
-                    uint32 seconds = timer::count_seconds(PEffect.GetStartTime() - timer::now() + PEffect.GetDuration());
-                    seconds += earth_time::vanadiel_timestamp();
-                    timestamp = seconds * 60;
+                    const auto remaining = PEffect.GetStartTime() + PEffect.GetDuration() - timer::now();
+                    const auto seconds   = static_cast<uint32>(std::max<int64>(0, timer::count_seconds(remaining)));
+                    timestamp            = (earth_time::vanadiel_timestamp() + seconds) * 60;
                 }
                 packet.icons[i]      = PEffect.GetIcon();
                 packet.timestamps[i] = timestamp;

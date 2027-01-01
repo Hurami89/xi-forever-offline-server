@@ -291,6 +291,7 @@ void TestChar::setEntity(std::unique_ptr<CCharEntity> entity) const
     if (session_)
     {
         session_->charID          = entity->id;
+        session_->accountID       = entity->accid;
         session_->PChar           = std::move(entity);
         session_->PChar->PSession = session();
     }

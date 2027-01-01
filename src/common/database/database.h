@@ -144,6 +144,8 @@ private:
 template <typename... Args>
 auto runPrepared(Query query, Args&&... args) -> std::unique_ptr<ResultSet>;
 
+extern thread_local bool failOnStatementError;
+
 // The number of values each row's projection yields, or 0 when it isn't a projection at all.
 template <typename ProjectFn, typename T>
 consteval auto rowWidth() -> std::size_t
@@ -212,6 +214,9 @@ auto checkStatementUsage() -> void;
 // Inside another transaction it joins that one, so a throw rolls back the outer transaction too.
 auto transaction(const Fn<void() const>& transactionFn) -> bool;
 
+// Checkpoints also need to catch SQL failures from legacy void save functions.
+auto checkedTransaction(const Fn<void() const>& transactionFn) -> bool;
+
 auto getTableColumnNames(const std::string& tableName) -> std::vector<std::string>;
 
 //
@@ -225,7 +230,12 @@ auto detail::runPrepared(const Query query, Args&&... args) -> std::unique_ptr<R
     TracyZoneString(query.view());
 
     const auto params = lowerBoundValues(std::forward<Args>(args)...);
-    return getDatabase().execute(query, params);
+    auto       result = getDatabase().execute(query, params);
+    if (!result && failOnStatementError)
+    {
+        throw std::runtime_error("Checkpoint SQL statement failed");
+    }
+    return result;
 }
 
 template <detail::IsBindableOrMaybe... Args>

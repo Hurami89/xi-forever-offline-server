@@ -1,6 +1,27 @@
 /*
 ===========================================================================
 
+  Copyright (c) 2026 LandSandBoat Dev Teams
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see http://www.gnu.org/licenses/
+
+===========================================================================
+*/
+
+/*
+===========================================================================
+
   XI: Forever Offline (2026-11-23): hardcore modes (Iron / Steel / Silver) and Randomized.
 
   A hardcore character carries the char var "[HC]Mode" (1 = Iron, 2 = Steel, 3 = Silver). Its rates come from the
@@ -92,15 +113,19 @@ namespace hardcoreutils
     // recruit, parties with anyone, Steel and Silver included: the callers of canGroup leave bot players out. Bot
     // ACCOUNTS start at 21000000 and bot CHARACTERS use 16000000-16777215 (modules/custom/cpp/bots.cpp BotAccBase,
     // BotCharBase, BotCharEnd).
+    inline constexpr uint32 BotAccountBase   = 21000000;
+    inline constexpr uint32 BotCharacterBase = 16000000;
+    inline constexpr uint32 BotCharacterEnd  = 0x01000000;
+
     inline auto isBotPlayer(const CCharEntity* PChar) -> bool
     {
-        return PChar != nullptr && PChar->accid >= 21000000;
+        return PChar != nullptr && PChar->accid >= BotAccountBase;
     }
 
     // the same for a character that may not be loaded in this zone
     inline auto isBotPlayerId(uint32 charId) -> bool
     {
-        return charId >= 16000000 && charId < 0x01000000;
+        return charId >= BotCharacterBase && charId < BotCharacterEnd;
     }
 
     // (2026-12-18) The player a New squad mate (a bot player of its own) belongs to, 0 = nobody's: a bot player of the
