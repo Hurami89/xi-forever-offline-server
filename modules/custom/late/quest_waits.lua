@@ -6,7 +6,7 @@
 --   * Chocobo's Wounds: era = one Vana'diel day between feedings (about 58 minutes, six times); short = 1 minute.
 --   * The Fanged One (RNG): era = the old tiger wanders for about 3.5 minutes before it dies; short = about 1 minute.
 --   * Forge Your Destiny (SAM, Mumeito): era = three Vana'diel days at the forge (about 2.9 hours); short = 1 hour.
---   * Yomi Okuri (SAM AF2, 2026-12-04): era = the next Japanese midnight after The Sacred Katana; short = a zone.
+--   * Yomi Okuri (SAM AF2): after The Sacred Katana and the feather trade, short waits require only a zone change.
 --   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
 --     His pause after handing back a second or third stage weapon (2026-12-24, Zellious): era = until the next conquest
 --     tally; short = an hour. He says how long it is either way.
@@ -229,6 +229,22 @@ m:addOverride('xi.server.onServerStart', function()
                 end
 
                 return base(player, npc)
+            end
+
+            -- The feather handoff has its own clock. Check it at the conversation
+            -- so a saved midnight deadline also clears after leaving Norg.
+            local handoff = quest.sections[2][xi.zone.NORG]['Jaucribaix']
+            local trigger = handoff.onTrigger
+            handoff.onTrigger = function(player, npc)
+                if
+                    quest:getVar(player, 'Prog') == 4 and
+                    not quest:getMustZone(player) and
+                    quest:getVar(player, 'Wait') > GetSystemTime()
+                then
+                    quest:setVar(player, 'Wait', 0)
+                end
+
+                return trigger(player, npc)
             end
         end)
         if not okY then

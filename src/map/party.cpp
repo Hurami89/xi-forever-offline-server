@@ -1053,9 +1053,7 @@ void CParty::ReloadParty()
             trustCount = static_cast<CCharEntity*>(PLeader)->PTrusts.size();
         }
 
-        // FFXI Offline (co-op): do members other than the leader have trusts (squad mates) out? Stock only knows
-        // the leader's, so the squad mates of a second player were in nobody's party list. While only the leader
-        // has trusts out, everything below is sent exactly as before.
+        // Pass the receiving player to GROUP_TBL only when another member has Trusts.
         bool othersHaveTrusts = false;
         for (const auto* PMember : members)
         {
@@ -1089,19 +1087,6 @@ void CParty::ReloadParty()
                 if (PPartyMember)
                 {
                     PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PPartyMember, j, memberinfo.flags, PChar->getZone());
-
-                    // Inject the party leader's trusts into the party list
-                    // (FFXI Offline: only while no other member has trusts out; otherwise they are listed below)
-                    CBattleEntity* PLeader = GetLeader();
-                    if (PLeader != nullptr && !othersHaveTrusts)
-                    {
-                        for (auto* PTrust : static_cast<CCharEntity*>(PLeader)->PTrusts)
-                        {
-                            j++;
-                            // trusts don't persist over zonelines, so we know their zone has be the same as the leader.
-                            PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PTrust, j);
-                        }
-                    }
                 }
                 else
                 {
@@ -1111,11 +1096,9 @@ void CParty::ReloadParty()
                 j++;
             }
 
-            // FFXI Offline (co-op): another member has trusts (squad mates) out too. Every trust in this player's
-            // zone is then listed once, after the players and in the order of the party table sent above
-            // (GP_SERV_COMMAND_GROUP_TBL): the leader's, then the other members'. Players and trusts together
-            // never pass six (IsFull, and the squad's own check), so the numbers stay within the list.
-            if (othersHaveTrusts)
+            // Mirror GROUP_TBL even when only the leader has Trusts. Insert each visible
+            // Trust once after all players, never once per player in the loop above.
+            if (trustCount != 0 || othersHaveTrusts)
             {
                 const auto listTrusts = [&](const CBattleEntity* PMember)
                 {

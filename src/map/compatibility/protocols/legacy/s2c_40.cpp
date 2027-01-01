@@ -42,9 +42,6 @@ namespace
 // Size of legacy client's entity list.
 constexpr uint16 kEntityCount = 0x800;
 
-// Legacy clients know jobs WAR through SCH (1-20).
-constexpr uint8 kMaxJob = 20;
-
 // Legacy clients store 31 ability recast timers.
 constexpr std::size_t kRecastSlots = 31;
 
@@ -85,7 +82,7 @@ auto talkNumName(MapSession*, CBasicPacket& packet) -> Result
 auto extendedJob(MapSession*, CBasicPacket& packet) -> Result
 {
     const auto job = packet.ref<uint8>(0x04);
-    if (job == 0 || job > kMaxJob || packet.ref<uint8>(0x05) > 1)
+    if (job == 0 || job > kLastJob || packet.ref<uint8>(0x05) > 1)
     {
         return Result::Drop;
     }
@@ -201,6 +198,14 @@ auto wpos(MapSession*, CBasicPacket& packet) -> Result
 // Everything after the Mog House field (item level, unity, mastery) is newer than legacy clients.
 auto cliStatus(MapSession*, CBasicPacket& packet) -> Result
 {
+    packet.ref<uint8>(0x0C) = clampMainJob(packet.ref<uint8>(0x0C));
+    const auto subJob       = packet.ref<uint8>(0x0E);
+    if (clampSubJob(subJob) != subJob)
+    {
+        packet.ref<uint8>(0x0E) = 0;
+        packet.ref<uint8>(0x0F) = 0; // No level for an unsupported support job.
+    }
+
     packet.setSize(0x54);
     return Result::Rewritten;
 }

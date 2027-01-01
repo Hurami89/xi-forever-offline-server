@@ -132,6 +132,24 @@ end
 local owner = player(4)
 local CARD = 7
 
+-- A rule can ask before engagement. Keep the zone restriction, and do not
+-- replace an existing jug pet on the next pass.
+do
+    local cmd = require('modules/custom/lua/squad_pet_rule').COMMANDS
+    local originalIds = xi.petId
+    dofile(SERVER .. '/scripts/enum/pet_id.codegen.lua')
+    local bst = bot({ job = xi.job.BST, card = CARD, level = 75 })
+    bst.vars.GAMBIT_LEADER = owner:getID()
+    bst.noPets = true
+    check(not Pets.command(bst, cmd.CALL) and not bst.pet, 'BST waits while the zone disallows pets')
+    bst.noPets = false
+    check(not bst:isEngaged() and bst:getTarget() == nil and Pets.command(bst, cmd.CALL) and bst.pet ~= nil,
+        'BST can call a jug out of combat without a target')
+    local kept = bst.pet
+    check(not Pets.command(bst, cmd.CALL) and bst.pet == kept, 'existing jug pet stays')
+    xi.petId = originalIds
+end
+
 -- ---------------------------------------------------------------- A: the Summoner section
 do
     -- a fixed avatar: Garuda is the one it calls

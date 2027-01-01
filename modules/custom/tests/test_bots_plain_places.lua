@@ -209,6 +209,21 @@ do
     moved, spot = ask()
     check(moved and spot and spot.x > 2, 'an active designated tank keeps precedence')
     tank.vars.SQUAD_ROLE = 0
+    -- A player who switched to tank can receive the thief's hate even
+    -- while the monster has turned to the thief. Same for a squad tank.
+    local oldX, oldZ = me.x, me.z
+    me.x, me.z, thief.x, thief.z = -2, 0, -2.7, 0
+    crab.target = thief
+    for _, assigned in ipairs({ me, pld }) do
+        function thief:getPartyWithTrusts() return { tank, assigned, self } end
+        assigned.vars.SQUAD_ROLE = 17
+        ask()
+        check(thief.vars.SQUAD_SATA_READY == 76, 'managed Trick Attack transfers hate to assigned tank ' .. assigned.id)
+        assigned.vars.SQUAD_ROLE = 0
+        check(xi.bots.trickAnchor(thief, crab, thief) == thief, 'without an assigned tank do not pick a bystander')
+    end
+    me.x, me.z, crab.target, pld.vars.SQUAD_ROLE = oldX, oldZ, tank, 1
+    function thief:getPartyWithTrusts() return { tank, pld, self } end
     thief.vars.SQUAD_SATA_MANAGED, thief.vars.SQUAD_POSITION = 0, 0
     thief.x = 2.7
     function thief:hasRecast(_, id) return id == 64 end
@@ -222,6 +237,10 @@ do
     thief.z = 0
     turn()
     check(used == 1, 'automatic Trick Attack once on line')
+    crab.target = thief
+    turn()
+    check(used == 2, 'automatic Trick Attack can also transfer the thief\'s hate')
+    used, crab.target = 1, tank
     pld.x, thief.x = -3.5, -4.05
     moved, spot = turn()
     check(moved and spot and spot.x >= -3.85 and used == 1, 'just outside reach, keep closing with room for the movement tolerance')
