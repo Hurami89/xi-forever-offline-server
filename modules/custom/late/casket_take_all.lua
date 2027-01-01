@@ -26,6 +26,15 @@ local MAX_DISTANCE  = 10                            -- you still have to stand b
 local MENU_BYTES    = 148                           -- a menu is one chat packet (GP_SERV_COMMAND_CHAT_STD Mes[150])
 local PICK_TITLE    = 'Take which?'
 local LEAVE         = 'Leave the rest'
+local MENU_NUMBER   = '[caskets]MenuNumber'
+
+-- The client can still answer a previous menu after a new one has replaced
+-- its callback. The echoed question must identify this particular prompt.
+local function nextQuestion(player, title)
+    local number = player:getLocalVar(MENU_NUMBER) % 9999 + 1
+    player:setLocalVar(MENU_NUMBER, number)
+    return string.format('%s [%d]', title, number)
+end
 
 -- the game gives these by the 33 (scripts/globals/caskets.lua multipleItems)
 local BULK = set{
@@ -223,8 +232,8 @@ local function takeAll(player, npc)
 end
 
 -- The list's labels: every one fits the one packet, and no two are the same (the answer comes back as the label)
-local function labelsFor(names)
-    local fixed = #PICK_TITLE + 2 + #LEAVE + 2
+local function labelsFor(names, title)
+    local fixed = #title + 2 + #LEAVE + 2
 
     local function build(limit)
         local seen, labels, used = {}, {}, fixed
@@ -290,7 +299,12 @@ end
 
 -- What is left in the casket, by name. One menu closes before the next opens, hence the short wait.
 showList = function(player, chestId, spawned)
+    local number = player:getLocalVar(MENU_NUMBER)
     player:timer(100, function(chooser)
+        if chooser:getLocalVar(MENU_NUMBER) ~= number then
+            return
+        end
+
         local chest = stillThere(chooser, chestId, spawned)
         if chest == nil then
             return
@@ -310,8 +324,9 @@ showList = function(player, chestId, spawned)
             return
         end
 
+        local title = nextQuestion(chooser, PICK_TITLE)
         local options = {}
-        for index, label in ipairs(labelsFor(names)) do
+        for index, label in ipairs(labelsFor(names, title)) do
             local row = rows[index]
             options[index] =
             {
@@ -324,7 +339,7 @@ showList = function(player, chestId, spawned)
 
         options[#options + 1] = { LEAVE, leave }
 
-        chooser:customMenu({ title = PICK_TITLE, options = options })
+        chooser:customMenu({ title = title, options = options, matchQuestion = true })
     end)
 end
 
@@ -348,7 +363,8 @@ m:addOverride('xi.caskets.onTrigger', function(player, npc)
     local spawned = npc:getLocalVar('[caskets]SPAWNTIME')
 
     player:customMenu({
-        title   = string.format('Treasure casket: %d item%s', count, count == 1 and '' or 's'),
+        title         = nextQuestion(player, string.format('Treasure casket: %d item%s', count, count == 1 and '' or 's')),
+        matchQuestion = true,
         options =
         {
             {

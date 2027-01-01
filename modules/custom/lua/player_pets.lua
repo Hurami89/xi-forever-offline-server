@@ -137,7 +137,8 @@ function P.command(player, command)
             target == nil or
             not target:isAlive() or
             (petTarget ~= nil and petTarget:getID() == target:getID()) or
-            player:checkDistance(target) > how[3]
+            -- CAbilityState measures reach to the target's edge, including both hitboxes.
+            player:checkDistance(target) > how[3] + player:getHitboxSize() + target:getHitboxSize()
         then
             return false
         end

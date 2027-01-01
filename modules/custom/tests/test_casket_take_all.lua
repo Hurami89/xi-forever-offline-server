@@ -68,6 +68,9 @@ end
 
 local function person(free)
     local p = { bag = {}, trove = {}, temps = {}, pool = {}, gil = 0, free = free or 10, far = 2, said = {}, lines = {} }
+    local vars = {}
+    p.getLocalVar = function(_, k) return vars[k] or 0 end
+    p.setLocalVar = function(_, k, v) vars[k] = v end
     p.getLeaderID = function() return 1 end
     p.getZoneID = function() return 172 end
     p.getAlliance = function() return { p } end
@@ -89,7 +92,7 @@ end
 -- temporary items
 local p, n = person(), chest({ LOOT_TYPE = 1, GIL = 300 })
 touch(p, n)
-check(p.menu and p.menu.title == 'Treasure casket: 2 items' and gameOpened == 0, 'the menu comes first')
+check(p.menu and p.menu.title:match('^Treasure casket: 2 items') and gameOpened == 0, 'the menu comes first')
 check(n.vars['[caskets]SPAWNSTATUS'] == 1 and p.gil == 0, 'closing the menu leaves the casket shut and unpaid')
 p.menu.options[1][2](p)
 check(p.temps[5001] and p.temps[5002] and n.gone and p.gil == 300, 'take all: both items, the gil, and the casket goes')
@@ -132,14 +135,14 @@ p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700, ITEM3 = 701,
 touch(p, n); p.menu.options[2][2](p)
 check(gameOpened == opened, "Choose does not open the game's own window")
 check(n.vars['[caskets]SPAWNSTATUS'] == 2 and p.gil == 100 and cards == before + 1, 'Choose opens the casket: the lid, the gil, the card')
-check(p.menu.title == 'Take which?' and labels(p.menu) == 'Bronze sword|Leather vest|Leave the rest' and next(p.bag) == nil, 'and lists what is inside by name')
+check(p.menu.title:find('Take which?', 1, true) == 1 and labels(p.menu) == 'Bronze sword|Leather vest|Leave the rest' and next(p.bag) == nil, 'and lists what is inside by name')
 p.menu.options[2][2](p)
 check(p.bag[701] == 1 and p.bag[700] == nil and n.vars['[caskets]ITEM3'] == 0 and not n.gone, 'a pick hands over that one item')
 check(labels(p.menu) == 'Bronze sword|Leave the rest', 'and the list comes back with what is left')
 p.menu.options[2][2](p)
 check(n.vars['[caskets]ITEM1'] == 700 and not n.gone and p.bag[700] == nil, 'leaving the rest leaves it')
 p.menu = nil; touch(p, n)
-check(p.menu.title == 'Treasure casket: 1 item', 'the casket asks again at the next touch')
+check(p.menu.title:match('^Treasure casket: 1 item ') ~= nil, 'the casket asks again at the next touch')
 p.menu.options[2][2](p); p.menu.options[1][2](p)
 check(p.bag[700] == 1 and n.gone and p.gil == 100 and cards == before + 1, 'the last pick ends it; the gil and the card came once')
 
@@ -222,6 +225,26 @@ p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700, LOCKED = 1 }
 check(p.menu == nil, 'a locked casket keeps its lock')
 p, n = person(), chest({ LOOT_TYPE = 2, ITEMS_SET = 1, ITEM1 = 700, PARTYID = 9 }); touch(p, n)
 check(p.menu == nil, "another party's casket")
+
+-- A new touch can supersede the 100ms timer or a reply still in flight.
+p, n = person(), chest({ LOOT_TYPE = 1, ITEMS_SET = 1, TEMP1 = 5001, TEMP2 = 5002 })
+local delayed
+p.timer = function(_, _, fn) delayed = fn end
+touch(p, n)
+local first = p.menu
+first.options[2][2](p)
+touch(p, n)
+local second = p.menu
+check(second.matchQuestion and second.title ~= first.title, 'the previous Take all reply must not match another touch')
+delayed(p)
+check(p.menu == second, 'old picker timer does not replace the newer menu')
+second.options[2][2](p)
+delayed(p)
+check(p.menu.matchQuestion and p.menu ~= second and not next(p.temps), 'only the current picker opens')
+local picker = p.menu
+picker.options[1][2](p)
+delayed(p)
+check(p.menu.title ~= picker.title and p.temps[5001] and not p.temps[5002], 'new question after each pick')
 
 -- the potion's odds and size
 roll = 0.099

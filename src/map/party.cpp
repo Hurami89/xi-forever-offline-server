@@ -52,6 +52,35 @@
 namespace
 {
 
+// Keep the 0x076 reply and the regular broadcast in the same order as GROUP_TBL.
+void AppendPartyTrusts(CParty& party, CCharEntity* PChar, uint8 j)
+{
+    const auto* PLeader = party.GetLeader();
+    const auto listTrusts = [&](const CBattleEntity* PMember)
+    {
+        const auto* PCharMember = dynamic_cast<const CCharEntity*>(PMember);
+        if (PCharMember == nullptr || PCharMember->getZone() != PChar->getZone())
+        {
+            return;
+        }
+
+        for (auto* PTrust : PCharMember->PTrusts)
+        {
+            PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PTrust, j);
+            j++;
+        }
+    };
+
+    listTrusts(PLeader);
+    for (const auto* PMember : party.members)
+    {
+        if (PMember != PLeader)
+        {
+            listTrusts(PMember);
+        }
+    }
+}
+
 void ApplyLevelSync(CCharEntity* PChar, uint8 syncLevel)
 {
     // Level Sync clears buffs even if the player's level stays the same.
@@ -1100,29 +1129,7 @@ void CParty::ReloadParty()
             // Trust once after all players, never once per player in the loop above.
             if (trustCount != 0 || othersHaveTrusts)
             {
-                const auto listTrusts = [&](const CBattleEntity* PMember)
-                {
-                    const auto* PCharMember = dynamic_cast<const CCharEntity*>(PMember);
-                    if (PCharMember == nullptr || PCharMember->getZone() != PChar->getZone())
-                    {
-                        return;
-                    }
-
-                    for (auto* PTrust : PCharMember->PTrusts)
-                    {
-                        PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(PTrust, j);
-                        j++;
-                    }
-                };
-
-                listTrusts(PLeader);
-                for (const auto* PMember : members)
-                {
-                    if (PMember != PLeader)
-                    {
-                        listTrusts(PMember);
-                    }
-                }
+                AppendPartyTrusts(*this, PChar, j);
             }
         }
     }
@@ -1138,7 +1145,8 @@ void CParty::ReloadPartyMembers(CCharEntity* PChar)
     }
 
     PChar->ReloadPartyDec();
-    PChar->pushPacket<GP_SERV_COMMAND_GROUP_TBL>(this);
+    const auto* PLeader = m_PAlliance ? nullptr : GetLeader();
+    PChar->pushPacket<GP_SERV_COMMAND_GROUP_TBL>(this, PLeader && PChar->getZone() == PLeader->getZone(), m_PAlliance ? nullptr : PChar);
 
     int alliance = 0;
 
@@ -1167,6 +1175,11 @@ void CParty::ReloadPartyMembers(CCharEntity* PChar)
             PChar->pushPacket<GP_SERV_COMMAND_GROUP_LIST>(memberinfo.id, memberinfo.name, memberinfo.flags, j, zoneid);
         }
         j++;
+    }
+
+    if (!m_PAlliance)
+    {
+        AppendPartyTrusts(*this, PChar, j);
     }
 }
 

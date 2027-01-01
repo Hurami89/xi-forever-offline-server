@@ -39,7 +39,10 @@ local PP = require('modules/custom/lua/player_pets')
 local C = R.COMMANDS
 local GM = dofile(SERVER .. '/modules/custom/lua/gambits_member.lua')
 local ids = 0
-local function foe(id) return { getID = function() return id end, isAlive = function() return true end } end
+local function foe(id)
+    return { getID = function() return id end, isAlive = function() return true end,
+        getHitboxSize = function(self) return self.size or 0 end }
+end
 local function pet(hpp, target, other)
     return
     {
@@ -53,6 +56,7 @@ local function you(job, lvl, hasPet, target)
     local p = { id = ids, pet = hasPet, target = target, vars = {}, recasts = {}, used = {}, said = {}, listeners = {}, dist = 3, mp = 100, over = 0, area = true }
     function p:getID() return self.id end
     function p:getName() return 'Quaiton' end
+    function p:getHitboxSize() return self.size or 0 end
     function p:getMainJob() return job end
     function p:getMainLvl() return lvl end
     function p:getPet() return self.pet end
@@ -162,6 +166,15 @@ check(ask(bst, C.FIGHT) == 69, 'Fight enters a new ability state at the exact pe
 check(ask(bst, C.REWARD) == nil, 'a previous ability state is not a new success')
 bst.action = xi.action.category.BASIC_ATTACK
 check(ask(bst, C.REWARD) == 78, 'Reward retries when the player is free')
+-- Stock Fight uses the same edge-to-edge range as CAbilityState.
+local edge = you(BST, 50, pet(100), foe(15))
+edge.size, edge.target.size = 0.5, 1.5
+function edge:checkDistance(other) return other == self.pet and 5 or self.dist end
+edge.dist = 18.01
+check(ask(edge, C.FIGHT) == nil and edge:getLocalVar('GAMBIT_PET_NEXT') == 0, 'outside both hitboxes waits')
+edge.dist = 18
+local attack, enemy = ask(edge, C.FIGHT)
+check(attack == 69 and enemy == edge.target, 'Fight at the exact edge of player and enemy hitboxes')
 local d = you(DRG, 50, nil)
 check(ask(d, C.CALL) == 61, 'Call Wyvern')
 d.pet, d.target = pet(100), foe(7)

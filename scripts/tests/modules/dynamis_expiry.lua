@@ -9,6 +9,7 @@ describe('Dynamis-Beaucedine expiration', function()
         local zone = { vars = {} }
         local dyna =
         {
+            getZoneMessageID = xi.dynamis.getZoneMessageID,
             dynaIDLookup = { [area] = { entryZone = xi.zone.BEAUCEDINE_GLACIER } },
             dynaInfoEra  = { [area] = { ejectPos = { 0, 0, 0, 0, xi.zone.BEAUCEDINE_GLACIER } } },
         }
@@ -116,6 +117,7 @@ describe('Dynamis-Beaucedine expiration', function()
 
     it('displays the final 30 seconds and uses singular and plural units', function()
         local dyna, zone, p = run()
+        assert(text.DYNAMIS_TIME_UPDATE_1 == 7341 and text.DYNAMIS_TIME_UPDATE_2 == 7342)
         for _, row in ipairs({
             { 30, text.DYNAMIS_TIME_UPDATE_2, 30, 0 },
             { 1, text.DYNAMIS_TIME_UPDATE_1, 1, 0 },
@@ -133,6 +135,31 @@ describe('Dynamis-Beaucedine expiration', function()
         assert(#p.messages == 0)
     end)
 
+    it('warns about lost clearance instead of fishing during the 30 second grace period', function()
+        local dyna, _, p = run()
+        dyna.ejectPlayer(p)
+        assert(#p.timers == 2 and p.timers[1].ms == 2000 and p.timers[2].ms == 30000)
+        p.timers[1].fn(p)
+        local warning = p.messages[1]
+        assert(#p.messages == 1 and warning[1] == 7178 and warning[2] == 0 and warning[3] == 30)
+        assert(not p.stopped)
+        p.timers[2].fn(p)
+        assert(p.stopped and p.timers[3].ms == 2000 and p.timers[4].ms == 12000)
+        p.timers[3].fn(p)
+        assert(p.cutscene == 100 and #p.messages == 1)
+    end)
+
+    it('uses the same clearance warning with no grace on forced removal', function()
+        local dyna, _, p = run()
+        dyna.ejectPlayer(p, true)
+        assert(#p.timers == 2 and p.timers[1].ms == 2000 and p.timers[2].ms == 2000)
+        p.timers[1].fn(p)
+        local warning = p.messages[1]
+        assert(#p.messages == 1 and warning[1] == 7178 and warning[2] == 0 and warning[3] == 0)
+        p.timers[2].fn(p)
+        assert(p.stopped and p.timers[3].ms == 4000 and p.timers[4].ms == 14000)
+    end)
+
     it('ends the run once at the deadline without starting a missing-glass timer', function()
         local dyna, zone, p, env = run()
         env.now = 999
@@ -140,7 +167,7 @@ describe('Dynamis-Beaucedine expiration', function()
         assert(not p.stopped and #p.timers == 0)
         env.now = 1000
         dyna.dynamisTick(zone)
-        assert(p.stopped and #p.messages == 1 and p.messages[1][1] == text.DYNAMIS_TIME_EXPIRED)
+        assert(p.stopped and #p.messages == 1 and p.messages[1][1] == 7344)
         assert(#p.timers == 2 and p.timers[1].ms == 2000 and p.timers[2].ms == 12000)
         p.timers[1].fn(p)
         assert(p.cutscene == 100)

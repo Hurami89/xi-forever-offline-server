@@ -492,7 +492,7 @@ xi.dynamis.dynaIDLookup =
     },
     [xi.zone.DYNAMIS_BEAUCEDINE] =
     {
-        text = { NO_LONGER_HAVE_CLEARANCE = zones[xi.zone.DYNAMIS_BEAUCEDINE].text.MEMBERS_LEVELS_ARE_RESTRICTED + 49 },
+        text = { NO_LONGER_HAVE_CLEARANCE = zones[xi.zone.DYNAMIS_BEAUCEDINE].text.NO_LONGER_HAVE_CLEARANCE },
         entryZone = xi.zone.BEAUCEDINE_GLACIER,
     },
     [xi.zone.DYNAMIS_XARCABARD] =
