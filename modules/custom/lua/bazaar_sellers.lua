@@ -720,6 +720,11 @@ ensure = function(zone)
 end
 B.ensure = ensure
 
+-- who sits where now: zoneId -> { day, npcs = { [npcId] = seller } } (the Bazaar Board, late/bazaar_board.lua)
+function B.live()
+    return live
+end
+
 local isArea = {}
 for _, id in ipairs(B.AREAS) do
     isArea[id] = true
