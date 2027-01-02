@@ -532,9 +532,11 @@ end
 -- skills, abilities and spells are not touched by it. value: 0 by job, 3 Melee, 4 Ranged, 5 Off; 1 and 2 are "on" and "off" of before:
 -- on is Melee (a Ranger and a Corsair shot too then: Ranged), off ended the hits alone: Ranged for one whose rules shoot.
 -- by job: Ranged for a Ranger and a Corsair, Off for WHM, BLM, BRD and SMN (a hit feeds the monster TP), Melee for the rest
+-- (2027-01-02, Discord Hexblood: a Geomancer with Range Melee and Attack "By job (Off)" hit the monster) Off for SCH and GEO
+-- too, as the menu says and as the bots do (bots_party.lua NO_MELEE)
 -- -> { mode = 'melee' | 'ranged' | 'off', chosen = the player chose it, rules = its Ranged attack rules count }
 M.SHOOTERS  = { [11] = true, [17] = true }
-M.NO_SWINGS = { [3] = true, [4] = true, [10] = true, [15] = true }
+M.NO_SWINGS = { [3] = true, [4] = true, [10] = true, [15] = true, [20] = true, [21] = true }
 function M.attackMode(value, jobId, shoots)
     if value == 4 or (value == 1 and M.SHOOTERS[jobId]) or (value == 2 and (shoots or M.SHOOTERS[jobId])) then
         return { mode = 'ranged', chosen = true, rules = true }
