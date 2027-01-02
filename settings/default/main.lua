@@ -287,6 +287,7 @@ xi.settings.main =
     -- 0 or a missing key = the server's own calculation, which follows today's retail and is out of era.
     ERA_ELEMENTAL_MAGIC_DAMAGE      = 1, -- 1 = elemental nukes (tiers I-IV, -ga I-III, Ancient Magic I-II) cast by players, bot players and squad mates use the pre-2013 base damage formula with era-measured values: about 10-38% less base damage. Monsters and other spells are unchanged (modules/custom/lua/era_elemental_magic_damage.lua).
     ERA_MOB_MAGIC_EVASION           = 1, -- 1 = a monster's magic evasion follows the monster rank C curve, not the player rank C skill cap (the same to level 60, +37 at level 75), and the level penalty counts inside the accuracy difference. Magic evasion a monster's script set or raised to the curve or above is kept; a magic evasion down effect keeps its full size. Closer to era measurements, but no definitive data exists: likely only partly accurate (modules/custom/lua/era_mob_magic_evasion.lua).
+    ERA_DAY_WEATHER_CAP             = 1, -- 1 = the day and weather multiplier stops at 1.35, not 1.40; only gear bonuses on top of matching day and double weather are cut (modules/custom/lua/era_day_weather_cap.lua).
 
     -- CELEBRATIONS
     EXPLORER_MOOGLE_LV              = 10, -- Enables Explorer Moogle teleports and sets required level. Zero to disable.

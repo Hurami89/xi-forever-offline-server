@@ -188,6 +188,8 @@ custom/lua/era_aquaveil.lua
 custom/lua/era_elemental_magic_damage.lua
 # Monster magic evasion on the monster rank C curve, level penalty inside the accuracy difference (main.ERA_MOB_MAGIC_EVASION)
 custom/lua/era_mob_magic_evasion.lua
+# Day and weather multiplier capped at 1.35 (main.ERA_DAY_WEATHER_CAP)
+custom/lua/era_day_weather_cap.lua
 
 # Harvest Festival: re-apply costumes and announce the event
 custom/lua/halloween_festival.lua
