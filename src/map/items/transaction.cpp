@@ -28,6 +28,7 @@
 #include "ai/states/item_state.h"
 #include "data/enums/item_state.h"
 #include "entities/char_entity.h"
+#include "enums/item_lockflg.h"
 #include "enums/msg_std.h"
 #include "item_container.h"
 #include "items/item.h"
@@ -127,7 +128,8 @@ auto applyItemUpdate(CCharEntity* PChar, xi::Container LocationID, uint8 slotID,
         }
 
         PItem->setQuantity(newQuantity);
-        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(LocationID, slotID, newQuantity);
+        // Ammo in use stays equipped: without its flag the client takes the stack for a loose one after every shot.
+        PChar->pushPacket<GP_SERV_COMMAND_ITEM_NUM>(LocationID, slotID, newQuantity, isEquippedAmmo ? ItemLockFlg::NoDrop : ItemLockFlg::Normal);
     }
     else if (newQuantity == 0)
     {

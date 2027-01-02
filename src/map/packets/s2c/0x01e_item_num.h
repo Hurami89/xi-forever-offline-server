@@ -23,8 +23,7 @@
 
 #include "base.h"
 #include "data/enums/container.h"
-
-enum class ItemLockFlg : uint8_t;
+#include "enums/item_lockflg.h"
 
 // https://github.com/atom0s/XiPackets/tree/main/world/server/0x001E
 // This packet is sent by the server to inform the client that an item change has happened within a container.
@@ -40,5 +39,5 @@ public:
         uint8_t       padding00; // Undocumented padding? 0x00 or 0xFF seen.
     };
 
-    GP_SERV_COMMAND_ITEM_NUM(xi::Container locationId, uint8_t slotId, uint32_t quantity);
+    GP_SERV_COMMAND_ITEM_NUM(xi::Container locationId, uint8_t slotId, uint32_t quantity, ItemLockFlg flag = ItemLockFlg::Normal);
 };
