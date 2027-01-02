@@ -636,12 +636,14 @@ describe('Optional jobs: the Rune Fencer\'s relic weapon, the Geomancer\'s bell,
         xi.test.world:tick()
         assert(run:getEquipID(xi.slot.MAIN) ~= 20753, 'Epeolatry worn at level 74')
         run:setLevel(75)
-        local enmity, taken = run:getMod(xi.mod.ENMITY), run:getMod(xi.mod.DMGPHYS)
+        local enmity, taken, parry = run:getMod(xi.mod.ENMITY), run:getMod(xi.mod.DMGPHYS), run:getMod(xi.mod.PARRY)
         run:equipItem(20753, nil, xi.slot.MAIN)
         xi.test.world:tick()
         assert(run:getEquipID(xi.slot.MAIN) == 20753, 'Epeolatry not worn at level 75')
-        assert(run:getMod(xi.mod.ENMITY) - enmity == 5, 'Enmity ' .. (run:getMod(xi.mod.ENMITY) - enmity))
-        assert(run:getMod(xi.mod.DMGPHYS) - taken == -500, 'physical damage taken ' .. (run:getMod(xi.mod.DMGPHYS) - taken))
+        -- (2027-01-01, Albe; measured, and the owner: a tank's weapon) Enmity +8, physical damage taken -10 %, Parrying skill +10
+        assert(run:getMod(xi.mod.ENMITY) - enmity == 8, 'Enmity ' .. (run:getMod(xi.mod.ENMITY) - enmity))
+        assert(run:getMod(xi.mod.DMGPHYS) - taken == -1000, 'physical damage taken ' .. (run:getMod(xi.mod.DMGPHYS) - taken))
+        assert(run:getMod(xi.mod.PARRY) - parry == 10, 'Parrying skill ' .. (run:getMod(xi.mod.PARRY) - parry))
         assert(run:getWeaponDmg() == 90, 'damage ' .. run:getWeaponDmg())
     end)
 

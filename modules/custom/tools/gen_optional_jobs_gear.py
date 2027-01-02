@@ -97,7 +97,7 @@ GEAR = [
 WEAPON_MODS = {"MATT": (28, '"Magic Atk. Bonus"+{v}'), "EVA": (68, "Evasion+{v}"), "PARRY": (110, "Parrying skill +{v}"),
                "INT": (12, "INT+{v}"), "MND": (13, "MND+{v}"), "MACC": (30, "Magic Accuracy+{v}"), "GEO": (961, "Geomancy+{v}"),
                "MP": (5, "MP+{v}"), "HANDBELL": (124, "Handbell skill +{v}"), "ENM": (27, "Enmity+{v}"),
-               "PDT": (161, "Physical damage taken {p}%")}
+               "PDT": (161, "Physical damage taken {p}%"), "WS_DIMIDIATION": (355, '"Dimidiation"')}
 WEAPONS = [
     (20776, "RUN", "Beorc Sword", 40, 4, 2, 480, 52, 1, {"MATT": 2, "EVA": 4, "PARRY": 3}),
     (21124, "GEO", "Dowser's Wand", 40, 11, 3, 216, 13, 3, {"INT": 2, "MND": 2, "MATT": 2}),
@@ -113,13 +113,16 @@ WEAPONS = [
     (21070, "GEO", "Idris", 75, 11, 3, 280, 40, 3, {"INT": 5, "MND": 5, "MACC": 5, "GEO": 2}),
     # (2026-12-26, the owner: "fix ... the RUN weapon") The Rune Fencer's relic weapon, Epeolatry, the same way: the game's
     # five great swords in a row (Trial Blade, three Lexeme Blades, Epeolatry), after Ragnarok's five (Relic Blade
-    # 1 / 999, Gilded Blade 1, Dynamis Blade 80, Valhalla 86, Ragnarok 86 / 431). The real one: Enmity +18 and physical
-    # damage taken -25 %. A Rune Fencer of level 75 already takes less than a Paladin, so little of it: +5 and -5 %.
+    # 1 / 999, Gilded Blade 1, Dynamis Blade 80, Valhalla 86, Ragnarok 86 / 431). The real one: Enmity +18, physical
+    # damage taken -25 %, the weapon skill Dimidiation and an aftermath.
+    # (2027-01-01, Albe: "It only has enmity+5 and physical damage taken -5%"; measured, and the owner: "it shall be a tank
+    # weapon") A tank's weapon: Enmity +8, physical damage taken -10 %, Parrying skill +10, and Dimidiation as the other
+    # relics give their own weapon skill. No aftermath. It adds nothing to a Rune Fencer's damage beside the weapon skill.
     (20749, "RUN", "Trial Blade", 75, 4, 2, 999, 1, 1, {}),
     (20750, "RUN", "Lexeme Blade", 75, 4, 2, 489, 1, 1, {}),
     (20751, "RUN", "Lexeme Blade", 75, 4, 2, 489, 80, 1, {}),
     (20752, "RUN", "Lexeme Blade", 75, 4, 2, 489, 90, 1, {}),
-    (20753, "RUN", "Epeolatry", 75, 4, 2, 489, 90, 1, {"ENM": 5, "PDT": -500}),
+    (20753, "RUN", "Epeolatry", 75, 4, 2, 489, 90, 1, {"ENM": 8, "PDT": -1000, "PARRY": 10, "WS_DIMIDIATION": 61}),
     # (2026-12-26, the owner: "and the GEO bell") The game's Filiae Bell (level 99 there, from a quest in Adoulin) at
     # level 70, from Guslam (optional_jobs_artifact.lua): the step between the Matre Bell (level 1) and the cap. No
     # Geomancy + on a bell: only the highest value on one item counts, and that is Idris'.

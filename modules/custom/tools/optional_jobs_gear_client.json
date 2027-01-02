@@ -739,8 +739,10 @@
    "dmg": 90,
    "text": [
     "DMG:90 Delay:489",
-    "Enmity+5",
-    "Physical damage taken -5%"
+    "Enmity+8",
+    "Physical damage taken -10%",
+    "Parrying skill +10",
+    "\"Dimidiation\""
    ]
   },
   {

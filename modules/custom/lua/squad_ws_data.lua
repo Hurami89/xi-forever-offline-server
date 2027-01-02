@@ -74,7 +74,7 @@ D.WS[57] = { name = 'scourge', skill = 'great_sword', kind = 'physical', hits = 
 D.WS[58] = { name = 'herculean_slash', skill = 'great_sword', level = 290, kind = 'magical', hits = 1, ftp = { 3.5, 3.5, 3.5 }, wsc = { vit = 0.6 } }
 D.WS[59] = { name = 'torcleaver', skill = 'great_sword', kind = 'physical', hits = 1, ftp = { 4.75, 5.75, 6.5 }, wsc = { vit = 0.6 } }
 D.WS[60] = { name = 'resolution', skill = 'great_sword', level = 357, kind = 'physical', hits = 5, ftp = { 0.7188, 0.8438, 0.9688 }, multi = true }
-D.WS[61] = { name = 'dimidiation', skill = 'great_sword', kind = 'physical', hits = 2, ftp = { 2.25, 4.5, 6.75 }, wsc = { dex = 0.8 } }
+D.WS[61] = { name = 'dimidiation', skill = 'great_sword', kind = 'physical', hits = 2, ftp = { 1.6, 1.6, 1.6 }, wsc = { dex = 0.8 } }
 D.WS[64] = { name = 'raging_axe', skill = 'axe', level = 5, kind = 'physical', hits = 2, ftp = { 1, 1.5, 2 }, wsc = { str = 0.3 }, era = { tag = 'WOTG', kind = 'physical', hits = 2, ftp = { 1, 1.5, 2 }, wsc = { str = 0.3 } } }
 D.WS[65] = { name = 'smash_axe', skill = 'axe', level = 40, kind = 'physical', hits = 1, ftp = { 1, 1, 1 }, wsc = { str = 0.3 }, era = { tag = 'WOTG', kind = 'physical', hits = 1, ftp = { 1, 1, 1 }, wsc = { str = 0.3 } } }
 D.WS[66] = { name = 'gale_axe', skill = 'axe', level = 70, kind = 'physical', hits = 1, ftp = { 1, 1, 1 }, wsc = { str = 0.3 }, era = { tag = 'WOTG', kind = 'physical', hits = 1, ftp = { 1, 1, 1 }, wsc = { str = 0.3 } } }
