@@ -34,6 +34,10 @@ local n = 0; for _ in pairs(era) do n = n + 1 end
 check(n > 5000, 'it names thousands of pieces (' .. n .. ')')
 check(era[AURUM] == 'toau' and era[MAAT] ~= nil and era[OPTICAL] ~= nil, 'Aurum Armet (ToAU NMs), Maat\'s Cap and Optical Hat have a source')
 check(era[ASKAR] == nil and era[NOCTURNUS] == nil and era[FOURTH] == nil, 'Askar, Nocturnus and Fourth Haube have none here')
+-- (2027-01-02, Discord: artifact +1, relic +1 and the Brutal Earring were not in the gear list) what Sagheera gives
+local FIGHTERS_MASK_1, WARRIORS_MASK_1, BRUTAL, LOQUACIOUS, CORSAIRS_TRICORNE_1 = 15225, 15245, 14813, 14812, 11467
+check(era[FIGHTERS_MASK_1] == 'cop' and era[WARRIORS_MASK_1] == 'cop' and era[BRUTAL] == 'cop' and era[LOQUACIOUS] == 'cop', 'Sagheera: artifact +1, relic +1 and her shop, with CoP')
+check(era[CORSAIRS_TRICORNE_1] == 'toau', 'the artifact +1 of a ToAU job: with ToAU')
 for id, tag in pairs(era) do if tag == 'wotg' then LYFT_CLAYMORE_TAG = id; break end end
 check(LYFT_CLAYMORE_TAG ~= nil, 'some pieces come only from WotG')
 
@@ -41,6 +45,10 @@ check(LYFT_CLAYMORE_TAG ~= nil, 'some pieces come only from WotG')
 check(squadContentOn('none') and squadContentOn('rotz') and squadContentOn('cop') and squadContentOn('toau'), 'base, RotZ, CoP, ToAU are on')
 check(not squadContentOn('wotg') and not squadContentOn('abyssea') and not squadContentOn('soa'), 'WotG, Abyssea, SoA are off')
 check(squadGearEraFits(AURUM) and squadGearEraFits(HECATOMB), 'era pieces fit')
+check(squadGearEraFits(FIGHTERS_MASK_1) and squadGearEraFits(WARRIORS_MASK_1) and squadGearEraFits(BRUTAL), 'what Sagheera gives fits')
+xi.settings.main.ENABLE_COP = 0
+check(not squadGearEraFits(FIGHTERS_MASK_1) and not squadGearEraFits(BRUTAL), 'without CoP she gives nothing')
+xi.settings.main.ENABLE_COP = 1
 check(not squadGearEraFits(ASKAR) and not squadGearEraFits(LYFT_CLAYMORE_TAG), 'no source / WotG only: out')
 xi.settings.main.ENABLE_WOTG = 1
 check(squadGearEraFits(LYFT_CLAYMORE_TAG), 'a server with WotG on gets WotG gear')
