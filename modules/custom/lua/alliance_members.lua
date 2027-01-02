@@ -796,7 +796,7 @@ S.changed = function(player, who, field)
 end
 
 -- (2026-12-17) "!squad autoattack <name> auto | melee | ranged | off" with plans (squad.lua). -> the answer
-S.ATTACK_SAID = { [0] = 'attacks as its job does (RNG and COR shoot; WHM, BLM, BRD and SMN do neither; the others hit)',
+S.ATTACK_SAID = { [0] = 'attacks as its job does (RNG and COR shoot; WHM, BLM, BRD, SMN, SCH and GEO do neither; the others hit)',
     [3] = 'hits when it is in reach and does not shoot', [4] = 'shoots and does not hit', [5] = 'neither hits nor shoots (its other rules go on)' }
 S.attack = function(player, who, word)
     local rec = S.recordOf(player, who)

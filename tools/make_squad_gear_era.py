@@ -13,7 +13,9 @@ Sources, each with the expansion it belongs to:
   - xi.item.NAME in Lua under scripts/, modules/era and modules/phoenix (shops, quests, missions, battlefields, assaults,
     chests): the expansion of the mission / quest / zone folder it is in. Files that only LIST items for another purpose
     (CATALOGS: porter slips, set bonuses, event moogles, Campaign, Magian trials, Records of Eminence...) are no source.
-Known gaps: an item named by number in Lua is missed; a later quest kept in an era folder counts as era.
+  - Sagheera in Port Jeuno (artifact +1, relic +1, the Ancient Beastcoin shop), who names her items by number: Chains of
+    Promathia, as she asks for its missions, or the expansion of the piece she upgrades when that is later.
+Known gaps: an item another script names by number is missed; a later quest kept in an era folder counts as era.
 """
 import argparse
 import os
@@ -31,6 +33,15 @@ CATALOGS = {'porter_slip_items.lua', 'gear_sets.lua', 'festive_moogle.lua', 'cam
 MISSION_DIRS = {'cop': 'cop', 'toau': 'toau', 'wotg': 'wotg', 'acp': 'acp', 'amk': 'amk', 'asa': 'asa', 'soa': 'soa',
                 'rov': 'rov', 'tvr': 'tvr'}
 QUEST_DIRS = {'ahtUrhgan': 'toau', 'crystalWar': 'wotg', 'abyssea': 'abyssea', 'adoulin': 'soa'}
+# (2027-01-02, the owner) the floor bosses' loot (Askar, Denali, Goliard...) stays out while Nyzul Isle is not open here
+CLOSED = {'nyzul_boss_drops.lua'}
+# These references only check worn equipment or identify the effect of an item in use.
+# A separate script that actually gives the same item still counts.
+NON_REWARDS = {
+    'A_Moral_Manifest.lua': {'CHOPLIXS_COIF', 'DAVHUS_BARBUT', 'GADZRADDS_HELM'},
+    'dream_mittens_+1.lua': {'DREAM_MITTENS_P1'},
+}
+SAGHEERA = os.path.join('scripts', 'zones', 'Port_Jeuno', 'npcs', 'Sagheera.lua')
 WOTG_ZONES = {'walk_of_echoes', 'everbloom_hollow', 'ruhotz_silvermines'}
 
 
@@ -196,12 +207,24 @@ def build():
                 elif part in ('zones', 'battlefields'):
                     tag = later(tag, zone_tag(nxt, ids))
             for name in sorted(files):
-                if not name.endswith('.lua') or (parts == ['scripts', 'globals'] and name in CATALOGS):
+                if not name.endswith('.lua') or name in CLOSED or (parts == ['scripts', 'globals'] and name in CATALOGS):
                     continue
                 with open(os.path.join(dirpath, name), encoding='utf-8', errors='replace') as f:
-                    for item in set(ref.findall(f.read())):
+                    for item in set(ref.findall(f.read())).difference(NON_REWARDS.get(name, ())):
                         if item in enum:
                             source(enum[item], tag)
+
+    # 4. (2027-01-02, Discord) Sagheera
+    with open(os.path.join(ROOT, SAGHEERA), encoding='utf-8') as f:
+        text = re.sub(r'--[^\n]*', '', f.read())
+    upgrades = re.findall(r'trade\s*=\s*\{\s*(\d+)\b.*?\breward\s*=\s*(\d+)', text)
+    bought = re.findall(r'\{\s*item\s*=\s*(\d+)\s*,\s*abc\s*=', text)
+    if not upgrades or not bought:
+        raise SystemExit('Sagheera.lua is not written as expected: no upgrades or nothing to buy was found')
+    for base, reward in upgrades:
+        source(int(reward), later('cop', tags.get(int(base), 'none')))
+    for item in bought:
+        source(int(item), 'cop')
     return tags
 
 

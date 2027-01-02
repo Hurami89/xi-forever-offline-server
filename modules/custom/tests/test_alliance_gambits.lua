@@ -706,6 +706,8 @@ do
 
     check(mode(0, 11) == 'ranged rules' and mode(0, 17) == 'ranged rules', 'by job: a Ranger and a Corsair shoot')
     check(mode(0, 3) == 'off rules' and mode(0, 4) == 'off rules' and mode(0, 10) == 'off rules' and mode(0, 15) == 'off rules', 'by job: WHM, BLM, BRD, SMN neither')
+    check(mode(0, 20) == 'off rules' and mode(0, 21) == 'off rules' and mode(3, 21) == 'melee chosen' and mode(0, 22) == 'melee rules',
+        '(2027-01-02) by job: a Scholar and a Geomancer neither, as the menu says; Melee chosen hits; a Rune Fencer hits')
     check(mode(0, 5) == 'melee rules' and mode(0, 6, true) == 'melee rules', 'by job: a Red Mage and a Thief hit, and the Thief\'s own Ranged attack rule shoots')
     check(mode(3, 6, true) == 'melee chosen' and mode(5, 6, true) == 'off chosen' and mode(4, 1) == 'ranged chosen rules', 'chosen: Melee and Off win over such a rule, Ranged shoots')
     check(mode(1, 1) == 'melee chosen' and mode(1, 11) == 'ranged chosen rules' and mode(2, 1, false) == 'off chosen' and mode(2, 1, true) == 'ranged chosen rules',
