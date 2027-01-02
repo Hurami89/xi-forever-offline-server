@@ -5928,6 +5928,22 @@ function C.orderOf(text)
     return nil
 end
 
+-- (2027-01-02) "2hr", "attack" and "stop" are words of the bots, not calls of ours, so C.rowKey does not know them: "emma 2hr"
+-- was sent to the menu as a row for everyone. Only for what the menu shows (plans.rowFields), never for how a call is made.
+-- -> the who as typed ('' for everyone) and the entry's id, or nil
+function C.wordOrder(text)
+    local toks = W.tokens(text)
+    local last = table.remove(toks)
+    for _, entry in ipairs(C.ORDER_LIST) do
+        if last ~= nil and entry.values == nil and entry.call == last and C.rowKey(text, true) == nil then
+            local _, _, _, who = C.rowKey(string.format('%s hold', table.concat(toks, ' ')), true) -- (the who read as in any row)
+            return who or '', entry.id
+        end
+    end
+
+    return nil
+end
+
 -- (2026-12-15) the plan's Defaults at form, and for a member that comes out for the first time (one on its way when the
 -- alliance was formed or the plan loaded; (code review 2026-12-15) also in a plain party); a member back from another area
 -- keeps what it has (c.defaultsFor; alliance.lua clears it where it drops a member's calls)
