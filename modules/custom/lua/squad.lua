@@ -280,6 +280,14 @@ xi.squad.plansOn = function(player)
         return false
     end
 
+    -- (2026-12-28, reported: White Mage bots alone never swung their club) a bot has no plans of its own. A bot that hunts
+    -- alone, or leads a party of bots, is its own leader in the gambit engine (bots_party.lua P.ENGINE_SOLO), so with the
+    -- switch on it took the plans' Attack by job: no swings for WHM, BLM, BRD, SMN and RNG. Squadmates and invited bots are
+    -- asked about with the player they follow, never with a bot (bots.lua realLeader, alliance.lua A.controllerOf)
+    if type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
+        return false
+    end
+
     local recruits = rawget(xi, 'recruits')
     if type(recruits) ~= 'table' or type(recruits.newBodies) ~= 'function' then
         return false

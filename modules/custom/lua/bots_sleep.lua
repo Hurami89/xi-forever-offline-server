@@ -7,7 +7,7 @@
 -- when it knows it - a Wings of the Goddess spell, so not in the 2007 era), each also through its support job.
 --   * a monster immune to dark sleep (Sleep, Sleepga) is lulled (light: Foe / Horde Lullaby), and the other way round;
 --   * two adds side by side, far enough from the target: Sleepga / Horde Lullaby on both at once;
---   * resisted (still awake SLEEP_WAIT s after the cast): again, the next sleeper free; after GIVE_UP tries: fought;
+--   * resisted (still awake SLEEP_WAIT s after the cast): again, the next sleeper free; after GIVE_UP casts in a row: fought;
 --   * re-slept RESLEEP_AT s before it would wake;
 --   * nobody touches a sleeping add (or one being slept) while the target lives (S.held); once the target is dead,
 --     the party takes the adds one by one (bots_hunt.lua: its usual look for monsters on the party).
@@ -38,7 +38,9 @@ local AOE_RADIUS  = 10    -- yalms around the add that an area sleep reaches
 local AOE_CLEAR   = 13    -- ... so the party's target must be farther than this (it would sleep too)
 local SLEEP_WAIT  = 6     -- seconds after a cast before the add counts as resisted (cast time + the spell landing)
 local RESLEEP_AT  = 6     -- seconds of sleep left: put back to sleep
-local GIVE_UP     = 6     -- casts that did not hold: it is fought instead
+-- (2026-12-27) casts in a row that did not hold (the first and 2
+-- more): it is fought instead. It was 6, and tries with the spell still on recast counted (83 in two 40 min sessions)
+local GIVE_UP     = 3
 local BUSY        = 4     -- seconds a sleeper is left alone after a cast (its cast must not be cut)
 
 local busy = {}           -- [bot id] = time it is free again
@@ -86,6 +88,14 @@ local function immune(mob, kind)
     return ok and yes == true
 end
 
+-- on recast: no cast would begin, so it is no try (another sleeper may have it ready)
+local function onRecast(bot, spellId)
+    local ok, yes = pcall(function()
+        return bot:hasRecast((xi and xi.recast and xi.recast.MAGIC) or 1, spellId)
+    end)
+    return ok and yes == true
+end
+
 -- the sleep spells this bot can cast now, best first: { spell, rank }
 function S.options(bot)
     local out = {}
@@ -101,7 +111,7 @@ function S.options(bot)
                 rank = JOB_RANK[sub] + SUB_EXTRA
             end
 
-            if rank and mp >= sp.mp and bot:hasSpell(sp.id) then
+            if rank and mp >= sp.mp and bot:hasSpell(sp.id) and not onRecast(bot, sp.id) then
                 out[#out + 1] = { spell = sp, rank = rank }
             end
         end
@@ -205,6 +215,10 @@ function S.turn(h, members, foes, main, t, say)
 
             local left = S.sleepLeft(m)
             local pending = c.castAt ~= nil and t < c.castAt + SLEEP_WAIT
+            if left > 0 and left <= RESLEEP_AT then
+                c.tries = 0 -- (it slept to the end: the casts before worked)
+            end
+
             if not c.fight and left <= RESLEEP_AT and not pending then
                 if c.tries >= GIVE_UP or (immune(m, 'dark') and immune(m, 'light')) then
                     c.fight = true -- (it does not sleep: the party fights it after its target)

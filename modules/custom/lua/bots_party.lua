@@ -106,10 +106,53 @@ local function squadPlace(bot)
     return { dist = stored - 100, row = row }
 end
 
+-- (2026-12-28 session: Rangers out of arrows stood 5-10 yalms off and did nothing, fight after fight; one had no bow at all)
+-- a Ranger or Corsair of a bot party with nothing left to shoot: it fights up close with its weapon, until it can shoot again
+-- (looked at every DRY_CHECK seconds; a spare stack in its bag goes on first). Never in a real player's party.
+local DRY_CHECK = 5
+local dry = {} -- [bot id] = { at = next look, yes = nothing to shoot }
+function P.outOfShots(bot)
+    local job = bot:getMainJob()
+    if job ~= xi.job.RNG and job ~= xi.job.COR then
+        return false
+    end
+
+    local id, t = bot:getID(), os.time()
+    local d = dry[id]
+    if d == nil or t >= d.at then
+        local was = d ~= nil and d.yes
+        d = { at = t + DRY_CHECK, yes = false }
+        dry[id] = d
+        pcall(function()
+            local L = require('modules/custom/lua/bots_live')
+            local M = require('modules/custom/lua/gambits_member')
+            if not L.onItsOwn(bot) then
+                return
+            end
+
+            if M.shotProblem(bot) == 'no ammunition' then
+                L.wearAmmo(bot)
+            end
+
+            d.yes = M.shotProblem(bot) ~= nil
+        end)
+        if d.yes ~= was then
+            print(string.format('[bots] %s %s', bot:getName(), d.yes and 'has nothing left to shoot: it fights up close' or
+                'can shoot again: back to its distance'))
+        end
+    end
+
+    return d.yes
+end
+
 function P.stayBack(bot)
     local chosen = squadRange(bot)
     if chosen ~= nil then
         return chosen > 0
+    end
+
+    if P.outOfShots(bot) then
+        return false
     end
 
     local o = optsOf(bot)

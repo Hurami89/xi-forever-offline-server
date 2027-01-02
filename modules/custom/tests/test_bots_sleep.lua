@@ -34,6 +34,8 @@ local function ent(t)
         if not left then return nil end
         return { getTimeRemaining = function() return left * 1000 end }
     end
+    e.recast = {}
+    function e:hasRecast(kind, s) return kind == 1 and self.recast[s] == true end
     function e:hasImmunity(flag) return (self.immune % (flag * 2)) >= flag end
     return e
 end
@@ -113,7 +115,7 @@ gob.effects[19] = 5
 n = S.turn(h, { blmA }, { crab, gob }, crab, T + 85)
 check(n == 1 and casts[#casts].target == gob.id, '... re-slept with 5 s left')
 
--- 7. resisted: tried again (the next sleeper free), and after 6 tries it is fought
+-- 7. resisted: tried again (the next sleeper free), and after 3 casts (2 retries) it is fought
 reset()
 h = {}
 gob.effects = {}
@@ -124,8 +126,11 @@ S.turn(h, { blmA, rdmA }, { crab, gob }, crab, T + 2)
 check(#casts == 1, '... not again before the sleep had time to land')
 S.turn(h, { blmA, rdmA }, { crab, gob }, crab, T + 7)
 check(#casts == 2, '... still awake after 6 s: cast again', #casts)
+S.turn(h, { blmA, rdmA }, { crab, gob }, crab, T + 14)
+check(#casts == 3 and not h.cc[gob.id].fight, '... the second retry', #casts)
 for k = 3, 8 do S.turn(h, { blmA, rdmA }, { crab, gob }, crab, T + 7 * k) end
-check(h.cc[gob.id].fight == true and not S.held(h, gob, T + 100), '... after 6 casts that did not hold: it is fought', h.cc[gob.id].tries)
+check(#casts == 3, '... and no more', #casts)
+check(h.cc[gob.id].fight == true and not S.held(h, gob, T + 100), '... after 3 casts that did not hold: it is fought', h.cc[gob.id].tries)
 
 -- 8. the target dies: the slept add becomes the target, out of the book
 reset()
@@ -151,6 +156,34 @@ h = {}
 gob.effects = {}
 S.turn(h, { blmA, rdmA }, { crab, gob }, crab, T)
 check(#casts == 1, 'one add, two sleepers: one cast')
+
+-- 11. (2026-12-27) on recast: no try, and none counted; another sleeper steps in; ready again: the retry
+reset()
+h = {}
+S.turn(h, { rdmA }, { crab, gob }, crab, T)
+for _, s in ipairs({ 253, 259, 273, 274 }) do rdmA.recast[s] = true end
+for k = 7, 29 do S.turn(h, { rdmA }, { crab, gob }, crab, T + k) end
+check(#casts == 1 and h.cc[gob.id].tries == 1, 'on recast: it does not try, nothing is counted', h.cc[gob.id].tries)
+check(not S.held(h, gob, T + 20), '... and the add is not held meanwhile: whoever it is on fights it')
+S.turn(h, { rdmA, blmA }, { crab, gob }, crab, T + 30)
+check(casts[2] and casts[2].id == blmA.id, '... a Black Mage with it ready steps in')
+rdmA.recast = {}
+S.turn(h, { rdmA }, { crab, gob }, crab, T + 40)
+check(casts[3] and casts[3].id == rdmA.id, '... ready again: it retries')
+
+-- 12. a sleep that held to its end is no failed try: a long fight keeps its add asleep
+reset()
+h = {}
+for k = 0, 5 do
+    gob.effects = {}
+    S.turn(h, { blmA }, { crab, gob }, crab, T + 100 * k)
+    gob.effects = { [2] = 50 }
+    S.turn(h, { blmA }, { crab, gob }, crab, T + 100 * k + 10)
+    gob.effects = { [2] = 4 }
+    S.turn(h, {}, { crab, gob }, crab, T + 100 * k + 56) -- (no sleeper free: it wakes)
+end
+check(#casts == 6 and not h.cc[gob.id].fight, 'slept six times to the end: still put to sleep', #casts)
+gob.effects = {}
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end

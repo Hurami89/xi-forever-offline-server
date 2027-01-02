@@ -73,7 +73,7 @@ check(names(s)[1] == 'UTSUSEMI_NI' or names(s)[1] == 'UTSUSEMI_ICHI', 'WHM/NIN: 
 s = setOf('MNK', 30, 'THF', 15)
 check(s.id == 'library.MNK/WAR EXP 1-75' and #s.rules == 8, 'MNK/THF: the MNK profile, nothing added')
 s = setOf('BLM', 30, 'WHM', 15)
-check(#s.rules == 10, 'BLM/WHM: its own profile, nothing added twice')
+check(#s.rules == 9, 'BLM/WHM: its own profile, nothing added twice (its add-sleep row left to bots_sleep)')
 s = setOf('RDM', 30, 'BLM', 15)
 check(not indexOf(names(s), 'ASPIR') or true, 'RDM/BLM: builds')
 

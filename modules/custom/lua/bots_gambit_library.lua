@@ -36,6 +36,12 @@ L.FIRST = { UTSUSEMI_ICHI = true, UTSUSEMI_NI = true } -- (sub rows put at the t
 -- written.)
 L.SWAP_CONDS = {}
 
+-- (2026-12-27) a bot party's adds are slept by bots_sleep.lua,
+-- which counts the casts; the library's own rows for an add (Sleep, Sleepga, Lullaby on ENEMY_ADD) went past that count: 7 of
+-- 79 Sleep casts, one Wight slept 4 times. Those rows are left out. true: they come back, as the library wrote them.
+L.ADD_SLEEP_ROWS = false
+L.ADD_SLEEPS = { SLEEP = true, SLEEPGA = true, FOE_LULLABY = true, HORDE_LULLABY = true }
+
 local data = nil
 function L.data()
     if data == nil then
@@ -157,6 +163,18 @@ function L.subRows(job, sub)
     return out
 end
 
+-- a row that sleeps an add (bots_sleep.lua's work)
+function L.sleepsAdd(rule, member)
+    -- (bots_sleep.lua works for parties out hunting only: on a battlefield run the library's rows stay)
+    local stateOf = xi and xi.bots and xi.bots.state
+    local st = member and type(stateOf) == 'function' and stateOf(member:getID()) or nil
+    if st and st.bf then
+        return false
+    end
+
+    return not L.ADD_SLEEP_ROWS and rule.target == 'ENEMY_ADD' and L.ADD_SLEEPS[tostring(actionName(rule))] == true
+end
+
 -- the set the rule build gets for this bot (the shape of squad_rulesets.lua R.stockSet), or nil (Stock): set, words
 -- R: squad_rulesets; stockSet: the original R.stockSet (for the tank rows)
 function L.setFor(member, jobId, R, stockSet)
@@ -242,20 +260,23 @@ function L.setFor(member, jobId, R, stockSet)
     -- what this map server can run (as R.stockSet does)
     local set = { format = R.SET_FORMAT, version = R.VERSION, num = 0, id = 'library.' .. p.key, name = 'Library ' .. p.title,
                   job = jobName, stock = true, readonly = true, rules = {} }
-    local left = 0
+    local left, sleeps = 0, 0
     for _, rule in ipairs(rules) do
         local okP, why = pcall(R.ruleProblems, rule)
-        if okP and type(why) == 'table' and #why == 0 then
+        if L.sleepsAdd(rule, member) then
+            sleeps = sleeps + 1
+        elseif okP and type(why) == 'table' and #why == 0 then
             set.rules[#set.rules + 1] = rule
         else
             left = left + 1
         end
     end
 
-    local words = string.format('library %s (%s)%s%s%s%s', p.key, tostring(L.data().source),
+    local words = string.format('library %s (%s)%s%s%s%s%s', p.key, tostring(L.data().source),
         added > 0 and string.format(', +%d %s rows', added, subName) or '',
         tankRows > 0 and string.format(', +%d tank rows', tankRows) or '',
         swapped > 0 and string.format(', %d hate checks read as not on me', swapped) or '',
+        sleeps > 0 and string.format(', %d add-sleep rows left to bots_sleep', sleeps) or '',
         left > 0 and string.format(', %d rows this server cannot run', left) or '')
     return set, words
 end

@@ -527,7 +527,7 @@ for value, was in pairs({ [0] = 0, 1, 2, 1, 2, 2 }) do
     compare(string.format('Attack %d: does a bot that joined hit', value), function(W)
         set(W)
         local hits, G = {}, W.E
-        G.BotIsBot = function() return true end
+        G.BotIsBot = function(id) return id ~= W.player:getID() end -- (the player is no bot: a bot has no plans, squad.lua plansOn)
         G.BotAutoAttack = function(_, on) hits[#hits + 1] = tostring(on) end
         local bot = newEntity(W, { id = 21000009, name = 'Sten', kind = G.xi.objType.PC, job = 1 })
         local GM = G.require('modules/custom/lua/gambits_member')

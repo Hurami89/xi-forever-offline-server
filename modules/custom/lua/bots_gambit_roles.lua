@@ -21,6 +21,8 @@
 --       of a member that is not engaged, and "party HP below N -> Cure" is not one, so a White or Red Mage hanging back never
 --       cured (2026-12-10 session: 64 of 118 White Mages in bot parties cast no cure in an hour; a tank died at 18% HP next
 --       to its White Mage with full MP).
+--     (2026-12-27) "Cure to fit" and "Curaga to fit" count as HP cures too, and the healer's cure
+--     below 75% is a Cure to fit when the set has one (the strongest Cure on a small wound wasted MP).
 -- One engine, the same rule language; nothing here runs per tick: only when a bot's rules are put in.
 -----------------------------------
 local B = {}
@@ -170,9 +172,12 @@ local function addCond(rule, c)
     rule.conds, rule.cond, rule.cond2 = list, nil, nil
 end
 
--- an HP cure rule: "HP below N -> Cure" (the Stock sets' party and self cures; not the cure that wakes a sleeper)
+-- "Cure to fit" and "Curaga to fit": the tier that fits the wound (squad_smart.lua), named by their kind alone
+local FIT_CURES = { curefit = true, curagafit = true }
+
+-- an HP cure rule: "HP below N -> Cure" (the sets' party and self cures; not the cure that wakes a sleeper)
 local function isHpCure(rule)
-    if type(rule.action) ~= 'table' or rule.action[2] ~= 'CURE' then
+    if type(rule.action) ~= 'table' or (rule.action[2] ~= 'CURE' and not FIT_CURES[rule.action[1]]) then
         return false
     end
 
@@ -197,7 +202,7 @@ function B.adjust(rules, jobId)
         end
     end
 
-    local lastProvoke, firstHeal, hasDefender, healsHigh
+    local lastProvoke, firstHeal, hasDefender, healsHigh, fits
     for i, rule in ipairs(rules) do
         if isJa(rule, 'BERSERK') and not hasCond(rule, 'NOT_IN_ROLE_TANK') then
             addCond(rule, { 'NOT_IN_ROLE_TANK' })
@@ -211,6 +216,10 @@ function B.adjust(rules, jobId)
             lastProvoke = i
         elseif isJa(rule, 'DEFENDER') then
             hasDefender = true
+        end
+
+        if type(rule.action) == 'table' and rule.action[1] == 'curefit' then
+            fits = true -- (a row this map server cannot run is left out before: it knows Cure to fit)
         end
 
         if rule.target == 'PARTY' and type(rule.action) == 'table' and rule.action[2] == 'CURE' then
@@ -228,8 +237,9 @@ function B.adjust(rules, jobId)
 
     -- the healer's cure, before the set's own (its rules after it keep their order)
     if firstHeal then
-        table.insert(rules, firstHeal, { id = 'bot1', on = true, target = 'PARTY',
-            conds = { { 'HPP_LT', B.HEAL_BELOW }, { 'IN_ROLE_HEALER', of = 'SELF' } }, action = { 'family', 'CURE' } })
+        table.insert(rules, firstHeal, { id = 'bot1', on = true, target = fits and 'PARTY_LOWEST_HPP' or 'PARTY',
+            conds = { { 'HPP_LT', B.HEAL_BELOW }, { 'IN_ROLE_HEALER', of = 'SELF' } },
+            action = fits and { 'curefit' } or { 'family', 'CURE' } })
         -- (no percent sign: the server's log reads a printed line as a format, and drops it - 2026-12-10, 51 lines lost)
         note('cures below 75 pct as the healer')
         if lastProvoke and lastProvoke >= firstHeal then

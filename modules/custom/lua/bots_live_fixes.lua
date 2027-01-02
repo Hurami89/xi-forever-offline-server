@@ -670,6 +670,62 @@ local function restockAmmo(bot, free)
     -- L.supplyNeed promised (restockItem)
     restockItem(bot, { feature = 'ammo', id = id, label = string.format('x ammo %d', id), have = have, low = AMMO_LOW, to = AMMO_TO,
         price = price, equip = true }, free)
+    if not free then
+        L.spareStack(bot, id, price)
+    end
+end
+
+-- (2026-12-28 session: a Ranger bought 99 rounds at 16:19 and shot its last at 17:04, half way through its hunts) a job that
+-- fights with its ranged weapon carries two stacks: filled up in town below AMMO_SPARE_LOW, a stack at a time, with at most
+-- half of the gil it has over KEEP_GIL
+L.AMMO_SPARE_LOW, L.AMMO_SPARE_TO = 150, 198
+function L.shootsForALiving(bot)
+    local job = bot:getMainJob()
+    return job == xi.job.RNG or job == xi.job.COR
+end
+
+function L.spareStack(bot, id, price)
+    if L.mode('ammo') ~= 'on' or not L.shootsForALiving(bot) or L.neverSpends(bot) or not L.onItsOwn(bot) then
+        return -- (in a real player's party it spends no gil on a spare stack)
+    end
+
+    for _ = 1, 2 do
+        local have = L.ammoCount(bot) or 0
+        local n = math.min(AMMO_TO, L.AMMO_SPARE_TO - have, math.floor((bot:getGil() - KEEP_GIL) / 2 / price))
+        if have >= L.AMMO_SPARE_LOW or n < 12 or bot:getFreeSlotsCount() < 1 then
+            return
+        end
+
+        bot:delGil(n * price)
+        bot:addItem(id, n)
+        L.log('ammo', string.format('%s bought %d more x ammo %d for %d gil (had %d): its spare stack', bot:getName(), n, id, n * price, have))
+    end
+end
+
+-- an empty ammo slot in the field: the next stack it carries that fits goes on. True when it has some on
+function L.wearAmmo(bot)
+    if bot:getEquipID(xi.slot.AMMO) ~= 0 then
+        return true
+    end
+
+    local skill, sub = L.ammoKind(bot)
+    if not skill then
+        return false
+    end
+
+    for _, c in ipairs(CARRY_AMMO) do
+        for _, it in ipairs(bot:getItems(c) or {}) do
+            local id = it:getID()
+            if L.ammoFits(id, skill, sub) and bot:canEquipItem(id, true) then
+                bot:equipItem(id, c, xi.slot.AMMO)
+                if bot:getEquipID(xi.slot.AMMO) ~= 0 then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
 end
 
 -- (2026-12-05) free supplies in the field: a bot in a real player's party that chose them gets its consumables topped
@@ -917,7 +973,10 @@ L.ninLevel = ninLevel
 -- (2026-12-02 economy review, the user: a bot on its own must not burn the supplies it is earning gil for) without a real
 -- player in its party a bot keeps a reserve: it shoots only while it has more than AMMO_SOLO_RESERVE rounds, and casts
 -- Utsusemi only with more than SHIHEI_SOLO_RESERVE Shihei. With a player it uses them freely (and says when it runs low).
-L.AMMO_SOLO_RESERVE = L.AMMO_SOLO_RESERVE or 30
+-- (2026-12-28 session: 421 pull shots refused, most with the 24 rounds bots_gear.lua buys a puller; each cost 4 tries of 4 s and
+-- ended in a melee pull) no reserve for shots any more: a Ranger's own shots (the gambit engine's) never asked for it, and a
+-- puller hands the pull on below 8 rounds (bots_hunt_pull.lua)
+L.AMMO_SOLO_RESERVE = L.AMMO_SOLO_RESERVE or 0
 L.SHIHEI_SOLO_RESERVE = L.SHIHEI_SOLO_RESERVE or 20
 local UTSUSEMI = { [338] = true, [339] = true, [340] = true }
 
