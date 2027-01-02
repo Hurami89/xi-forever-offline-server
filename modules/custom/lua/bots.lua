@@ -2775,7 +2775,7 @@ end
 -- add to sleep (CastWalkReach). Not further than 15 yalms, and at a camp not out of it
 xi.bots.STEP_STILL = 2 -- seconds you stand still between fights before anybody steps aside for a cast
 xi.bots.mayStepIn = function(bot, leader, st)
-    if st == nil or leader == nil or st.mode == 'stay' or st.markCamp ~= nil or st.markHold then
+    if st == nil or leader == nil or st.mode == 'stay' or st.markCamp ~= nil or st.markHold or st.stacked ~= nil then
         return false -- (told to stay: it stays)
     end
 
@@ -2791,7 +2791,7 @@ end
 
 xi.bots.castSteps = function(bot, leader, st)
     local back = partyPlay ~= nil and type(partyPlay.stayBack) == 'function' and partyPlay.stayBack(bot) == true
-    local chosen = partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and
+    local chosen = (st == nil or st.stacked == nil) and partyPlay ~= nil and type(partyPlay.standOff) == 'function' and xi.bots.planned(bot, leader) and
         (partyPlay.standOff(bot) ~= nil or (st ~= nil and st.markCamp ~= nil and back))
     local steps = 0
     if chosen then
@@ -4484,6 +4484,11 @@ think = function(bot, token)
         return -- (out pulling for the camp)
     end
 
+    -- (2027-01-01) "stack on me": its place is where you stand, not the camp (a puller still pulls for it, above)
+    if st.stacked == 'me' then
+        camp = nil
+    end
+
     if
         leader and leader:getZoneID() == bot:getZoneID() and bot:getGambitsEnabled()
     then
@@ -4835,7 +4840,8 @@ think = function(bot, token)
 
             hurt = hurt or (idleRest and st.sitAgain == true)
             local busy = pact or stepsIn or xi.bots.idleRestBusy(bot, leader, st, rulesFirst)
-            local wantRest = not camp and not onRequest and not busy and
+            local onWay = xi.alliance ~= nil and xi.alliance.marks ~= nil and xi.alliance.marks.stackOnWay(bot, st, leader)
+            local wantRest = not camp and not onRequest and not busy and not onWay and
                 (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
                 and bot:checkDistance(leader) < (xi.v2.party.alliancesOn() and xi.bots.REST_NEAR or 10) -- (off: the release's 10)
             -- (2026-12-08, items like mates) a juice first when its MP is low, as a mate drinks one; it sits once the drink is down
@@ -4860,7 +4866,7 @@ think = function(bot, token)
                 end
 
                 BotHeal(id, true)
-            elseif st.resting and not camp and (moved or (full and not leaderRests)) then
+            elseif st.resting and not camp and (moved or onWay or (full and not leaderRests)) then
                 st.resting = nil
                 BotHeal(id, false)
             end
@@ -4874,7 +4880,8 @@ think = function(bot, token)
                 -- (a spot keeps the camp's own height: up to 4 yalms up or down is the same slope, more is another floor)
                 local dy = math.max(0, math.abs(bp.y - spot.y) - 4)
                 local d2 = (bp.x - spot.x) ^ 2 + dy ^ 2 + (bp.z - spot.z) ^ 2
-                if d2 > 2.5 * 2.5 and not campStuck(bot, st, d2) then
+                -- ("stack on <mark>": onto the mark itself, alliance_marks.lua)
+                if d2 > (st.stacked ~= nil and 0.5 * 0.5 or 2.5 * 2.5) and not campStuck(bot, st, d2) then
                     if st.resting then
                         st.resting = nil
                         BotHeal(id, false)
@@ -8609,7 +8616,8 @@ xi.bots.partyOrder = function(player, text)
             calls.attackPrimary(player, 'stay', nil, list) -- (Hold here ends an attack for everyone, and the primary target it set)
         end
 
-        local okH, said, problem = pcall(marks.holdHere, player, list, nil)
+        -- (who: whom the line named; a place given to some of them stays theirs at "everyone stack on me")
+        local okH, said, problem = pcall(marks.holdHere, player, list, calls ~= nil and calls.scope ~= nil and calls.scope.who or nil)
         local line = okH and (said or problem) or 'cannot take a position here now'
         list[1]:timer(math.random(500, 1500), function(b)
             answer(b, 4, line)

@@ -476,6 +476,61 @@ check(M.turn(paku, begin(paku), me, mob, true) == true and F.follows[paku:getID(
 check(M.turn(koten, begin(koten), me, nil) == false, 'a member that was not called is not placed')
 check(M.CALLS.stack(me, { oriel, mira, paku }, { 'off' }) == 'stack off' and M.turn(mira, begin(mira), me, nil) == false, '"stack off" ends it')
 
+-- (2027-01-01) on one point, without plans too: yours, or a mark's
+F.put(me, 3, 4)
+check(M.CALLS.stack(me, { koten, mira }, { 'on', 'me' }) == 'stacking on you', 'stack on me')
+F.moves = {}
+check(M.turn(mira, begin(mira), me, nil) == true and near(F.moves[mira:getID()], me) and M.turn(koten, begin(koten), me, mob, false) == true and
+    near(F.moves[koten:getID()], me), 'between fights and in one, the one up close too: to the very point')
+check(M.turn(oriel, begin(oriel), me, nil) == false, 'who was not told is not placed')
+answer, problem = M.CALLS.stack(me, { koten, mira }, { 'on', 'nomark' })
+check(answer == nil and problem == 'no mark called nomark' and A.call(mira, 'stack') == 'me', 'no such mark: nothing changes')
+check(M.CALLS.stack(me, { oriel, koten, mira }, { 'on', 'ledge' }):find('Oriel is the tank', 1, true) ~= nil and A.call(mira, 'stack') == 'mark:ledge', 'stack on a mark')
+local spotA, spotB, ledge = begin(mira), begin(koten), M.get(me, me:getZoneID(), 'ledge')
+check(near(spotA.markCamp.spot, ledge) and near(spotB.markCamp.spot, ledge) and spotA.markHold, 'all on the mark itself, which is their place')
+check(begin(oriel).markCamp ~= nil, 'between fights the tank stands with them')
+me.engaged, M.cache = true, {}
+check(me:isEngaged() and begin(oriel).markCamp == nil and begin(mira).markCamp ~= nil, 'in a fight the tank is left out')
+me.engaged, M.cache = false, {}
+-- it rests on your spot, not on its way there
+local rests = { stacked = 'me' }
+F.put(mira, me.x + 5, me.z)
+check(M.stackOnWay(mira, rests, me) == true, 'on its way to you: no rest')
+rests.stackWalk = os.time() - M.REST_WAIT
+local movingWas = BotIsMoving
+BotIsMoving = function() return false end
+check(M.stackOnWay(mira, rests, me) == false, 'it finds no way: it rests where it is')
+BotIsMoving = movingWas
+F.put(mira, me.x + 0.2, me.z)
+check(M.stackOnWay(mira, rests, me) == false and rests.stackWalk == nil, 'on your spot: it may rest')
+check(M.stackOnWay(koten, {}, me) == false, 'no stack on you: as before')
+check(M.CALLS.stack(me, { oriel }, { 'on', 'ledge' }, { { role = 'tanks' } }) == 'stacking on ledge: Oriel', 'an order for a role says who goes')
+M.CALLS.stack(me, { oriel }, { 'off' })
+check(A.describe.stack(A.call(mira, 'stack')):find('stacked on', 1, true) == 1 and A.describe.stack('me!') == 'stacked on you' and A.describe.stack(true) == 'stacked', 'in words')
+M.command(me, 'mark', 'rename', 'ledge', 'cliff')
+check(A.call(mira, 'stack') == 'mark:cliff' and begin(mira).markCamp ~= nil, 'a mark renamed: they stay on it')
+M.command(me, 'mark', 'rename', 'cliff', 'ledge')
+M.CALLS.stack(me, { mira }, { 'on', 'me' })
+M.leftArea(me)
+check(A.call(koten, 'stack') == nil and A.call(mira, 'stack') == 'me', 'another area: the one on a mark ends, the one on me goes along')
+M.CALLS.to(me, { mira }, { 'ledge' })
+check(A.call(mira, 'stack') == nil and A.call(mira, 'to') == 'ledge', 'sent to a mark: the stack ends')
+M.CALLS.stack(me, { mira }, {})
+check(A.call(mira, 'stack') == true and A.call(mira, 'to') == nil, 'plain stack: on the tank, as before')
+A.endCalls(me, all, A.POSITION)
+-- the tank is you: they gather on you between fights too, not on the first fighter
+local jobsWere = package.loaded['modules/custom/lua/squad_jobs']
+package.loaded['modules/custom/lua/squad_jobs'] = { inRole = function(who) return who == me end }
+local roleWas = A.role
+A.role = function(controller, role) return role == 'tanks' and {} or roleWas(controller, role) end
+M.CALLS.stack(me, { koten, mira }, {})
+check(M.stackAnchor(mira, me) == me, 'you have the role Tank and no member is the tank: they gather on you')
+M.cache = {}
+package.loaded['modules/custom/lua/squad_jobs'] = { inRole = function() return false end }
+check(M.stackAnchor(mira, me) == koten, 'you do not: on the first fighter, as before')
+A.role, package.loaded['modules/custom/lua/squad_jobs'], M.cache = roleWas, jobsWere, {}
+A.endCalls(me, all, A.POSITION)
+
 -----------------------------------
 -- "bring to <mark>": the main tank walks the monster there
 -----------------------------------

@@ -1158,6 +1158,167 @@ check(far(koten, me) <= 3.3 and far(sten, me) <= 3.3 and far(mira, me) <= 3.3, '
 A.clearCall(me, all, 'stack')
 
 -----------------------------------
+-- (2027-01-01, the owner) "stack on me", "stack on <mark>": everybody on one point, in the fight too; the tank stands by itself
+-----------------------------------
+M.command(me, 'mark', 'foot')
+local function allOn(point, who, label)
+    for _, e in ipairs(who) do
+        check(far(e, point) <= 0.5, string.format('%s: %s stands on it (%.2f)', label, e.name, far(e, point)))
+    end
+end
+
+start(koten)
+rows('front', 'behind', 'side', 3)
+run(20)
+F.put(me, 10, 8)
+local group = { oriel, sten, wabu, mira, paku }
+check(M.CALLS.stack(me, all, { 'on', 'me' }) == 'stacking on you (Koten is the tank: in fights it stands by itself)', 'stack on me: the answer names the tank')
+run(15)
+allOn(me, group, 'stack on me')
+check(far(koten, me) > 3 and off(koten) < 10, 'the tank is not on me: it holds the monster')
+orders = {}
+run(15)
+local rest = 0
+for _, e in ipairs(group) do
+    rest = rest + (orders[e.id] or 0)
+end
+
+check(rest == 0, 'on the point they stand still: ' .. rest)
+F.put(me, 14, 12)
+run(8)
+allOn(me, group, 'I moved')
+F.casting[mira.id] = true
+F.put(me, 10, 12)
+run(4)
+check(far(mira, me) > 3, 'one that casts stands still until the spell is out')
+F.casting[mira.id] = nil
+run(6)
+allOn(me, group, 'and comes after it')
+A.swap(me, 'Oriel', true)
+dragon.target = oriel
+run(15)
+allOn(me, { koten, sten, wabu, mira, paku }, 'after a tank swap the old tank is on me')
+check(far(oriel, me) > 3, '... and the new one is not')
+camp = { x = 60, y = 0, z = 60, fight = 20, zone = me:getZoneID() }
+run(5)
+allOn(me, { koten, sten, wabu, mira, paku }, 'a camp somewhere else does not take them away')
+camp = nil
+for _, e in ipairs({ sten, mira }) do
+    check(M.turn(e, states[e.id], me) == true, 'between fights it is placed too: ' .. e.name)
+end
+
+start(koten)
+rows('front', 'behind', 'side', 3)
+F.put(me, 30, -20)
+run(20)
+F.put(me, 12, -9)
+M.command(me, 'mark', 'foot')
+F.put(me, 30, -20)
+local foot = M.get(me, me:getZoneID(), 'foot')
+M.CALLS.to(me, { koten }, { 'foot' }, { { name = 'koten' } })
+M.command(me, 'mark', 'claw')
+M.CALLS.to(me, { koten }, { 'claw' }, { { name = 'koten' } })
+check(M.CALLS.stack(me, all, { 'on', 'foot' }) == 'stacking on foot (Koten: kept where you put them)',
+    'stack on a mark: the answer names who keeps its place')
+check(A.call(koten, 'to') == 'claw' and A.call(sten, 'to') == nil, 'the tank keeps the mark it was sent to')
+run(20)
+allOn(foot, group, 'stack on a mark')
+check(far(koten, foot) > 3, 'the tank is not on it')
+check(M.keepsPlace(koten, {}) and M.stackPoint(koten, me) == nil, 'nor between fights: the mark is its own')
+M.CALLS.to(me, all, { 'claw' }, {})
+check(not M.keepsPlace(koten, {}), 'a mark everyone was sent to is not its own')
+M.CALLS.stack(me, all, { 'on', 'foot' })
+check(A.call(koten, 'to') == nil, '... and ends with the stack')
+F.put(me, 60, -60)
+run(10)
+allOn(foot, group, 'I walk away: they stay on the mark')
+for _, e in ipairs({ sten, wabu }) do
+    check(far(e, dragon) > 0 and states[e.id].markCamp.fight == M.CAST_REACH, 'one up close fights from there and does not leave for the monster: ' .. e.name)
+end
+
+check(M.CALLS.stack(me, { koten }, { 'on', 'foot' }, { { name = 'koten' } }):find('the tank', 1, true) == nil, 'named itself the tank goes too')
+run(20)
+allOn(foot, { koten }, 'the tank named itself')
+A.follow(me, all)
+check(A.call(sten, 'stack') == nil and A.call(koten, 'stack') == nil, 'follow ends it')
+
+-- (2027-01-02, the owner) "stack here", and a place of their own at "everyone stack on me", in both orders
+local function markNames()
+    local names = {}
+    for _, mark in ipairs(M.list(me, me:getZoneID())) do names[#names + 1] = mark.name end
+    table.sort(names)
+    return table.concat(names, ',')
+end
+
+local function toe(e) return M.get(me, me:getZoneID(), select(2, M.stackWay(A.call(e, 'stack')))) end
+start(koten)
+rows('front', 'behind', 'side', 3)
+run(20)
+local tanks, others = { oriel, koten }, { sten, wabu, mira, paku }
+local who = { { name = 'oriel' }, { name = 'koten' } }
+local was = markNames()
+F.put(me, 9, -12)
+check(M.CALLS.stack(me, tanks, { 'here' }, who):find('^stacking on ') ~= nil and toe(oriel) ~= nil, 'stack here: a mark where I stand')
+local first = select(2, M.stackWay(A.call(oriel, 'stack')))
+check(toe(oriel).x == 9 and toe(oriel).z == -12 and markNames() ~= was, 'the mark is where I stand')
+F.put(me, 12, 12)
+check(M.CALLS.stack(me, all, { 'on', 'me' }, {}) == 'stacking on you (Koten, Oriel: kept where you put them)', 'everyone stack on me: the two keep their foot, and the answer says so')
+run(20)
+allOn({ x = 9, y = 0, z = -12 }, tanks, 'the tanks in the fight')
+allOn(me, others, 'everybody else')
+local before = markNames()
+F.put(me, 15, -10)
+M.CALLS.stack(me, tanks, { 'here' }, who)
+check(markNames() == before and toe(koten).x == 15 and toe(koten).z == -10 and select(2, M.stackWay(A.call(koten, 'stack'))) == first, 'again somewhere else: the mark moves, no new one')
+run(20)
+allOn(me, tanks, 'they come along to it')
+F.put(me, 12, 12)
+M.CALLS.stack(me, { sten, wabu }, { 'here' }, { { name = 'sten' }, { name = 'wabu' } })
+check(select(2, M.stackWay(A.call(sten, 'stack'))) ~= first and toe(koten).x == 15, 'another group: a mark of its own, the tanks\' stays')
+F.put(me, 15.5, -10)
+M.CALLS.stack(me, { mira }, { 'here' }, { { name = 'mira' } })
+check(select(2, M.stackWay(A.call(mira, 'stack'))) == first, 'within a yalm of a mark: that one')
+F.put(me, 20, -20)
+M.CALLS.stack(me, { mira }, { 'here' }, { { name = 'mira' } })
+check(toe(koten).x == 15 and toe(mira).x == 20, 'a mark others stand on does not move')
+local answer, problem = M.CALLS.stack(me, tanks, { 'on', 'me' }, {})
+check(answer == nil and problem:find('Oriel, Koten: a place of their own', 1, true) == 1, 'nobody left to move: the answer says why')
+check(M.CALLS.stack(me, tanks, { 'on', 'me' }, who) == 'stacking on you' and A.call(koten, 'stack') == 'me!', 'named, they come')
+M.CALLS.stack(me, tanks, { 'here' }, who)
+A.follow(me, all)
+check(M.CALLS.stack(me, all, { 'on', 'me' }, {}):find('kept', 1, true) == nil and A.call(koten, 'stack') == 'me', 'after follow nobody has a place of its own')
+-- "Position here" for the tanks is such a place too; for everyone it is nobody's own, nor is "to marks" for everyone
+A.follow(me, all)
+M.holdHere(me, tanks, who)
+check(M.CALLS.stack(me, all, { 'on', 'me' }, {}):find('Koten, Oriel: kept', 1, true) ~= nil and A.call(oriel, 'to') ~= nil and A.call(sten, 'stack') == 'me', 'Position here: kept too')
+M.holdHere(me, all, nil)
+check(M.CALLS.stack(me, all, { 'on', 'me' }, {}):find('kept', 1, true) == nil, 'Position here for everyone: they come')
+M.CALLS.to(me, all, { 'marks' })
+M.CALLS.stack(me, all, { 'on', 'me' })
+check(A.call(sten, 'stack') == 'me' and A.call(mira, 'stack') == 'me', 'to marks for everyone: they come')
+-- made again (an order over it was cancelled): where I stood when I gave it
+A.follow(me, all)
+F.put(me, 9, -12)
+M.CALLS.stack(me, tanks, { 'here' }, who)
+local calls = rawget(A, 'calls')
+A.calls = type(calls) == 'table' and calls or {}
+local making, again = A.calls.making, A.calls.handAgain
+A.follow(me, all)
+F.put(me, 30, 30)
+A.calls.making, A.calls.handAgain = true, true
+M.CALLS.stack(me, tanks, { 'here' }, who)
+check(toe(oriel).x == 9 and toe(oriel).z == -12 and M.keepsPlace(oriel, {}), 'made again: on the old spot, and still their own')
+A.calls.handAgain = nil
+M.CALLS.to(me, tanks, { first }, who)
+check(M.closeness(oriel, who) == 0, 'a row of the Defaults gives no place of its own')
+answer, problem = M.CALLS.stack(me, { paku }, { 'here' }, { { name = 'paku' } })
+check(answer == nil and problem == 'no place to stack on in this area yet' and A.call(paku, 'stack') == nil, 'nor a mark where I happen to stand')
+A.calls.making, A.calls.handAgain = making, again
+A.calls = calls
+A.follow(me, all)
+F.put(me, 30, -20)
+
+-----------------------------------
 -- (review) spacing with a direction, one side for a party, a wall
 -----------------------------------
 start(koten)

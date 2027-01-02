@@ -2326,6 +2326,10 @@ local function holdsTogether(before, said)
     return (a == b) and said or 'hold'
 end
 
+function C.isStack(said)
+    return said == 'stack' or said == 'stack here' or string.match(said or '', '^stack on ') ~= nil -- (on the tank, here, on you, on a mark)
+end
+
 -- (2026-12-17) "follow" ends "stack up" also when a row of the Defaults or a tactic says it: did it for this member? The order
 -- "follow" is in force then, and cancelling it stacks them again (C.cancelOrder)
 local function stackEnded(player, c, id)
@@ -2344,13 +2348,13 @@ local function stackEnded(player, c, id)
         byTactic = byTactic or (run.kinds.spread ~= nil and run.kinds.spread[id] == true)
     end
 
-    return byTactic or C.defaultSaid(player, c, 'spread', id) == 'stack'
+    return byTactic or C.isStack(C.defaultSaid(player, c, 'spread', id))
 end
 
 -- "follow" for a member told by hand to stack or to bring a monster: that order is over
 local function endStacks(c, id)
     for key, order in pairs(c.orders or {}) do
-        if order.ids[id] and (order.kind == 'bring' or (order.kind == 'spread' and order.said == 'stack')) then
+        if order.ids[id] and (order.kind == 'bring' or (order.kind == 'spread' and C.isStack(order.said))) then
             order.ids[id] = nil
             c.orders[key] = next(order.ids) ~= nil and order or nil
         end
@@ -2644,7 +2648,7 @@ local function takeOrders(player, c, takes, done, problems)
     end
 
     local making, inTactic = C.making, C.inTactic
-    C.making, C.inTactic = true, nil
+    C.making, C.inTactic, C.handAgain = true, nil, true -- (handAgain: orders of yours, not rows of the Defaults)
     for _, group in ipairs(sameLines(lists)) do
         for _, text in ipairs(group.lines) do
             local why = C.lineFor(player, text, group.ids)
@@ -2653,7 +2657,7 @@ local function takeOrders(player, c, takes, done, problems)
         end
     end
 
-    C.making, C.inTactic = making, inTactic
+    C.making, C.inTactic, C.handAgain = making, inTactic, nil
     return done, problems
 end
 
@@ -2678,7 +2682,23 @@ function C.enteredArea(player)
         end
     end
 
-    C.restore(player, { place = ids, bring = all }, nil, true)
+    -- (2027-01-01) "stack on <mark>" is a place of an area too: a tactic's is made again where the mark is, one by hand is over. Any
+    -- other order of that kind ("stack", "stack on me") goes along
+    local spread = {}
+    for _, run in pairs(c.tacticRuns or {}) do
+        for id in pairs(run.kinds.spread or {}) do
+            spread[id] = (all[id] and (c.calls[id] or {}).stack == nil) or nil
+        end
+    end
+
+    for _, order in pairs(c.orders or {}) do
+        local onMark = C.isStack(order.said) and order.said ~= 'stack' and order.said ~= 'stack on me'
+        for id in pairs(order.kind == 'spread' and order.ids or {}) do
+            spread[id] = (onMark and all[id]) or nil
+        end
+    end
+
+    C.restore(player, { place = ids, bring = all, spread = next(spread) ~= nil and spread or nil }, nil, true)
 end
 
 -- what these members hold is made again from what is in force
@@ -3949,7 +3969,7 @@ local SHAPE =
     side   = { none = true },
     front  = { none = true },
     spread = { none = true, number = true },
-    stack  = { none = true },
+    stack  = { none = true, on = true, here = true }, -- (stack; stack here; stack on me | <mark>)
     bring  = { name = true, to = true },
     kite   = { name = true, any = true },
 }
@@ -3962,9 +3982,10 @@ CALL.position = function(ctx)
     if #args == 0 then
         fits = shape.none == true
     elseif #args == 1 and not off then
-        fits = shape.name == true or (shape.number == true and A.number(args[1]) ~= nil)
+        fits = shape.name == true or (shape.number == true and A.number(args[1]) ~= nil) or (shape.here == true and args[1] == 'here')
     elseif #args > 1 then
-        fits = shape.any == true or (shape.to == true and #args == 2 and args[1] == 'to')
+        fits = shape.any == true or (shape.to == true and #args == 2 and args[1] == 'to') or
+            (shape.on == true and #args == 2 and args[1] == 'on' and args[2] ~= 'off')
     end
 
     if not fits then
@@ -4250,9 +4271,10 @@ function C.check(player, text, tactic)
         if count == 0 then
             fits = shape.none == true
         elseif count == 1 and not off then
-            fits = shape.name == true or (shape.number == true and A.number(args[1]) ~= nil)
+            fits = shape.name == true or (shape.number == true and A.number(args[1]) ~= nil) or (shape.here == true and args[1] == 'here')
         elseif count > 1 then
-            fits = shape.any == true or (shape.to == true and count == 2 and args[1] == 'to')
+            fits = shape.any == true or (shape.to == true and count == 2 and args[1] == 'to') or
+                (shape.on == true and count == 2 and args[1] == 'on' and not off)
         end
     end
 
@@ -4366,6 +4388,8 @@ function C.rowKey(text, any)
         said = string.format('%s %s', name, C.DIRECTION[args[1] or ''] or '')
     elseif name == 'tankpos' then
         said = string.format('tankpos %s', args[#args] or '')
+    elseif name == 'stack' and args[1] == 'on' and args[2] == 'tank' then
+        said = 'stack'
     end
 
     table.sort(who)
@@ -4628,7 +4652,7 @@ local function partyLine(player, text, silent, front)
         on = player:getPartyWithTrusts() or {} -- ("haste us", "protect party": your own party; "haste all": the alliance)
     end
 
-    local scope = { members = members, acts = {}, on = on, group = group,
+    local scope = { members = members, acts = {}, on = on, group = group, who = who,
         everyone = (who == nil or (#who == 1 and who[1].all == true)) and C.limit == nil }
     for _, member in ipairs(members) do
         scope.acts[member:getID()] = true
@@ -5605,7 +5629,7 @@ C.HELP =
 C.HELP_MORE =
 {
     'More words in front of a call: all | a role (tanks healers melee mages ranged stunners sleepers raisers) | pt3 healers | pt2 and pt3',
-    '/p away <yalms> | spread <yalms> | side | front  where they stand in fights  |  /p stack  gather on the tank  |  bring to <mark>  |  <call> off',
+    '/p away <n> | spread <n> | side | front  in fights  |  stack  on the tank | stack on me | stack here  |  bring to <mark>  |  <call> off',
     '/p support pt1  healers serve that party first  |  /p mb thunder  bursts in one element',
     '/p tactic <name> | tactic <name> off | tactic  its rules, its calls  |  !squad plan tactic <name> on add <call> | off add <call> | show',
     '/p kill <t> next | last | 2  |  /p kill  the order  |  /p <name> keep asleep <t>  |  /p <name> release yes  a fallen member goes home',
@@ -5846,6 +5870,9 @@ C.ORDER_LIST =
     { id = 'hold2hr', label = 'Hold two-hours', call = 'hold 2hr' },
     { id = 'standback', label = 'Stand back', call = 'stand back {v}', values = '10,15,20,25,30,off' },
     { id = 'stack', label = 'Gather on the tank', call = 'stack' },
+    { id = 'stackme', label = 'Stack on me', call = 'stack on me', off = false },
+    -- (2027-01-02, the owner) in place of "Stack on mark"; "stack on <mark>" typed, and in a tactic saved before, still works
+    { id = 'stackhere', label = 'Stack here', call = 'stack here', off = false },
     { id = 'bring', label = 'Bring the enemy to', call = 'bring to {v}', values = '<marks>', row = false },
     { id = 'support', label = 'Support a party', call = 'support {v}', values = 'pt1,pt2,pt3,off' },
     { id = 'mb', label = 'Burst element', call = 'mb {v}', values = 'fire,ice,wind,earth,thunder,water,light,dark,off' },

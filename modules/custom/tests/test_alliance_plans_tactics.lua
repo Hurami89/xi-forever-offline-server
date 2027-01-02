@@ -589,6 +589,12 @@ check(T.said(player, '^squadpanel:aldw|defend|Defend the party|defend|0|defend {
 run(player, 'inforce off pt2 place')
 check(cancelled[#cancelled] == 'pt2 place' and T.said(player, '^Cancelled for pt2: where they are') ~= nil and T.said(player, '^squadpanel:alok|inforce|') ~= nil,
     'inforce off <who> <kind>: that order by hand ends (C.cancelOrder), then the chips and alok')
+-- (2027-01-02) said as it was given: "stack on me" is no "gather on the tank"
+xi.alliance.calls.whoKey = function(who) return who end
+xi.alliance.record(player).orders = { ['pt2|spread'] = { who = 'pt2', kind = 'spread', said = 'stack on me', ids = {} } }
+run(player, 'inforce off pt2 spread')
+check(T.said(player, '^Cancelled for pt2: stack on me') ~= nil, 'a cancelled stack on me by its name')
+xi.alliance.record(player).orders = nil
 run(player, 'inforce off pt3 hold')
 check(T.said(player, '^squadpanel:alno|inforce|pt3|hold|') ~= nil, 'no such order: alno')
 run(player, 'inforce off pt2_and_pt3 tactic air')

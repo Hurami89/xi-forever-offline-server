@@ -24,6 +24,7 @@
 --   away <n>             at least n yalms from the monster (a healer still steps in to reach who it must cure)
 --   side / front         at the monster's side / where the tank stands
 --   spread <n> / stack   at least n yalms between those members / close together
+--   stack on me / stack here / stack on <mark>   all on one point, in fights too (M.stackPoint)
 --   bring to <mark>      the main tank (or the named member) walks the monster to the mark
 --   <name> kite <t> <route>   /   kite <t> around <mark> <radius>   /   kite off
 --   ended by "<call> off"; "follow" ends to, layout, stack and bring, not how they stand in a fight (xi.alliance.follow)
@@ -617,6 +618,12 @@ M.markCommand = function(player, words)
             xi.alliance.endCalls(player, back, { to = true })
         end
 
+        local stacked = M.stackedAt(player, name)
+        if #stacked > 0 then
+            M.cache[player:getID()] = nil
+            xi.alliance.endCalls(player, stacked, { stack = true })
+        end
+
         local freed = {}
         for n, markName in pairs(store.assign) do
             if markName == name then
@@ -709,6 +716,11 @@ M.markCommand = function(player, words)
 
         if #sent > 0 then
             xi.alliance.setCall(player, sent, 'to', to)
+        end
+
+        for _, member in ipairs(M.stackedAt(player, from)) do
+            local _, _, byName = M.stackWay(xi.alliance.call(member, 'stack'))
+            xi.alliance.setCall(player, { member }, 'stack', M.stackValue('mark', to, byName))
         end
 
         changed(player)
@@ -1171,8 +1183,192 @@ M.slotSpot = function(zone, zoneId, mark, index, gap)
     return spot
 end
 
--- the mark a member is sent to: its `to` call, else its party's mark in the layout it was called into
+-----------------------------------
+-- (2027-01-01, the owner, from Discord) "stack on me" and "stack on <mark>": everybody the order reaches stands on one and
+-- the same point, yours or the mark's, and stays there in fights. Who reaches the monster from there swings, the others stay anyway
+-- (Fafnir and Nidhogg: the tanks at one foot, everybody else at the other). Plain "stack" gathers on the tank, as before.
+-- The value of the standing call: true (on the tank), 'me' or 'mark:<name>', with "!" after it for a member the order named itself
+-----------------------------------
+M.ON_SPOT = 0.3 -- yalms from the point: it stands on it
+M.stackValue = function(way, mark, byName)
+    return string.format('%s%s%s', way, way == 'mark' and string.format(':%s', mark) or '', byName and '!' or '')
+end
+
+-- -> 'tank', 'me' or 'mark' (nil: no such order), the mark, was the member named itself
+M.stackWay = function(value)
+    if value == nil then
+        return nil
+    elseif type(value) ~= 'string' then
+        return 'tank'
+    end
+
+    local byName = string.sub(value, -1) == '!'
+    local mark = string.match(value, '^mark:([^!]+)')
+    return mark ~= nil and 'mark' or 'me', mark, byName
+end
+
+-- is this member the one that holds the monster now? An order for a group is not for it: it stands at its own place. It is asked each
+-- turn, so after a tank swap the old tank goes to the others and the new one leaves them
+M.holdsIt = function(member, controller)
+    local stand = rawget(xi.alliance, 'stand')
+    if stand ~= nil and xi.bots.planned(member, controller) then
+        local mob = member:isEngaged() and member:getTarget() or nil
+        if mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB then
+            return stand.tankOn(controller, mob) == member:getID()
+        end
+
+        return stand.now(controller).tank == member:getID()
+    end
+
+    local tank = type(xi.alliance.mainTank) == 'function' and xi.alliance.mainTank(controller) or nil
+    return tank ~= nil and tank:getID() == member:getID()
+end
+
+-- did an order name this member itself (its name, its job or a role it has), not its party or everyone?
+M.namedItself = function(member, who)
+    for _, sel in ipairs(type(who) == 'table' and who or {}) do
+        if
+            (sel.name ~= nil and string.lower(tostring(sel.name)) == string.lower(member:getName())) or
+            (sel.job ~= nil and sel.job == member:getMainJob()) or
+            (sel.role == 'tanks' and (xi.alliance.hasRole(member, 'tanks') == true or xi.alliance.inPartyRole(member, 'tanks')))
+        then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- (2027-01-02, the owner: "Everyone: Stack on me" took the tanks off their foot) a place given to some of them stays theirs when a
+-- wider order says stack. How closely an order names a member: 2 itself (M.namedItself), 1 its party or a group, 0 everyone. A row of
+-- the plan's Defaults gives nobody a place of its own
+M.ownPlace = M.ownPlace or {} -- [member id] = how closely the order named it that gave it the place it holds now
+M.closeness = function(member, who)
+    local calls = rawget(xi.alliance, 'calls')
+    if type(calls) == 'table' and calls.making and calls.inTactic == nil and not calls.handAgain then
+        return 0
+    elseif M.namedItself(member, who) then
+        return 2
+    end
+
+    for _, sel in ipairs(type(who) == 'table' and who or {}) do
+        if not sel.all then
+            return 1
+        end
+    end
+
+    return 0
+end
+
+-- does it keep the place it has when this order comes?
+M.keepsPlace = function(member, who)
+    local held = xi.alliance.call(member, 'to') ~= nil or M.stackWay(xi.alliance.call(member, 'stack')) == 'mark'
+    return held and (M.ownPlace[member:getID()] or 0) > M.closeness(member, who)
+end
+
+-- -> 'me' or 'mark' and the mark's name for a member that stands on one point now, else nil
+-- (2027-01-02, the owner: the tank stood beside the others) the tank is left out in a fight. Between fights it stands
+-- with the others
+M.stackPoint = function(member, controller)
+    local way, mark, byName = M.stackWay(xi.alliance.call(member, 'stack'))
+    if way == nil or way == 'tank' then
+        return nil
+    elseif
+        not byName and
+        (member:isEngaged() or controller:isEngaged()) and
+        M.holdsIt(member, controller)
+    then
+        return nil
+    end
+
+    return way, mark
+end
+
+-- (2027-01-02, the owner: it sat down on its way, got up when the player moved, and sat down again) "stack on me": is it still on its way to
+-- your spot? It rests there, not before. One that finds no way rests where it is after a moment
+M.REST_ON = 0.5 -- yalms from your spot
+M.REST_WAIT = 8 -- seconds it has not walked
+M.stackOnWay = function(bot, st, leader)
+    local at, to = bot:getPos(), leader:getPos()
+    if st.stacked ~= 'me' or (at.x - to.x) ^ 2 + (at.z - to.z) ^ 2 <= M.REST_ON * M.REST_ON then
+        st.stackWalk = nil
+        return false
+    end
+
+    local now = os.time()
+    if st.stackWalk == nil or BotIsMoving(bot:getID()) then
+        st.stackWalk = now
+    end
+
+    return now - st.stackWalk < M.REST_WAIT
+end
+
+-- the members told to stack on this mark (nil: on any mark)
+M.stackedAt = function(controller, name)
+    local out = {}
+    for _, member in ipairs(membersOf(controller)) do
+        local way, mark = M.stackWay(xi.alliance.call(member, 'stack'))
+        if way == 'mark' and (name == nil or mark == name) then
+            out[#out + 1] = member
+        end
+    end
+
+    return out
+end
+
+-- its turn on that point, in a fight (target) and between fights: BotMoveTo goes to the very point and keeps no room to others, as
+-- BotFollow does (1.5 yalms). -> true: it is placed
+M.stackTurn = function(bot, st, leader, target)
+    if st.stacked == nil then
+        return false
+    end
+
+    local id, now, at = bot:getID(), os.time(), bot:getPos()
+    local onYou = st.stacked == 'me'
+    local spot = onYou and leader:getPos() or st.markCamp.spot
+    local last = st.stackLead
+    local walks = onYou and last ~= nil and (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > 0.5 * 0.5
+    st.stackLead = { x = spot.x, z = spot.z }
+    if xi.bots.isCasting(bot) then
+        return true
+    end
+
+    local d2 = (at.x - spot.x) ^ 2 + (at.z - spot.z) ^ 2
+    if d2 <= M.ON_SPOT * M.ON_SPOT then
+        if not st.stackStill then
+            st.stackStill, st.stackGoal = true, nil
+            BotStop(id)
+        end
+    elseif walks and d2 > 3 * 3 then
+        -- (you are on your way: it runs behind you, and steps in when you stand)
+        st.stackStill, st.stackGoal = nil, nil
+        BotFollow(id, leader, 1.5)
+    else
+        local goal = st.stackGoal
+        if
+            goal == nil or
+            (goal.x - spot.x) ^ 2 + (goal.z - spot.z) ^ 2 > M.ON_SPOT * M.ON_SPOT or
+            (not BotIsMoving(id) and now >= goal.at + 2)
+        then
+            st.stackStill, st.stackGoal = nil, { x = spot.x, z = spot.z, at = now }
+            BotMoveTo(id, spot.x, spot.y, spot.z)
+        end
+    end
+
+    if target ~= nil and not BotIsMoving(id) then
+        bot:lookAt(target:getPos())
+    end
+
+    return true
+end
+
+-- the mark a member is sent to: the one it stacks on, its `to` call, else its party's mark in the layout it was called into
 M.markOf = function(member, controller)
+    local way, stackMark = M.stackPoint(member, controller)
+    if way == 'mark' then
+        return stackMark
+    end
+
     local to = xi.alliance.call(member, 'to')
     if to ~= nil then
         return to
@@ -1200,7 +1396,9 @@ M.slots = function(controller)
     local slots, counts = {}, {}
     for _, member in ipairs(membersOf(controller)) do
         local name = member:getZoneID() == controller:getZoneID() and M.markOf(member, controller) or nil
-        if name ~= nil then
+        if name ~= nil and M.stackPoint(member, controller) == 'mark' then
+            slots[member:getID()] = { mark = name, index = 1, gap = 0, stack = true } -- (all on the mark itself)
+        elseif name ~= nil then
             counts[name] = (counts[name] or 0) + 1
             local gap = M.GAP
             local spread = xi.alliance.number(xi.alliance.call(member, 'spread'))
@@ -1367,6 +1565,11 @@ M.leftArea = function(controller)
     local all = membersOf(controller)
     if type(xi.alliance.endCalls) == 'function' then
         xi.alliance.endCalls(controller, all, { to = true, layout = true, bring = true, kite = true })
+        -- ("stack on <mark>" is a place too; "stack on me" goes along)
+        local stacked = M.stackedAt(controller, nil)
+        if #stacked > 0 then
+            xi.alliance.endCalls(controller, stacked, { stack = true })
+        end
     end
 
     M.pending[controller:getID()] = nil
@@ -1417,6 +1620,12 @@ M.decide = function(bot, st, leader)
         return -- ("stay" was said after: it stays where it is)
     end
 
+    if M.stackPoint(bot, leader) == 'me' then
+        st.stacked = 'me'
+
+        return
+    end
+
     local slot = M.slots(leader)[bot:getID()]
     local mark = slot and M.get(leader, zoneId, slot.mark) or nil
     if mark == nil then
@@ -1437,6 +1646,8 @@ M.decide = function(bot, st, leader)
     camp.zone, camp.x, camp.y, camp.z = zoneId, mark.x, mark.y, mark.z
     camp.fight = back and M.CAST_REACH or M.MELEE_REACH
     camp.mark, camp.back, camp.spot = slot.mark, back, spot
+    st.stacked = slot.stack and 'mark' or nil
+    camp.fight = slot.stack and M.CAST_REACH or camp.fight -- (it does not go for the monster: it swings at what reaches it there)
     camp.paused = real and real.paused or nil
     camp.waitIds = real and real.waitIds or nil
     -- The mark controls positioning, but only the puller's camp decides
@@ -1464,15 +1675,19 @@ end
 
 -- once a turn, before the member decides anything: what holds it this turn
 M.begin = function(bot, st, leader)
-    st.markHold, st.markCamp, st.markRun = nil, nil, nil
+    st.markHold, st.markCamp, st.markRun, st.stacked = nil, nil, nil, nil
     if leader == nil or type(xi.alliance.call) ~= 'function' then
         return
     end
 
     local ok, err = pcall(M.decide, bot, st, leader)
     if not ok then
-        st.markHold, st.markCamp, st.markRun = nil, nil, nil
+        st.markHold, st.markCamp, st.markRun, st.stacked = nil, nil, nil, nil
         oops(bot, err)
+    end
+
+    if st.stacked == nil then
+        st.stackStill, st.stackGoal, st.stackLead = nil, nil, nil
     end
 
     -- it holds a place of its own: it does not ride along with you (bots.lua leaves its mount alone then)
@@ -1522,7 +1737,7 @@ end
 M.modeOf = function(bot)
     local call = xi.alliance.call
     local away, side, front = call(bot, 'away'), call(bot, 'side'), call(bot, 'front')
-    local spread, stack = call(bot, 'spread'), call(bot, 'stack')
+    local spread, stack = call(bot, 'spread'), M.stackWay(call(bot, 'stack')) == 'tank' or nil -- (on a point: M.stackTurn)
     local setting = bot:getLocalVar('SQUAD_POSITION')
     -- (2026-12-17) with plans a direction and the room between them are alliance_stand.lua's; here only "stand back" and "stack"
     local calls = rawget(xi.alliance, 'calls')
@@ -1626,6 +1841,12 @@ M.stackAnchor = function(bot, leader)
     local stand = rawget(xi.alliance, 'stand')
     if stand ~= nil and xi.bots.planned(bot, leader) and stand.byPlayer(leader) then
         tank = leader -- (between fights; in one: alliance_stand.lua S.gather)
+    elseif tank == nil then
+        -- (2027-01-01) and between fights when he has the role Tank and no member is the tank: they gathered on the first fighter
+        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+        local ticked = okJ and type(J) == 'table' and type(J.inRole) == 'function' and type(xi.alliance.PARTY_ROLES) == 'table' and
+            J.inRole(leader, xi.alliance.PARTY_ROLES.tanks)
+        tank = ticked and leader or nil
     end
 
     local first, melee = nil, nil
@@ -1635,7 +1856,7 @@ M.stackAnchor = function(bot, leader)
         if
             member:isAlive() and
             member:getZoneID() == bot:getZoneID() and
-            xi.alliance.call(member, 'stack') ~= nil
+            M.stackWay(xi.alliance.call(member, 'stack')) == 'tank'
         then
             first = first or member
             if melee == nil and not (partyPlay ~= nil and partyPlay.stayBack(member)) then
@@ -1738,6 +1959,10 @@ M.staysFar = function(bot, st, leader, target, spot)
 end
 
 M.place = function(bot, st, leader, target, back)
+    if M.stackTurn(bot, st, leader, target) then
+        return true
+    end
+
     local id = bot:getID()
     if target ~= nil and st.markCamp ~= nil then
         -- (you also hold a camp somewhere else: its rules on adds count from its mark, not from that camp. The values
@@ -2540,6 +2765,11 @@ M.sweep = function(controller, zoneId)
         if to ~= nil then
             held[to] = true
         end
+
+        local _, stackMark = M.stackWay(xi.alliance.call(member, 'stack'))
+        if stackMark ~= nil then
+            held[stackMark] = true
+        end
     end
 
     for _, names in pairs(store.routes) do
@@ -2589,9 +2819,14 @@ end
 
 -- members to a mark: the call "to <mark>" and what "To marks" and "stay" do with each party. -> the marks the game named that
 -- nobody holds any more and were removed (M.sweep)
-local function sendTo(controller, members, name, who)
+-- (given: whom the player named, when who is only for the answer: "to marks" for everyone goes party by party)
+local function sendTo(controller, members, name, who, given)
     clear(controller, members, { 'layout', 'bring', 'stack' }) -- (the later call wins: "stack" said before ends)
     set(controller, members, 'to', name)
+    for _, member in ipairs(members) do
+        M.ownPlace[member:getID()] = M.closeness(member, given or who)
+    end
+
     unstay(members)
     M.remember(controller, members, name)
     M.expect(controller, members, name, M.whoText(controller, who))
@@ -2626,7 +2861,7 @@ local function toMarks(controller, members, who, assign)
     table.sort(order)
     local said = {}
     for _, n in ipairs(order) do
-        sendTo(controller, groups[n].members, groups[n].name, { { party = n } })
+        sendTo(controller, groups[n].members, groups[n].name, { { party = n } }, who or {})
         said[#said + 1] = string.format('%s %s', partyName(controller, n), M.shown(groups[n].name))
     end
 
@@ -2669,6 +2904,33 @@ end
 --   * else, a whole party whose mark here the game named and no other party holds: that mark moves here (same letter);
 --   * else a new mark the game names (A, B, C ...); the mark the party leaves goes when nobody holds it any more (M.sweep).
 M.SAME = 3
+
+-- a new mark the game names, at this spot. -> its name, or nil and why
+M.newMark = function(controller, store, spot)
+    local count = 0
+    for _ in pairs(store.marks) do
+        count = count + 1
+    end
+
+    local name = M.nextName(controller, controller:getZoneID())
+    if name == nil or count >= M.MAX_MARKS then
+        return nil, string.format('%d marks is the most in one area: delete one in the Alliance tab, Marks (!squad mark delete <name>)', M.MAX_MARKS)
+    end
+
+    spot.game = true
+    store.marks[name] = spot
+    local full = noRoom(controller)
+    if full ~= nil then
+        store.marks[name] = nil
+
+        return nil, full
+    end
+
+    changed(controller)
+
+    return name
+end
+
 M.holdHere = function(controller, members, who)
     if #members == 0 then
         return nil, 'nobody to send'
@@ -2730,26 +2992,11 @@ M.holdHere = function(controller, members, who)
         return string.format('%s moved here, position for %s', M.shown(own), partyName(controller, party))
     end
 
-    local count = 0
-    for _ in pairs(store.marks) do
-        count = count + 1
+    local name, why = M.newMark(controller, store, spot)
+    if name == nil then
+        return nil, why
     end
 
-    local name = M.nextName(controller, zoneId)
-    if name == nil or count >= M.MAX_MARKS then
-        return nil, string.format('%d marks is the most in one area: delete one in the Alliance tab, Marks (!squad mark delete <name>)', M.MAX_MARKS)
-    end
-
-    spot.game = true
-    store.marks[name] = spot
-    local full = noRoom(controller)
-    if full ~= nil then
-        store.marks[name] = nil
-
-        return nil, full
-    end
-
-    changed(controller)
     local gone = sendTo(controller, members, name, who)
 
     return string.format('position at %s%s', M.shown(name), goneText(gone))
@@ -2884,11 +3131,158 @@ M.CALLS.spread = function(controller, members, args, who)
     return string.format('in fights, %d yalms apart', n)
 end
 
+-- (2027-01-02, the owner) "stack here": the mark where you stand, for these members to stack on. One mark each group of them:
+--   * the game's mark they all stack on already, and nobody else holds: it moves here;
+--   * else a mark within M.STACK_SAME yalms: that one;
+--   * else a new mark the game names, which goes when nobody holds it any more (M.sweep).
+-- An order made again (a tactic's, or one under an order that was cancelled: alliance_calls.lua C.making) is about where you stood
+-- when you gave it, not where you stand now. -> the mark's name, or nil and why
+M.STACK_SAME = 1
+M.hereAt = M.hereAt or {} -- [controller id] = { [tactic|who] = { zone, x, y, z } }
+M.stackSpot = function(controller, members, who)
+    local id, zoneId, calls = controller:getID(), controller:getZoneID(), rawget(xi.alliance, 'calls')
+    calls = type(calls) == 'table' and calls or {}
+    local key = string.format('%s|%s', calls.inTactic or '', M.whoText(controller, who))
+    M.hereAt[id] = M.hereAt[id] or {}
+    local spot = calls.making and M.hereAt[id][key] or nil
+    if calls.making and (spot == nil or spot.zone ~= zoneId) then
+        return nil, 'no place to stack on in this area yet'
+    elseif spot == nil then
+        spot = M.snap(controller:getZone(), controller:getPos())
+        if spot == nil then
+            return nil, string.format('no walkable ground within %d yalms of you: no mark placed', M.SNAP)
+        end
+    end
+
+    M.hereAt[id][key] = { zone = zoneId, x = spot.x, y = spot.y, z = spot.z }
+    spot = { x = spot.x, y = spot.y, z = spot.z, game = true }
+
+    local store = zoneStore(controller, zoneId, true)
+    local inCall, own = {}, nil
+    for i, member in ipairs(members) do
+        local _, mark = M.stackWay(xi.alliance.call(member, 'stack'))
+        inCall[member:getID()] = true
+        own = (i == 1 or mark == own) and mark or nil
+    end
+
+    local taken = {}
+    for _, name in pairs(store.assign) do
+        taken[name] = true
+    end
+
+    for _, member in ipairs(membersOf(controller)) do
+        local _, mark = M.stackWay(xi.alliance.call(member, 'stack'))
+        for _, name in ipairs(inCall[member:getID()] and {} or { xi.alliance.call(member, 'to') or mark }) do
+            taken[name] = true
+        end
+    end
+
+    for _, lists in ipairs({ store.routes, store.layouts }) do
+        for _, names in pairs(lists) do
+            for _, name in pairs(names) do
+                taken[name] = true
+            end
+        end
+    end
+
+    if own ~= nil and not taken[own] and type(store.marks[own]) == 'table' and store.marks[own].game then
+        store.marks[own] = spot
+        changed(controller)
+
+        return own
+    end
+
+    for _, mark in ipairs(M.list(controller, zoneId)) do
+        if
+            mark.name ~= 'camp' and
+            mark.name ~= 'recovery' and
+            (mark.x - spot.x) ^ 2 + (mark.z - spot.z) ^ 2 <= M.STACK_SAME * M.STACK_SAME
+        then
+            return mark.name
+        end
+    end
+
+    return M.newMark(controller, store, spot)
+end
+
+-- "stack on me", "stack here", "stack on <mark>" (M.stackPoint). The tank is left out of an order for a group in a fight; named
+-- itself (its name, its job, "tanks") it goes too. Who was given a place of its own keeps it (M.keepsPlace)
+M.stackOnPoint = function(controller, members, where, who)
+    if #members == 0 then
+        return nil, 'nobody to send'
+    elseif where ~= 'me' and where ~= 'here' and M.get(controller, controller:getZoneID(), where) == nil then
+        return nil, string.format('no mark called %s', tostring(where))
+    end
+
+    local way = where == 'me' and 'me' or 'mark'
+    local told, others, going, tank = {}, {}, {}, nil
+    local stays = {}
+    for _, member in ipairs(members) do
+        if M.keepsPlace(member, who) then
+            stays[#stays + 1] = member:getName()
+        else
+            local byName = M.namedItself(member, who)
+            table.insert(byName and told or others, member)
+            tank = not byName and M.holdsIt(member, controller) and member or tank
+            going[#going + 1] = member
+        end
+    end
+
+    local kept = #stays > 4 and string.format('%d of them', #stays) or table.concat(stays, ', ')
+    if #going == 0 then
+        return nil, string.format('%s: a place of their own, kept until you name them or say follow', kept)
+    elseif where == 'here' then
+        local name, why = M.stackSpot(controller, going, who)
+        if name == nil then
+            return nil, why
+        end
+
+        where = name
+    end
+
+    for _, member in ipairs(going) do
+        M.ownPlace[member:getID()] = way == 'mark' and M.closeness(member, who) or nil
+    end
+
+    clear(controller, going, { 'spread', 'to', 'layout' })
+    for _, group in ipairs({ { told, true }, { others, false } }) do
+        if #group[1] > 0 then
+            set(controller, group[1], 'stack', M.stackValue(way, where, group[2]))
+        end
+    end
+
+    unstay(going)
+    local gone = {}
+    if way == 'mark' then
+        M.expect(controller, going, where, M.whoText(controller, who))
+        gone = M.sweep(controller, controller:getZoneID())
+    end
+
+    -- (2027-01-02, the owner: one of the tanks did not go) an order for a role says who that is
+    local names = {}
+    for _, sel in ipairs(type(who) == 'table' and who or {}) do
+        for _, member in ipairs((sel.role ~= nil and #names == 0 and #going <= 4) and going or {}) do
+            names[#names + 1] = member:getName()
+        end
+    end
+
+    return string.format('stacking on %s%s%s%s', way == 'me' and 'you' or M.shown(where),
+        #names > 0 and string.format(': %s', table.concat(names, ', ')) or '',
+        (tank ~= nil and string.format(' (%s is the tank: in fights it stands by itself)', tank:getName()) or '') ..
+        (#stays > 0 and string.format(' (%s: kept where you put them)', kept) or ''), goneText(gone))
+end
+
 M.CALLS.stack = function(controller, members, args, who)
     if args[1] == 'off' then
         clear(controller, members, { 'stack' })
 
         return 'stack off'
+    end
+
+    if args[1] == 'here' then
+        return M.stackOnPoint(controller, members, 'here', who)
+    elseif args[1] == 'on' and args[2] ~= 'tank' then
+        return M.stackOnPoint(controller, members, args[2], who)
     end
 
     -- (2026-12-14, the owner: the later call wins) "stack" after a mark: they leave it and come together; the mark is kept as
@@ -3354,6 +3748,8 @@ M.planCheck = function(controller)
     for _, member in ipairs(call and all or {}) do
         need(call(member, 'to'), member:getName())
         need(call(member, 'bring'), member:getName())
+        local _, stackMark = M.stackWay(call(member, 'stack'))
+        need(stackMark, member:getName())
         local tankpos = call(member, 'tankpos')
         need(tankpos ~= 'front' and tankpos or nil, 'Tank position')
         local kite = call(member, 'kite')
@@ -3367,7 +3763,8 @@ M.planCheck = function(controller)
     local said = {}
     for _, member in ipairs((call and type(calls) == 'table' and type(calls.planValue) == 'function') and all or {}) do
         local tankpos = calls.planValue(member, controller, 'tankpos')
-        local name = call(member, 'to')
+        local _, stackMark = M.stackWay(call(member, 'stack'))
+        local name = stackMark or call(member, 'to')
         local tankAt = (tankpos ~= nil and tankpos ~= 'front') and M.get(controller, zoneId, tankpos) or nil
         local at = name ~= nil and M.get(controller, zoneId, name) or nil
         local far = (tankAt ~= nil and at ~= nil) and math.sqrt((tankAt.x - at.x) ^ 2 + (tankAt.z - at.z) ^ 2) or 0
@@ -3517,8 +3914,9 @@ M.register = function()
         return string.format('in fights spread %s', tostring(value))
     end
 
-    describe.stack = function()
-        return 'stacked'
+    describe.stack = function(value)
+        local way, mark = M.stackWay(value)
+        return (way == 'me' and 'stacked on you') or (way == 'mark' and string.format('stacked on %s', M.shown(mark))) or 'stacked'
     end
 
     describe.bring = function(value)

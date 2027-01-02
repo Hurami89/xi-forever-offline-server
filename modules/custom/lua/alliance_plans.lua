@@ -5648,7 +5648,7 @@ end
 -- works for a player who is away or between areas: the records are kept by id, the other plans are in the store.
 
 -- words of a call after which a name is a monster's, a mark's, a route's or a tactic's, never a member's
-plans.NOT_A_MEMBER = { kill = true, primary = true, attack = true, asleep = true, to = true, layout = true, bring = true,
+plans.NOT_A_MEMBER = { kill = true, primary = true, attack = true, asleep = true, to = true, layout = true, bring = true, stack = true,
     kite = true, tactic = true, mark = true, route = true }
 
 -- one line of calls ("koten and mira hold", a macro line "/p koten tank swap", '/ma "Cure IV" Koten') with the member `old` called
@@ -6188,6 +6188,10 @@ commands.inforce = function(player, words)
 
             tell(player, string.format('They hold again: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
         else
+            -- (2027-01-02) "stack on me", "stack on <mark>" and "spread" are of the kind of "stack": said as they were given
+            local c = kind == 'spread' and xi.alliance.record(player) or nil
+            local order = c ~= nil and c.orders ~= nil and c.orders[string.format('%s|%s', calls.whoKey(who), kind)] or nil
+            local given = order ~= nil and order.said ~= 'stack' and order.said or nil
             local okC, done, problems = pcall(calls.cancelOrder, player, who, kind)
             if not okC or done == nil then
                 plans.no(player, 'inforce', who, kind, string.format('No command of yours for %s is in force (%s).', who, kind))
@@ -6196,7 +6200,7 @@ commands.inforce = function(player, words)
 
             -- (2026-12-16, wording) said in the player's words: the members as typed and what the command was about, not the
             -- order's key (place, keepasleep)
-            local about = plans.KIND_WORDS[kind] or kind
+            local about = given or plans.KIND_WORDS[kind] or kind
             local whom = who == 'all' and 'everyone' or string.gsub(who, '_', ' ')
             tell(player, string.sub(string.format('Cancelled for %s: %s%s%s', whom, about,
                 #done > 0 and string.format('. Now: %s', table.concat(done, '; ')) or '.',
