@@ -128,7 +128,7 @@ for _, look in ipairs(C.LOOKS) do
     perRace[look.race] = (perRace[look.race] or 0) + 1
 end
 check(clean, 'no key, model, Cipher or story bit twice, and every line is well formed')
-check(withItem == 28 and story == 19 and #C.LOOKS == 47, '28 looks with a Cipher and 19 story looks (got ' .. withItem .. ' and ' .. story .. ')')
+check(withItem == 29 and story == 19 and #C.LOOKS == 48, '29 looks with a Cipher and 19 story looks (got ' .. withItem .. ' and ' .. story .. ')')
 local least = 99
 for race = 1, 8 do least = math.min(least, perRace[race] or 0) end
 check(least >= 4, 'every race and gender has at least four looks (least: ' .. least .. ')')
@@ -224,8 +224,8 @@ for _, look in ipairs(C.LOOKS) do
     end
 end
 check(oneEach, 'every look has exactly one source, and a story look a story source')
-check(#C.VENTURE == 5 and C.byKey.arkhm.race == 1 and C.byKey.arkev.race == 4 and C.byKey.arkmr.race == 7 and C.byKey.arktt.race == 5
-    and C.byKey.arkgk.race == 8, 'the five Ark Angels are the venture looks')
+check(#C.VENTURE == 6 and C.byKey.arkhm.race == 1 and C.byKey.arkev.race == 4 and C.byKey.arkmr.race == 7 and C.byKey.arktt.race == 5
+    and C.byKey.arkgk.race == 8 and C.byKey.lehko.race == 7, 'the five Ark Angels and Lehko Habhoka are the venture looks')
 for _, key in ipairs(C.VENTURE) do
     check(C.EARNED[key] == nil, key .. ' comes from Ventures only')
 end
@@ -415,7 +415,7 @@ p.timers[1][2](p)
 check(C.has(p, C.byKey.ayame), 'that check finds what the story has unlocked')
 
 -----------------------------------
-section('Ventures: the Ark Angels')
+section('Ventures: the Ark Angels and Lehko Habhoka')
 -----------------------------------
 check(type(V.homeHooks.ciphers) == 'function', 'squad_ventures.lua has the hook')
 check(C.ventureChance(12) == 24 and C.ventureChance(1) == 2 and C.ventureChance(0) == 0 and C.ventureChance(40) == 24, '2% an hour, 24% for the longest venture')
@@ -432,8 +432,14 @@ check(#told == 1 and told[1]:find('Cipher: Ark Angel HM! %(found near Valkurm Du
 check(C.onVentureHome(p, { camp = 'x', hours = 0 }, tell) == nil, 'a venture of no time brings nothing')
 for _, id in ipairs({ 10189, 10190, 10191 }) do UnlockSquadItem(p.id, id) end
 told = {}
-check(C.onVentureHome(p, { camp = 'Qufim Island', hours = 12 }, tell) == 'item' and p.items[10192] == 1, 'only one you do not have yet (Ark Angel GK was the last)')
-check(C.onVentureHome(p, { camp = 'Qufim Island', hours = 12 }, tell) == nil, 'nothing once you have all five')
+check(C.onVentureHome(p, { camp = 'Qufim Island', hours = 12 }, tell) == 'item' and p.items[10192] == 1, 'only one you do not have yet (Ark Angel GK was the last of the five)')
+told = {}
+check(C.onVentureHome(p, { camp = 'Qufim Island', hours = 12 }, tell) == 'item' and p.items[10120] == 1
+    and told[1]:find('^Cipher: Lehko Habhoka! %(found near Qufim Island%) Use !squad give 10120') ~= nil, 'Lehko Habhoka comes the same way (2027-01-02)')
+check(C.onVentureHome(p, { camp = 'Qufim Island', hours = 12 }, tell) == nil, 'nothing once you have all six')
+C.give(p, 10120)
+C.setMate(p, 77, 3026)
+check(C.has(p, C.byKey.lehko) and C.find('lehko') == C.byKey.lehko and C.current(p, { id = 77, race = 7 }) == C.byKey.lehko, 'given to the squad, a mate can look like him')
 p = newPlayer({ free = 0 })
 told = {}
 C.onVentureHome(p, { camp = 'the Eastern Altepa Desert', hours = 12 }, tell)
@@ -551,7 +557,7 @@ section('!squad cipher')
 local squad = { galka, humeF, norace }
 clear(p)
 C.command(p, squad)
-check(said(p, '^Cipher looks: 12 of 47%.') ~= nil and said(p, '^Hume F: Ayame, Lion$') ~= nil and said(p, '^Galka: Iron Eater$') ~= nil, 'alone: how many, and which, by race')
+check(said(p, '^Cipher looks: 12 of 48%.') ~= nil and said(p, '^Hume F: Ayame, Lion$') ~= nil and said(p, '^Galka: Iron Eater$') ~= nil, 'alone: how many, and which, by race')
 clear(p)
 C.command(p, squad, 'all')
 check(said(p, '^To find: Zeid %(Galka%): finish the quest Blade of Darkness; Randomized characters: a squad may bring it home from a venture%.$') ~= nil and said(p, '^To find: Lion') == nil, 'all: everything still to find, with how')

@@ -10,13 +10,14 @@
 --    gender (C.ANY_RACE; it was: only a character of its own race and gender);
 --  - only characters of this world's era (the base game to Treasures of Aht Urhgan). The later Trusts, the two
 --    automatons (Ovjang, Mnejing) and Gessho (a Yagudo: no mate is one) are left out. So is Rainemard for now: the
---    Red Mage quests of the era know him, but his Trust is the living man of the Crystal War (the user decides);
+--    Red Mage quests of the era know him, but his Trust is the living man of the Crystal War (the user decides).
+--    One exception (2027-01-02, the user): Lehko Habhoka, the male Mithra of Wings of the Goddess, from Ventures;
 --  - a look with a Cipher item (retail's "Cipher: Lion", items 10112-10193, in the game files as they are) is unlocked
 --    by giving the Cipher to the squad (!squad give, or Give in the Squads menu: the game greys an Exclusive item out in
 --    a trade to another character, and a squad mate is one now). The Cipher is used up and the look is the squad's for
 --    good: squad_unlock, under the Cipher's item id, so a squad backup and a co-op passport carry it;
---  - the Ciphers come from battlefields, NMs, quests and missions (the lists below); the five Ark Angels only from
---    Ventures: a squad that comes home may bring one (C.VENTURE_CHANCE percent for each hour it was out);
+--  - the Ciphers come from battlefields, NMs, quests and missions (the lists below); the five Ark Angels and Lehko
+--    Habhoka only from Ventures: a squad that comes home may bring one (C.VENTURE_CHANCE percent for each hour it was out);
 --  - a character retail gave as a key item (no Cipher: Trion, Ayame, Shantotto, Prishe, ...) is unlocked by the story
 --    itself: nation rank, a quest or a mission (char var [Cipher]Story, a bit per look).
 -- A Cipher goes into your bags; with no room it goes straight to the squad (nothing is lost, nothing waits in a box).
@@ -85,6 +86,7 @@ C.LOOKS =
     { key = 'arkmr', name = 'Ark Angel MR', model = 3115, race = 7, item = 10190, bit = -1, how = 'a squad may bring it home from a venture' },
     { key = 'arktt', name = 'Ark Angel TT', model = 3116, race = 5, item = 10189, bit = -1, how = 'a squad may bring it home from a venture' },
     { key = 'arkgk', name = 'Ark Angel GK', model = 3117, race = 8, item = 10192, bit = -1, how = 'a squad may bring it home from a venture' },
+    { key = 'lehko', name = 'Lehko Habhoka', model = 3026, race = 7, item = 10120, bit = -1, how = 'a squad may bring it home from a venture' },
     -- story unlocks (no Cipher)
     { key = 'excenmille', name = 'Excenmille', model = 3003, race = 3, item = 0, bit = 0, how = 'reach rank 3 in a nation' },
     { key = 'naji', name = 'Naji', model = 3001, race = 1, item = 0, bit = 1, how = 'reach rank 3 in a nation' },
@@ -167,7 +169,7 @@ C.EARNED =
 }
 
 -- Ventures only
-C.VENTURE = { 'arkhm', 'arkev', 'arkmr', 'arktt', 'arkgk' }
+C.VENTURE = { 'arkhm', 'arkev', 'arkmr', 'arktt', 'arkgk', 'lehko' }
 
 -- (2026-12-05, Hasuko) a Randomized character's jobs are fated, so it can't do the job quests whose Ciphers these are
 -- (Blade of Darkness, Luck of the Draw, Against All Odds, A Knight's Test): its ventures may bring them home too
@@ -572,7 +574,7 @@ m:addOverride('BattlefieldQuest.onBattlefieldWin', function(self, player, battle
 end)
 
 -----------------------------------
--- Ventures: the Ark Angels
+-- Ventures: the Ark Angels and Lehko Habhoka
 -----------------------------------
 -- percent for a venture that lasted this many hours
 C.ventureChance = function(hours)
@@ -627,7 +629,7 @@ do
             return C.onVentureHome(player, venture, tell)
         end
     else
-        print('[ciphers] Ventures not found: the Ark Angel Ciphers cannot be found (' .. tostring(ventures) .. ')')
+        print('[ciphers] Ventures not found: the Ciphers of C.VENTURE cannot be found (' .. tostring(ventures) .. ')')
     end
 end
 

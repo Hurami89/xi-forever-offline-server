@@ -119,7 +119,7 @@ end
 section('!squad cipher, through squad.lua\'s own command')
 local p = reset({}, { 10112 })                       -- the squad has Zeid's look
 local said = run(p, 'cipher')
-check(has(said, 'Cipher looks: 1 of 47.') and has(said, 'Galka: Zeid'), '!squad cipher lists the squad\'s looks: ' .. said)
+check(has(said, 'Cipher looks: 1 of 48.') and has(said, 'Galka: Zeid'), '!squad cipher lists the squad\'s looks: ' .. said)
 said = run(p, 'cipher', '1')
 check(has(said, 'Gregor (Galka): its own look.') and has(said, 'Can wear: Zeid.'), '!squad cipher 1: what the mate can wear: ' .. said)
 said = run(p, 'cipher', 'Gregor', 'zeid')
