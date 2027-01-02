@@ -385,6 +385,48 @@ S.tick(bot)
 check('resting without a row for it: its outfit', wears(OUTFIT), select(2, wears(OUTFIT)))
 bot.effects[HEALING] = nil
 
+print('== resting gear that changes the max HP and MP (2027-01-02, Discord blitz)')
+do
+    -- the idle set (1005) has 30 MP more, the resting set (9005) 75 HP more
+    local life = { hp = 900, mp = 585 }
+    function bot:getMaxHP() return 900 + (self.worn[5] == 9005 and 75 or 0) end
+    function bot:getMaxMP() return 615 + (self.worn[5] == 1005 and 30 or 0) end
+    function bot:getHP() return math.min(life.hp, self:getMaxHP()) end
+    function bot:getMP() return math.min(life.mp, self:getMaxMP()) end
+    local function think() clock = clock + 1; S.tick(bot) end
+    local function usual() return (bot.var_SQUAD_REST_HP or 0) .. '/' .. (bot.var_SQUAD_REST_MP or 0) end
+    me.engaged = false
+    setList('midle;0;1;', 'mrest;0;9;')
+    think()
+    check('standing: its usual gear, and its rules go by what it has', bot.worn[5] == 1005 and usual() == '0/0', usual())
+    bot.effects[HEALING] = true
+    think()
+    check('it sits for MP: the resting set, and its rules go by its usual gear', bot.worn[5] == 9005 and usual() == '900/645', bot.worn[5] .. ' ' .. usual())
+    think()
+    check('it sits on: the same numbers, not those of the set', usual() == '900/645')
+    S.changed(me)
+    think()
+    think()
+    check('its sets are changed meanwhile: still its usual gear', usual() == '900/645', usual())
+    life.hp, life.mp = 900, 615
+    check('all the MP this set can hold: its usual gear goes on while it sits', S.finishRest(bot) and bot.worn[5] == 1005 and usual() == '0/0', bot.worn[5] .. ' ' .. usual())
+    bot.effects[HEALING] = nil
+    think()
+    check('up: its usual gear', bot.worn[5] == 1005 and usual() == '0/0')
+    life.mp = 400
+    bot.effects[HEALING] = true
+    think()
+    setList()
+    S.changed(me) -- (as !squad gearwhen does)
+    think()
+    think() -- (the kit's turn first, the list a second later)
+    check('its list goes away meanwhile: nothing is left behind', usual() == '0/0', usual())
+    bot.effects[HEALING] = nil
+    bot.getMaxHP, bot.getMaxMP, bot.getHP, bot.getMP = nil, nil, nil, nil
+    setList('mfight;0;2;')
+    think()
+end
+
 print('== the sets an old Rule Set names, and the list')
 W.save(me, RDM, {})
 TOLD = {}

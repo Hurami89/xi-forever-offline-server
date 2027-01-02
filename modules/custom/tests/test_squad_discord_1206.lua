@@ -119,7 +119,9 @@ local function pl(v) return { getCharVar = function() return v end } end
 check(SQUAD_CAMPX.othersMp(pl(0)) == 30 and SQUAD_CAMPX.othersMp(pl(1)) == 0 and SQUAD_CAMPX.othersMp(pl(51)) == 50, 'unset 30, 0 = no wait, 50')
 
 -- R8 ------------------------------------------------------------------------------------------------------------------
-check(has(gambC, '(triggerTarget->GetMaxHP() - triggerTarget->health.hp) >= (int32)predicate.condition_arg') and
+-- (2027-01-02: in RuleHpMissing, by the max HP of its usual gear while a mate wears its resting gear)
+check(has(gambC, 'RuleHpMissing(triggerTarget) >= (int32)predicate.condition_arg') and
+    has(gambC, 'return RuleMax(PEntity, "SQUAD_REST_HP", PEntity->GetMaxHP()) - PEntity->health.hp;') and
     not has(gambC, 'health.maxhp - triggerTarget->health.hp'), 'HP_MISSING uses GetMaxHP')
 
 -- R9 ------------------------------------------------------------------------------------------------------------------
