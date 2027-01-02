@@ -321,8 +321,11 @@ function S.modeOf(bot)
     local okH, resting = pcall(function()
         return bot:hasStatusEffect(xi.effect.HEALING)
     end)
+    local s = st[bot:getID()]
     if okH and resting then
-        return 'rest'
+        return s and s.finishingRest and 'idle' or 'rest'
+    elseif s then
+        s.finishingRest = nil
     end
 
     local okE, engaged = pcall(bot.isEngaged, bot)
@@ -339,6 +342,23 @@ function S.modeOf(bot)
     end
 
     return 'idle'
+end
+
+-- A full Resting set can hold less HP or MP than Idle. Put Idle on before
+-- standing so the same /heal can fill the difference without starting over.
+function S.finishRest(bot)
+    local s = st[bot:getID()]
+    if
+        not s or s.job ~= bot:getMainJob() or s.mode ~= 'rest' or s.act or
+        s.modes.rest == s.modes.idle or not bot:hasStatusEffect(xi.effect.HEALING) or
+        wornBy(bot) ~= nil
+    then
+        return false
+    end
+
+    s.mode = 'idle'
+    s.finishingRest = true
+    return (S.apply(bot) or 0) > 0
 end
 
 -- the pieces of one named set that count for this body now: { [slot] = item id }. noWeapons: Main, Sub and the

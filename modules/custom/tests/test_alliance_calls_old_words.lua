@@ -416,6 +416,30 @@ alliance() T.say('cure Paku') T.run(6)
 check(#T.asked() == 1 and T.asked()[1].target == 'Paku', 'a member of another party can be named as the one it is for')
 alliance() T.say('pt2 cure me') T.run(6)
 check(casters() == 'Koten>Tester', '"pt2 cure me": one of that party')
+for _, line in ipairs({ 'cure me', 'all cure me' }) do
+    alliance()
+    mira.spells, lina.spells, sten.spells = {}, {}, {}
+    T.say(line)
+    T.run(8)
+    check(#T.asked() == 1 and T.asked()[1].target == 'Tester', string.format('%s selects one caster outside the party', line))
+end
+
+alliance()
+T.say('all cure Paku')
+T.run(8)
+check(#T.asked() == 1 and T.asked()[1].target == 'Paku', 'the expanded target in another party gets the only Cure')
+alliance()
+paku.hpp = 100
+T.say('all cure Paku')
+T.run(8)
+check(#T.asked() == 0, 'a full named recipient does not redirect Cure to other injured members')
+for _, line in ipairs({ 'all cure', 'cure all', 'all cure us' }) do
+    alliance()
+    T.say(line)
+    T.run(12)
+    check(#T.asked() > 1, string.format('%s remains a group request', line))
+end
+
 alliance() T.say('blm stone') T.run(6)
 check(casters() == 'Paku>Ouryu', '"blm stone": the Black Mages, and nobody else who has Stone')
 alliance() T.say('all stone') T.run(6)

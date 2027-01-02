@@ -176,6 +176,17 @@ check('the fight ended during the cast: Idle afterwards, the fight set is off', 
 bot.effects[HEALING] = true
 S.tick(bot)
 check('it rests: the Rest set', S.modeOf(bot) == 'rest' and bot.worn[4] == 12500 and bot.worn[13] == 13600)
+check('finish the same rest in Idle gear', S.finishRest(bot) and wears(OUTFIT))
+S.tick(bot)
+check('the next think keeps Idle until it stands', wears(OUTFIT) and not S.finishRest(bot) and bot.effects[HEALING])
+bot.effects[HEALING] = nil
+S.tick(bot)
+bot.effects[HEALING] = true
+S.tick(bot)
+check('a later rest starts in Resting gear again', bot.worn[4] == 12500 and bot.worn[13] == 13600)
+S.before(bot, 'ma', 3, 1)
+check('an active action keeps its own set', not S.finishRest(bot) and bot.worn[15] == 15000)
+S.after(bot)
 bot.effects[HEALING] = nil
 S.tick(bot)
 check('it stands up: its outfit, the outfit\'s own ring and cap back', wears(OUTFIT))

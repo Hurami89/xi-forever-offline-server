@@ -699,13 +699,16 @@ function R.parse(d, text, env)
         return nil
     end
 
+    -- In "all cure Paku" the first word addresses the casters. The client
+    -- also sends this form when it expands <t> to a member's name.
+    local allCure = toks[1] == 'all' and #intent.keys == 1 and intent.keys[1] == 'cure'
     -- who gets it, and the fillers; any other word makes the line conversation
     for k, w in ipairs(toks) do
         if not used[k] then
             if d.ME[w] then
                 intent.me = true
             elseif d.GROUP[w] then
-                intent.group = true
+                intent.group = k > 1 or not allCure
             elseif env.member ~= nil and env.member(w) ~= nil then
                 intent.members[#intent.members + 1] = env.member(w)
             elseif not d.FILLER[w] then
@@ -715,7 +718,8 @@ function R.parse(d, text, env)
     end
 
     if not intent.me and not intent.group and #intent.members == 0 then
-        intent.me = true
+        intent.group = allCure
+        intent.me = not allCure
     end
 
     return intent

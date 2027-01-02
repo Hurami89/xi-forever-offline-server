@@ -207,9 +207,9 @@ local function character(id, name, sizes)
             state = function() return self:wornAt(loc, s) and xi.itemState.EQUIPPED or 0 end,
         }
     end
-    function c:findItems(item)
+    function c:findItems(item, container)
         local out = {}
-        for _, loc in ipairs({ INV, W1, W2 }) do
+        for _, loc in ipairs(container and { container } or { INV, W1, W2, CASE }) do
             for s = 1, self.size[loc] or 0 do
                 local r = self.bags[loc][s]
                 if r and r.id == item then out[#out + 1] = handle(self, loc, s, r) end
@@ -459,6 +459,27 @@ bo:delItem(JERKY, 1, INV)
 fillTo(bo, 1)
 K.food(bo, owner, { id = 703 })
 check(bo:countIn(INV, JERKY) == K.FOOD_KEEP, 'a stack it has is filled up with one free')
+
+do
+    local body = character(21000065, 'Eli', { [INV] = 30, [CASE] = 80 })
+    mates[body:getID()] = 704
+    K.food(body, owner, { id = 704 })
+    body:put(CASE, JERKY, 12)
+    body:delItem(JERKY, K.FOOD_KEEP, INV)
+    K.foodBack(body)
+    check(body:countIn(CASE, JERKY) == 12, 'switching jobs after eating leaves the stored stack alone')
+    K.food(body, owner, { id = 704 })
+    check(body:countIn(INV, JERKY) == K.FOOD_KEEP, 'a personal stack in storage does not replace the issued meal')
+    local remove = body.delItem
+    function body:delItem()
+        return false
+    end
+
+    K.foodBack(body)
+    body.delItem = remove
+    K.foodBack(body)
+    check(body:countIn(INV, JERKY) == 0 and body:countIn(CASE, JERKY) == 12, 'retry a failed reclaim from Inventory only')
+end
 
 -- ---------------------------------------------------------------- 6. "has no room for N pieces" is said again
 print('== 6. the outfit line is said again after the outfit was whole')

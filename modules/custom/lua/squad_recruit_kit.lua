@@ -1576,20 +1576,26 @@ local function foodIssued(bot)
     return out
 end
 
+-- Free meals go into Inventory, the only bag BotUseItem reads for a meal.
+-- getItemCount includes storage, where a personal stack must stay untouched.
+local function inventoryFood(bot, id)
+    local count = 0
+    for _, item in ipairs(bot:findItems(id, xi.inv.INVENTORY)) do
+        count = count + item:getQuantity()
+    end
+
+    return count
+end
+
 -- issued food goes back: as many as were issued and are still there (its own food stays). keep: the item id not to
 -- take (the meal it eats now), or nil for all. -> true when something was taken
 K.foodBack = function(bot, keep)
     local changed = false
     for id, n in pairs(foodIssued(bot)) do
         if id ~= keep then
-            local left = math.min(n, tonumber(bot:getItemCount(id)) or 0)
-            for _ = 1, 20 do -- (a stack may sit in more than one bag)
-                local loc = whereIs(bot, id)
-                if left <= 0 or not loc then
-                    break
-                end
-
-                local okD, done = pcall(bot.delItem, bot, id, 1, loc)
+            local left = math.min(n, inventoryFood(bot, id))
+            for _ = 1, left do
+                local okD, done = pcall(bot.delItem, bot, id, 1, xi.inv.INVENTORY)
                 if not okD or not done then
                     break
                 end
@@ -1597,8 +1603,10 @@ K.foodBack = function(bot, keep)
                 left = left - 1
             end
 
-            bot:setCharVar(string.format('%s%d', K.FOOD_PREFIX, id), 0)
-            changed = true
+            if left ~= n then
+                bot:setCharVar(string.format('%s%d', K.FOOD_PREFIX, id), left)
+                changed = true
+            end
         end
     end
 
@@ -1620,7 +1628,7 @@ K.food = function(bot, owner, mate)
         return changed
     end
 
-    local have = tonumber(bot:getItemCount(id)) or 0
+    local have = inventoryFood(bot, id)
     local add = K.FOOD_KEEP - have
     -- (2026-12-15) a new stack never takes the last K.SUPPLY_ROOM places (room for loot); one it has is filled up
     if add <= 0 or (tonumber(bot:getFreeSlotsCount()) or 0) < (have > 0 and 1 or 1 + K.SUPPLY_ROOM) then
@@ -1629,7 +1637,7 @@ K.food = function(bot, owner, mate)
 
     local now = have
     if pcall(bot.addItem, bot, id, add) then
-        now = tonumber(bot:getItemCount(id)) or 0
+        now = inventoryFood(bot, id)
     end
 
     if now > have then

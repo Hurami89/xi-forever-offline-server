@@ -1806,11 +1806,11 @@ end
 -- go through its whole bag every few seconds; a bag that changed (an item handed over or bought takes a free place) is looked
 -- through again at once
 local noneUntil = {}
-local function carriedKind(bot, kind, want)
+local function carriedKind(bot, kind, want, fresh)
     local key  = string.format('%d:%s', bot:getID(), kind)
     local free = bot:getFreeSlotsCount()
     local miss = noneUntil[key]
-    if miss and os.time() < miss.untilAt and miss.free == free then
+    if not fresh and miss and os.time() < miss.untilAt and miss.free == free then
         return nil
     end
 
@@ -1917,7 +1917,7 @@ end
 -- (2026-12-11, recruits' bags) P.foodRule(bot) (squad_recruit_kit.lua): an enlisted mate at world level 3 keeps to
 -- its squad food settings, { pick = the food it was told to eat (0: none), mode = 0 that food, else any it carries
 -- / 1 only that food / 2 nothing } (squad_meals.lua M.MODE_*); nil: as any bot. -> the bag row, or nil
-function P.mealFor(bot)
+function P.mealFor(bot, fresh)
     if bot:hasStatusEffect(xi.effect.FOOD) then
         return nil
     end
@@ -1944,7 +1944,7 @@ function P.mealFor(bot)
         meal = carriedKind(bot, 'food', function(have)
             local e = consume[have]
             return e and e[1] == 'food' and e[3] or nil
-        end)
+        end, fresh)
     end
 
     return meal

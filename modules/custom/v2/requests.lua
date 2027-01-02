@@ -266,9 +266,11 @@ function Q.food(player, read, bots, E)
     local who = read.asked and { read.asked } or bots
     local hungry, fed = {}, 0
     for _, bot in ipairs(who) do
+        -- A job or inventory change can replace a stack without changing the
+        -- number of empty slots. Check again for an explicit food request.
         if bot:hasStatusEffect(xi.effect.FOOD) then
             fed = fed + 1
-        elseif BP.mealFor(bot) ~= nil then
+        elseif BP.mealFor(bot, true) ~= nil then
             hungry[#hungry + 1] = bot
         end
     end

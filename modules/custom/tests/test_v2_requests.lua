@@ -821,13 +821,21 @@ end
 -- (2026-12-15, Discord tealeah) "food": as with a Classic squad mate, they eat now, in or out of a fight, once they are free
 EFF.FOOD = 251
 local ate = {}
+local rescanned = 0
 package.loaded['modules/custom/lua/bots_party'] = {
-    mealFor = function(b) return (b.meal and not b.effects[251]) and { slot = 1 } or nil end,
+    mealFor = function(b, fresh)
+        if fresh then
+            rescanned = rescanned + 1
+        end
+
+        return (b.meal and not b.effects[251]) and { slot = 1 } or nil
+    end,
     eat = function(b) if b.casting or not b.meal or b.effects[251] then return false end b.effects[251] = true ate[#ate + 1] = b.name return true end,
 }
 local function fed(...) local want = { ... } table.sort(ate) return table.concat(ate, ',') == table.concat(want, ',') end
 world() ate = {} mira.meal, lina.meal = true, true say('food') run(3)
 check(fed('Lina', 'Mira') and #casts == 0, '"food": each one with food eats, out of a fight too')
+check(rescanned == 3, 'the food request checks every hungry member even if their bag has the same free slot count')
 world() ate = {} mira.meal, lina.meal = true, true say('Lina eat') run(3)
 check(fed('Lina'), '"Lina eat": only the one named')
 world() ate = {} mira.meal = true mira.casting = { id = 1, target = mira, done = now + 2 } say('food') run(4)

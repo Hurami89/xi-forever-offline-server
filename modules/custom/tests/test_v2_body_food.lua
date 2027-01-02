@@ -21,7 +21,7 @@ local WAR = 1
 local SUSHI, MEAT, PIE = 5150, 4381, 4413 -- ids only; the stand-in food tables name them
 local W = { level3 = false, supplies = true, chosen = 0 }
 
-xi = { itemState = { EQUIPPED = 5 }, job = { WAR = WAR } }
+xi = { inv = { INVENTORY = 0 }, itemState = { EQUIPPED = 5 }, job = { WAR = WAR } }
 Module = { new = function() return {} end }
 package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/squad_bags'] = function()
@@ -101,7 +101,12 @@ local function character(id, level)
             return {}
         end
 
-        return { { getLocationID = function() return 0 end, state = function() return 0 end } }
+        local stack = { count = self.bag[item] }
+        function stack:getQuantity()
+            return self.count
+        end
+
+        return { stack }
     end
 
     return c

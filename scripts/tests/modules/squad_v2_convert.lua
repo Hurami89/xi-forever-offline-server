@@ -27,14 +27,15 @@ describe('V2 Red Mage Convert', function()
         xi.recruits.forgetState()
     end)
 
-    it('restores MP after a recruit uses Convert through BotAbility', function()
+    local function redMage(prefix)
+        id, leader, slot, card = nil, nil, nil, nil
         local zone, job = xi.zone.WEST_RONFAURE, xi.job.RDM
         leader = xi.test.world:spawnPlayer({ zone = zone, job = job, level = 75 })
         local owner = leader:getID()
         assert(owner >= 20000000 and owner < 21000000, 'expected a test character')
         local cards = GetSquad(owner)
         slot = (#cards > 0 and cards[#cards].slot or 0) + 1
-        local name = 'Rdmswap' .. string.char(97 + owner % 26, 97 + slot % 26)
+        local name = string.format('%s%c%c', prefix, 97 + owner % 26, 97 + slot % 26)
         card = SaveSquadMate(owner, slot, { name = name, race = xi.race.HUME_M, mjob = job })
         assert(card and card > 0)
         SetSquadJob(card, job, 75, 0)
@@ -63,6 +64,24 @@ describe('V2 Red Mage Convert', function()
             bot:removeAllGambits()
         end
 
+        return bot
+    end
+
+    local function checkOwner(expectedHP, expectedMP)
+        -- Verify the last value sent to the owner's party UI as well as server state.
+        local reader = require('scripts.tests.helpers.packet_reader')
+        local sentHP, sentMP
+        for _, packet in ipairs(leader.packets:getIncoming()) do
+            if (packet.type == 0x0DD or packet.type == 0x0DF) and packet.size >= 16 and reader.readU32(packet.data, 4) == id then
+                sentHP, sentMP = reader.readU32(packet.data, 8), reader.readU32(packet.data, 12)
+            end
+        end
+
+        assert(sentHP == expectedHP and sentMP == expectedMP, string.format('owner received HP %s MP %s', tostring(sentHP), tostring(sentMP)))
+    end
+
+    it('restores MP after a recruit uses Convert through BotAbility', function()
+        local bot = redMage('Rdmswap')
         local uses, casts = 0, 0
         bot:addListener('ABILITY_STATE_EXIT', 'V2_CONVERT_EXIT', function(_, ability)
             if ability:getID() == xi.jobAbility.CONVERT then
@@ -96,17 +115,49 @@ describe('V2 Red Mage Convert', function()
         check('after execution and tick')
         xi.test.world:skipTime(2)
         check('two seconds later')
-        -- Verify the last value sent to the owner's party UI as well as server state.
-        local reader = require('scripts.tests.helpers.packet_reader')
-        local sentHP, sentMP
-        for _, packet in ipairs(leader.packets:getIncoming()) do
-            if (packet.type == 0x0DD or packet.type == 0x0DF) and packet.size >= 16 and reader.readU32(packet.data, 4) == id then
-                sentHP, sentMP = reader.readU32(packet.data, 8), reader.readU32(packet.data, 12)
-            end
-        end
-
-        assert(sentHP == mp and sentMP == hp, string.format('owner received HP %s MP %s', tostring(sentHP), tostring(sentMP)))
+        checkOwner(mp, hp)
         bot:removeListener('V2_CONVERT_EXIT')
         bot:removeListener('V2_CONVERT_CAST')
+    end)
+
+    it('caps Convert at the current MP limit and accounts for an equipment change and Cure', function()
+        local bot = redMage('Rdmcure')
+        local cure = xi.magic.spell.CURE
+        if not bot:hasSpell(cure) then
+            bot:addSpell(cure)
+        end
+
+        if bot:getEquipID(xi.slot.HEAD) ~= 0 then
+            bot:unequipItem(xi.slot.HEAD)
+        end
+
+        bot:updateHealth()
+        local base = bot:getMaxMP()
+        bot:addItem(xi.item.SILVER_HAIRPIN)
+        bot:equipItem(xi.item.SILVER_HAIRPIN, nil, xi.slot.HEAD)
+        bot:updateHealth()
+        local cap = bot:getMaxMP()
+        assert(cap > base and bot:getMaxHP() > cap, 'expected extra MP from the hairpin')
+        bot:setHP(bot:getMaxHP())
+        bot:setMP(25)
+        leader.packets:clear()
+        assert(BotAbility(id, xi.jobAbility.CONVERT, bot))
+        xi.test.world:tickEntity(bot)
+        xi.test.world:skipTime(4)
+        xi.test.world:tick()
+        assert(bot:getHP() == 25 and bot:getMP() == cap, 'Convert must fill the equipped MP pool')
+        checkOwner(25, cap)
+
+        bot:unequipItem(xi.slot.HEAD)
+        bot:updateHealth()
+        assert(bot:getMaxMP() == base and bot:getMP() == base, 'only MP above the new cap should be lost')
+        leader.packets:clear()
+        assert(BotCast(id, cure, bot))
+        xi.test.world:tickEntity(bot)
+        xi.test.world:skipTime(5)
+        xi.test.world:tick()
+        local left = base - GetSpell(cure):getMPCost()
+        assert(bot:getHP() > 25 and bot:getMP() == left, 'expected one self Cure paid from the swapped MP')
+        checkOwner(bot:getHP(), left)
     end)
 end)

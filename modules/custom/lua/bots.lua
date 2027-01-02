@@ -838,6 +838,45 @@ xi.bots.idleRestBusy = function(bot, leader, st, rulesFirst)
     return rulesFirst and os.time() < (st.restAgain or 0)
 end
 
+-- Check the actual Idle outfit before ending /heal. A lower Resting cap can
+-- make the member look full, then low again as soon as it stands.
+xi.bots.idleRestDone = function(bot, st, leaderRests, line, awaited)
+    local full = bot:getHPP() >= 100 and (bot:getMaxMP() == 0 or bot:getMPP() >= 100)
+    if full or leaderRests then
+        st.restTopUp = nil
+        local swap = xi.v2.gearswap
+        if not full or not st.resting or leaderRests or not swap or not swap.finishRest then
+            return full
+        end
+
+        local ok, changed = pcall(swap.finishRest, bot)
+        if not ok or not changed then
+            return true
+        end
+
+        local need = awaited and 100 or line
+        if bot:getHPP() >= need and (bot:getMaxMP() == 0 or bot:getMPP() >= need) then
+            return true
+        end
+    elseif not st.restTopUp then
+        return false
+    end
+
+    -- Limit only the extra time in Idle gear. If three healing ticks make no
+    -- progress, stand and wait for a real change before trying the same rest.
+    local last = st.restTopUp
+    local hp, mp = bot:getHP(), bot:getMP()
+    local maxHp, maxMp = bot:getMaxHP(), bot:getMaxMP()
+    local blocked = bot:hasStatusEffect(xi.effect.DISEASE) or bot:hasStatusEffect(xi.effect.PLAGUE) or
+        bot:hasStatusEffect(xi.effect.CURSE_II)
+    if last and hp == last.hp and mp == last.mp and maxHp == last.maxHp and maxMp == last.maxMp and blocked == last.blocked then
+        return os.time() - last.at >= 30
+    end
+
+    st.restTopUp = st.resting and { hp = hp, mp = mp, maxHp = maxHp, maxMp = maxMp, blocked = blocked, at = os.time() } or nil
+    return false
+end
+
 xi.bots.fightPause = function(bot, st, leader, target)
     if not bot:getGambitsEnabled() then
         return false
@@ -4621,6 +4660,7 @@ think = function(bot, token)
                 partyPlay.act(bot, st, leader, target)
             end
         elseif target and target:isAlive() and fights then
+            st.restTopUp = nil
             st.resting = nil -- (BotHeal(id, false) below stands it up)
             -- assist: attack what the leader attacks, and stand next to it (a mage that does not melee stays behind you)
             local back = partyPlay and partyPlay.stayBack(bot)
@@ -4738,8 +4778,8 @@ think = function(bot, token)
             -- (its rules cannot run while it sits: Gambits off, or an older map server) a lower % of the player's still counts
             local line = math.min((restRow or 0) > 0 and restRow or 100, xi.bots.REST_LINE)
             local hurt = bot:getHPP() < line or (bot:getMaxMP() > 0 and bot:getMPP() < line)
-            local full = bot:getHPP() >= 100 and (bot:getMaxMP() == 0 or bot:getMPP() >= 100)
             local leaderRests = xi.animation and leader:getAnimation() == xi.animation.HEALING
+            local full = xi.bots.idleRestDone(bot, st, leaderRests, rulesFirst and restRow or line, awaited)
             -- (2026-11-22, K-Andy: "when you sit down your group should also") when you /heal the bot sits with you even
             -- at full HP and MP, and gets up when you do; on its own it still only sits when it is low
             -- (2026-12-06, parity audit gap 9) !squad idlerest off (SQUAD_IDLEREST_OFF): it sits only when you /heal, as the mates

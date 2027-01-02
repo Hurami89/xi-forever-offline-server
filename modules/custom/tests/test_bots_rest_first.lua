@@ -272,6 +272,99 @@ W = world(100, 50, 100) W.run(5, nil, camp)
 check(W.sits == 0, 'the camp\'s own switch off: nobody sits at camp')
 CAMP_REST = true
 
+-- Gear changes the maximum, never the points needed to refill it.
+do
+    xi.effect.DISEASE = 'disease'
+    local function withGear(row, idleHp, idleMp)
+        local member = world(100, 100, row)
+        local b = member.bot
+        b.maxHp, b.maxMp = idleHp, idleMp
+        function b:getHPP()
+            return math.floor(self.hp * 100 / self.maxHp)
+        end
+
+        function b:getMPP()
+            return math.floor(self.mp * 100 / self.maxMp)
+        end
+
+        function b:getHP()
+            return self.hp
+        end
+
+        function b:getMP()
+            return self.mp
+        end
+
+        function b:getMaxHP()
+            return self.maxHp
+        end
+
+        function b:hasStatusEffect(effect)
+            return effect == xi.effect.DISEASE and self.blocked
+        end
+
+        local heal = BotHeal
+        BotHeal = function(id, on)
+            b.maxHp, b.maxMp = on and 100 or idleHp, on and 100 or idleMp
+            return heal(id, on)
+        end
+
+        xi.v2.gearswap = {}
+        function xi.v2.gearswap.finishRest(bot)
+            local changed = bot.maxHp ~= idleHp or bot.maxMp ~= idleMp
+            bot.maxHp, bot.maxMp = idleHp, idleMp
+            return changed
+        end
+
+        return member
+    end
+
+    for _, atCamp in ipairs({ false, true }) do
+        local waiting = atCamp and { waitIds = { true } } or nil
+        local label = atCamp and 'camp' or 'follow'
+        local member = withGear(atCamp and 0 or 100, 100, 120)
+        member.run(16, nil, waiting)
+        check(sitting(member) and member.sits == 1 and member.stands == 0 and member.bot.maxMp == 120,
+            string.format('%s stays seated at the higher Idle MP cap', label))
+        member.bot.mp = 110
+        member.run(24, nil, waiting)
+        check(sitting(member) and member.stands == 0, string.format('%s waits while MP increases', label))
+        member.bot.mp = 120
+        member.run(12, nil, waiting)
+        check(member.sits == 1 and member.stands == 1, string.format('%s stands once at full Idle MP', label))
+    end
+
+    local raised = withGear(100, 120, 100)
+    raised.run(11)
+    check(sitting(raised) and raised.bot.maxHp == 120, 'HP-only gear change stays seated')
+    raised.bot.maxHp = 180
+    raised.run(25)
+    check(sitting(raised) and raised.stands == 0, 'a new cap while healing resets the progress check')
+    raised.bot.hp = 180
+    raised.run(1)
+    check(raised.stands == 1, 'stands at the current HP cap')
+
+    local stalled = withGear(100, 100, 120)
+    stalled.bot.blocked = true
+    stalled.run(100)
+    check(stalled.sits == 1 and stalled.stands == 1, 'no progress in Idle gear ends one rest without repeating it')
+    stalled.bot.blocked = false
+    stalled.run(2)
+    check(sitting(stalled) and stalled.sits == 2, 'tries again after Disease ends')
+    stalled.bot.mp = 120
+    stalled.run(2)
+    check(stalled.stands == 2, 'finishes recovery after Disease')
+
+    local together = withGear(100, 100, 120)
+    together.leader.anim = 33
+    together.run(45)
+    check(sitting(together) and together.bot.maxMp == 100, 'keeps Resting gear while the leader rests')
+    together.leader.anim = 0
+    together.run(2)
+    check(together.stands == 0 and together.bot.maxMp == 120, 'switches to Idle when the leader stands')
+    xi.v2.gearswap = nil
+end
+
 -- 4. as before: no plans; an older map server
 for _, case in ipairs({ { nil, true, 'without plans' }, { 100, false, 'a map server without the rules of a seated member' } }) do
     W = world(100, 80, case[1], case[2]) W.run(20)
