@@ -553,4 +553,73 @@ local g = cleaned.slots[1][1].gambits
 check(type(g.WHM) == 'table' and g.WHM.num ~= nil and g.WHM.job == 'WHM' and type(g.BLM) == 'table' and g.BLM.num ~= nil and g.BLM.job == 'BLM',
     'adopted: the WHM and the BLM gambit name the player\'s sets (the job not in use too)')
 
+-- ---------------------------------------------------------------- (2026-12-31, JustiaTIA) the plan remembers a bot player's asked job
+do
+    local jobs = { main = xi.job.NIN, sub = xi.job.WAR }
+    local vars, pend = {}, nil
+    function kelin:getMainJob() return jobs.main end
+    function kelin:getSubJob() return jobs.sub end
+    function kelin:getCharVar(k) return vars[k] or 0 end
+    local answer = { true, 'done', { 'Kelin is now NIN/WAR.' } }
+    local byId = GetPlayerByID
+    GetPlayerByID = function(id) return id == PID and player or byId(id) end
+    REQUESTS = {}
+    xi.botJob.pendingOf = function() return pend end
+    xi.botJob.request = function(_, bot, main, sub, again)
+        REQUESTS[#REQUESTS + 1] = { bot = bot:getName(), main = main, sub = sub, again = again }
+        return answer[1], answer[2], answer[3]
+    end
+
+    S.askBotsAgain()
+    check(#REQUESTS == 0, 'nothing remembered: a bot is asked nothing')
+    S.botAsked(player, kelin, xi.job.NIN, xi.job.WAR)
+    local now = plans.working(player)
+    check(now.botJobs ~= nil and now.botJobs.kelin.job == 'NIN' and now.botJobs.kelin.sub == 'WAR', 'asked for NIN/WAR: in the plan')
+    S.askBotsAgain()
+    check(#REQUESTS == 0, 'it is NIN/WAR: not asked')
+
+    jobs.main, jobs.sub = xi.job.WAR, xi.job.NIN
+    player.lines = {}
+    S.askBotsAgain()
+    check(#REQUESTS == 1 and REQUESTS[1].main == xi.job.NIN and REQUESTS[1].sub == xi.job.WAR and REQUESTS[1].again == true,
+        'back on its own WAR: asked again, as the plan\'s wish (no trip to town)')
+    check(T.said(player, 'Your plan has Kelin as NIN/WAR') ~= nil, 'and the player is told')
+
+    answer = { true, 'queued', { 'Kelin will change to NIN/WAR when it is next in a town.' } }
+    player.lines = {}
+    S.askBotsAgain()
+    S.askBotsAgain()
+    local said = 0
+    for _, line in ipairs(player.lines) do
+        said = said + (line:find('Your plan has Kelin', 1, true) and 1 or 0)
+    end
+
+    check(said == 1, 'waiting for a town: said once, not every 20 s: ' .. said)
+    pend, REQUESTS = { kind = 'change' }, {}
+    S.askBotsAgain()
+    check(#REQUESTS == 0, 'a change on its way: not asked again')
+    pend, vars['[BotJob]Holder'] = nil, 999
+    S.askBotsAgain()
+    check(#REQUESTS == 0, 'it holds a job for another player: left alone')
+    vars['[BotJob]Holder'] = nil
+
+    answer = { false, 'busy', { 'Kelin is fighting.' } }
+    player.lines = {}
+    S.askBotsAgain()
+    check(#REQUESTS == 1 and #player.lines == 0 and now.botJobs.kelin ~= nil, 'in a fight: quiet, and asked again later')
+
+    -- kept in the store, not in a share; a share cannot bring one in
+    check(plans.clean(now, true).botJobs.kelin.sub == 'WAR', 'the saved plan keeps it')
+    check(plans.clean(now, false).botJobs == nil, 'a share or an import has none')
+    check(plans.clean({ botJobs = { kelin = { job = 'XYZ' }, ['a b|c'] = { job = 'WAR' }, mo = 'WAR' } }, true).botJobs == nil, 'a damaged entry is dropped')
+
+    answer = { false, 'nojob', { 'Kelin doesn\'t have NIN.' } }
+    S.askBotsAgain()
+    check(now.botJobs == nil, 'a job it does not have: forgotten')
+    S.botAsked(player, kelin, xi.job.NIN, 0)
+    check(now.botJobs.kelin.sub == nil, 'no support job asked: only the main job is remembered')
+    S.botAsked(player, kelin, nil)
+    check(plans.working(player).botJobs == nil, 'given back (!botjob release): nothing is remembered')
+end
+
 T.done()

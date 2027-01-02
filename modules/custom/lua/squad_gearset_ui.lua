@@ -13,6 +13,8 @@
 --   !squad gearset <mate> try <no>               "Try on": the mate wears the set for a few seconds, out of a fight
 --   !squad gearset <mate | all> wear <name>      (2026-12-29) the set stays on until "wear off": U.wear, answered in words
 --   !squad gearset <mate | all> wear off
+--   !squad gearset <mate | all> wearp <name | off>   (2027-01-02) the same for the menu's buttons: the words come as
+--                                                squadpanel:gswt|<words> lines, for the tab to show
 --
 -- A set is the player's and the job's (squad_gearsets.lua), so the mate only says which job, whose "Lock weapons" and
 -- whose fit is meant. A name may have spaces: every word after it belongs to it.
@@ -22,6 +24,8 @@
 --   squadpanel:gsf|<mate slot>|<no>|<fits>|<of>|<why>      how it fits THIS mate: pieces it can wear now, of how many,
 --                                                          and the first reason one is left out ("-" for none)
 --   squadpanel:gste|<mate slot>|<sets>|<the most>|<lock 0/1>|<JOB>|<note>     the end; note: what went wrong ("-" for nothing)
+--   squadpanel:gsw|<mate slot>|<no>|<mates>                before the end: the set this mate has on by "wear" (0: none), and how
+--                                                          many mates of the squad have one on
 -- and for "save" first the Gear view's own lines, with the kind "s":
 --   squadpanel:gsr|<mate slot>|s|<equip slot>|<item id>|<why>     a piece that was refused
 --   squadpanel:gsv|<mate slot>|s|<saved mask>|<refused mask>|0|0
@@ -52,16 +56,12 @@ local function swap()
     return type(s) == 'table' and s or nil
 end
 
--- (2026-12-15, the owner) a set saved, renamed or deleted while mates are out: they look at their gear again at their
--- next think (modules/custom/v2/gearswap.lua S.changed), not at their next call
-local function tellBodies(player, names, job)
+-- (2026-12-15, the owner) a set saved or deleted while mates are out: they look at their gear again at their next think
+-- (modules/custom/v2/gearswap.lua S.changed), not at their next call
+local function tellBodies(player)
     local S = swap()
     if S ~= nil and type(S.changed) == 'function' then
-        -- Two jobs can have sets with the same name. A rename belongs to one job.
-        local runs = job and function(_, activeJob)
-            return activeJob == job
-        end
-        pcall(S.changed, player, nil, runs, names)
+        pcall(S.changed, player)
     end
 end
 
@@ -160,7 +160,7 @@ local function pieces(set)
 end
 
 -- the list, as panel lines
-function U.list(player, mate, deps, note)
+function U.list(player, mate, deps, note, squad)
     local G = sets()
     local say = deps.say
     local all = G.list(player, mate.mjob)
@@ -177,6 +177,16 @@ function U.list(player, mate, deps, note)
 
     local S = swap()
     local lock = player:getCharVar((S and S.LOCK_VAR or 'SQUAD_GSLOCK_') .. mate.id) == 1
+    if S ~= nil and type(S.wornSet) == 'function' then
+        local on, count = S.wornSet(player, mate.id, mate.mjob), 0
+        local set = on ~= nil and G.find(player, mate.mjob, on) or nil
+        for _, other in ipairs(squad or { mate }) do
+            count = count + (S.wornSet(player, other.id, other.mjob) ~= nil and 1 or 0)
+        end
+
+        say(player, string.format('squadpanel:gsw|%d|%d|%d', mate.slot, set and set.no or 0, count))
+    end
+
     say(player, string.format('squadpanel:gste|%d|%d|%d|%d|%s|%s', mate.slot, #all, G.MAX, lock and 1 or 0, deps.jobNames[mate.mjob] or '?', short(note or '-')))
 end
 
@@ -218,8 +228,9 @@ end
 -- each mate's own job, so one "BCNM 40" per job dresses the squad. Answered in words, not as panel lines.
 function U.wear(player, mates, all, args, deps)
     local G, S = sets(), swap()
+    local panel = string.lower(tostring(args[1] or '')) == 'wearp'
     local say = function(text)
-        deps.say(player, text)
+        deps.say(player, panel and 'squadpanel:gswt|' .. string.sub((string.gsub(text, '[|%c]', ' ')), 1, 128) or text)
     end
 
     if G == nil or not G.engine() or S == nil or type(S.wear) ~= 'function' then
@@ -299,7 +310,8 @@ end
 
 -- !squad gearset <mate> <args[1]> <args[2]> ...   (squad: all the player's mates)
 function U.command(player, mate, args, deps, squad)
-    if string.lower(tostring(args[1] or '')) == 'wear' then
+    local first = string.lower(tostring(args[1] or ''))
+    if first == 'wear' or first == 'wearp' then
         U.wear(player, { mate }, false, args, deps)
         return
     end
@@ -335,16 +347,7 @@ function U.command(player, mate, args, deps, squad)
         else
             local done, why
             if what == 'rename' then
-                done, why = G.rename(player, job, set.name, words(args, 3))
-                -- the Rule Sets that name it follow (the owner's decision: rules point at the name)
-                if done and done.name ~= set.name then
-                    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
-                    if okR and type(R) == 'table' and type(R.renameGearSet) == 'function' then
-                        pcall(R.renameGearSet, player, job, set.name, done.name)
-                    end
-
-                    tellBodies(player, { old = set.name, new = done.name }, job)
-                end
+                done, why = G.rename(player, job, set.name, words(args, 3)) -- (the list "When to wear" holds its number)
             else
                 done, why = G.copy(player, job, set.name, words(args, 3))
             end
@@ -355,7 +358,17 @@ function U.command(player, mate, args, deps, squad)
         local set = byNo(player, job, args[2])
         local ok, why = false, 'there is no such gear set'
         if set ~= nil then
-            ok, why = G.delete(player, job, set.name)
+            -- (2027-01-01) first out of the list "When to wear": its number goes to the next new set
+            local okW, W = pcall(require, 'modules/custom/lua/squad_gearwhen')
+            ok, why = true, nil
+            if okW and type(W) == 'table' then
+                ok, why = W.dropSet(player, job, set.no)
+            end
+
+            if ok then
+                ok, why = G.delete(player, job, set.name)
+            end
+
             if ok then
                 takeOff(player, squad or { mate }, job, set.no)
                 tellBodies(player)
@@ -465,7 +478,7 @@ function U.command(player, mate, args, deps, squad)
         redress(player, mate, deps)
     end
 
-    U.list(player, mate, deps, note)
+    U.list(player, mate, deps, note, squad)
 end
 
 return U

@@ -8,6 +8,8 @@
 --   !squad food <slot> auto   back to the mate's own pick, without the menu
 -- Kept on your character: SQUAD_FOOD_<mate id> = the item id it was told to eat (0 = its own pick),
 -- SQUAD_FOODU_<item id> = 1 once that food is unlocked.
+-- (2026-12-30, Discord blitz) the food and the mode are kept per main job: !squad job saves and loads them with the other
+-- settings (squad_jobs.lua J.swapJobSettings, SQUAD_FOOD_<mate id>_J<job> = item id + 1); a job never used starts on Auto.
 -----------------------------------
 local M = {}
 
@@ -225,10 +227,19 @@ M.forget = function(player, squad, itemId, deps)
 
     player:setCharVar('SQUAD_FOODD_' .. id, 0)
     local moved = {}
+    -- (2026-12-30, food per job) the choice is kept per main job (squad_jobs.lua J.PER_JOB_VARS): the mate's other jobs that
+    -- were told to eat it pick their own food again too, or the food would be chosen again by itself when it is given back
+    local okJobs, jobs = pcall(require, 'modules/custom/lua/squad_jobs')
     for _, mate in ipairs(squad or {}) do
-        if player:getCharVar(M.pickVar(mate.id)) == id and not bagMode(player) then
-            M.set(player, mate, 0, deps)
-            moved[#moved + 1] = mate.name
+        if not bagMode(player) then
+            if player:getCharVar(M.pickVar(mate.id)) == id then
+                M.set(player, mate, 0, deps)
+                moved[#moved + 1] = mate.name
+            end
+
+            if okJobs and type(jobs) == 'table' and type(jobs.forgetJobValue) == 'function' then
+                jobs.forgetJobValue(player, 'SQUAD_FOOD_', mate.id, id)
+            end
         end
     end
 

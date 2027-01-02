@@ -718,7 +718,10 @@ local function scoreOf(job, id)
     return e and e[6][JOB_ID[job]] or nil
 end
 
-function L.dress(bot)
+-- (2026-12-31, review of the elemental staff) skip: { [item id] = true } pieces it carries that are not its to choose
+-- (squad_recruit_kit.lua K.wrap: what lies in a squad mate's bag for its gear sets). They are no candidates at all, so the
+-- best piece that IS its own is worn. Nobody else gives it: every other bot is dressed as before.
+function L.dress(bot, skip)
     if not INDEX or L.mode('keep') ~= 'on' then
         return 0
     end
@@ -746,7 +749,9 @@ function L.dress(bot)
                 local id = it:getID()
                 local e = id and INDEX[id]
                 local s = e and e[6][JOB_ID[job]]
-                if s and e[1] <= lvl and e[4] == 0 and e[7] ~= 1 and it:state() == xi.itemState.FREE and not L.isRod(id) then
+                if s and e[1] <= lvl and e[4] == 0 and e[7] ~= 1 and it:state() == xi.itemState.FREE and not L.isRod(id)
+                    and not (type(skip) == 'table' and skip[id])
+                then
                     local okS, at = pcall(function()
                         return it:getSlotID()
                     end)

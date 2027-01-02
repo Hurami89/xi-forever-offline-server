@@ -28,6 +28,7 @@ ai.target =
     -- (XI: Forever Offline, alliances) 40 to 49 are reserved for the alliance work; upstream keeps counting up from 18
     MAIN_TANK                  = 40, -- (XI: Forever Offline, alliances) the main tank of the tanks role (the lowest ALLY_TANK alive)
     OFF_TANK                   = 41, -- (XI: Forever Offline, alliances) the off tanks, in their order
+    ACTIVE_TANK                = 42, -- (XI: Forever Offline, 2026-12-31) the tank the monster is really on (alliance_support.lua); not told: the main tank
 }
 ai.t = ai.target
 
@@ -156,6 +157,8 @@ ai.condition =
     NOT_ENEMY_NAMED    = 89, -- (XI: Forever Offline, 2026-12-13) ... has another name
     ENEMY_MOVE         = 90, -- (XI: Forever Offline, 2026-12-13) the enemy is readying or using this move: argument R.nameHash
     JA_READY           = 91, -- (XI: Forever Offline, 2026-12-16) that job ability's recast is not running: JA_ON_COOLDOWN turned round (argument: its id)
+    MAIN_JOB_IN        = 92, -- (XI: Forever Offline, 2026-12-31) the main job is one of these: argument a bit per job, 1 << job id (squad_rulesets.lua R.jobsMask); members only
+    SUB_JOB_IN         = 93, -- (XI: Forever Offline, 2026-12-31) ... the support job is one of these; false without a support job
     -- (XI: Forever Offline, alliances) 150 to 179 are reserved for the alliance work; upstream keeps counting up from 91
     -- (XI: Forever Offline, alliances, 2026-12-13; squad_alliance.h) marks the engine keeps as the rule's own settings ...
     RULE_SCOPE         = 150, -- whom a party target may mean: 1-3 = that party of the alliance, 4 = the alliance
@@ -174,6 +177,8 @@ ai.condition =
     -- (XI: Forever Offline, alliances, 2026-12-14) the member's hate on its enemy is below N % of the tank's (squad_alliance.h
     -- HateBelowTank; the tank as the target MAIN_TANK means it)
     HATE_LT_TANK       = 161,
+    PLAN_HP_LT         = 163, -- (2026-12-31) HP below what the plan says for the active tank and this healer; the argument when it says nothing
+    PLAN_REGEN         = 164, -- (2026-12-31) the plan's row for the active tank says Regen
     MAIN_TANK_NOT_ON   = 162, -- (2026-12-17) nobody the target MAIN_TANK means fights the enemy, or the member is the main tank itself
     -- (XI: Forever Offline, 2026-12-27, the optional jobs; gambits_container.h)
     PET_FAR_FROM_ENEMY = 180, -- its pet (a luopan) stands farther than N yalms from the enemy it fights
@@ -183,6 +188,15 @@ ai.condition =
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)
 ai.SUBJECT_STEP = 0x1000
 ai.subject = { TARGET = 0, SELF = 1, ENEMY = 2, ENEMY_TARGET = 3, PET = 4 } -- (PET: Gambits-only plan 2c, the mate's own pet)
+-- (XI: Forever Offline, 2026-12-30) a party role as the subject: true when any living member of the own party with that role meets it
+ai.subject.ROLE_TANK   = 5
+ai.subject.ROLE_HEALER = 6
+ai.subject.ROLE_MELEE  = 7
+ai.subject.ROLE_MAGE   = 8
+ai.subject.ROLE_RANGED = 9
+-- (XI: Forever Offline, 2026-12-31) one named member of the squad: { condition + 10 * ai.SUBJECT_STEP, argument, who } with
+-- who = 1 (the player) or the hash of the member's name; nobody of that name: false
+ai.subject.MEMBER = 10
 ai.c = ai.condition
 
 -- Reaction
@@ -228,6 +242,7 @@ ai.select =
     RANDOM_ANIMATION    = 19,
     BEST_AOE_WEAKNESS   = 20, -- (XI: Forever Offline, 2026-11-29) the best -ga nuke of the enemy's weakest element
     SQUAD_PICK          = 21, -- (XI: Forever Offline, 2026-12-09) the spell is picked by Lua when the rule fires (squad_smart.lua: Cure to fit, Remove ailment)
+    THRENODY_MOB_WEAKNESS = 22, -- (XI: Forever Offline, 2026-12-30) the Threnody of the enemy's weakest element, else the next weakest the Bard can sing
 }
 ai.s = ai.select
 

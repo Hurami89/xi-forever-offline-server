@@ -533,5 +533,48 @@ for i, mode in ipairs({ 'augment', 'signature', 'both special', 'unknown', 'olde
         mode .. ' removes only a plain copy or keeps the issue pending')
 end
 
+-- ---------------------------------------------------------------- (2027-01-02) many gear sets: a portion at a look
+print('== the pieces of its gear sets come a portion at a look, its outfit at once')
+do
+    local swapNeed, sets = K.swapNeed, {}
+    for i = 1, 60 do sets[13000 + i] = 1 end
+    sets[HAT] = 1
+    K.swapNeed = function() return sets end
+    local b = character(21000990, 'Many', { [INV] = 30, [W1] = 80, [W2] = 80 })
+    local wear = { [0] = SWORD, [4] = HAT, [5] = BODYP }
+    local function carries()
+        local n = 0
+        for i = 1, 60 do n = n + b:getItemCount(13000 + i) end
+        return n
+    end
+    local _, lacking = K.outfit(b, mate, true, nil, wear)
+    check(b:getEquipID(0) == SWORD and b:getEquipID(4) == HAT and b:getEquipID(5) == BODYP, 'its whole outfit is on after the first look')
+    check(carries() == K.ISSUE_MAX and K.more[b:getID()] == true and lacking == 0, 'one portion of the sets, more to come, nothing said to be without room')
+    K.outfit(b, mate, false, nil, wear)
+    check(carries() == 2 * K.ISSUE_MAX and K.more[b:getID()] == true, 'the second look: another portion')
+    K.outfit(b, mate, false, nil, wear)
+    check(carries() == 60 and K.more[b:getID()] == nil, 'the third: all of them, nothing more to come')
+    K.outfit(b, mate, false, nil, wear)
+    check(carries() == 60 and b:getItemCount(HAT) == 1 and K.more[b:getID()] == nil, 'and no piece twice')
+    sets = { [13001] = 1 }
+    K.outfit(b, mate, false, nil, wear)
+    check(carries() == 1 and b:getItemCount(13001) == 1, 'the sets no longer used: their pieces are taken back')
+    -- no room at all: said, and not asked for again and again
+    for i = 1, 60 do sets[13000 + i] = 1 end
+    local tight = character(21000991, 'Tight', { [INV] = 4, [W1] = 0, [W2] = 0 })
+    local _, without = K.outfit(tight, mate, true, nil, wear)
+    check(without > 0 and K.more[tight:getID()] == nil, 'a body without room: told, and no endless "more to come"')
+    -- a Rare piece that two sets name in two slots: one copy, and nothing is said about room
+    local getItem, flag = GetReadOnlyItem, xi.itemFlag
+    xi.itemFlag = { RARE = 0x8000 }
+    GetReadOnlyItem = function(id) return { getName = function() return 'rare' end, getFlag = function() return 0x8000 end, getSkillType = function() return 0 end } end
+    sets = { [13100] = 2 }
+    local one = character(21000992, 'Rare', { [INV] = 30, [W1] = 80, [W2] = 80 })
+    local _, short = K.outfit(one, mate, true, nil, wear)
+    check(one:getItemCount(13100) == 1 and short == 0, 'a Rare piece wanted twice: one copy, no word about room')
+    GetReadOnlyItem, xi.itemFlag = getItem, flag
+    K.swapNeed = swapNeed
+end
+
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -60,6 +60,12 @@ enum Gate : uint32_t
     Kiting      = 8,
 };
 
+// (2026-12-31) on each member: the active tank it heals, the HP percent the plan names for that tank and this healer (0: its own rule
+// decides) and whether the plan says Regen. Written by modules/custom/lua/alliance_support.lua alone (V.publish)
+inline constexpr const char* VarHealTank  = "ALLY_HEAL_TANK";
+inline constexpr const char* VarHealHpp   = "ALLY_HEAL_HPP";
+inline constexpr const char* VarHealRegen = "ALLY_HEAL_REGEN";
+
 // the scope of a party target: whom "Party", "Tank", "Fallen party member" ... may mean
 enum class Scope : uint8_t
 {
@@ -153,15 +159,17 @@ enum class Turn : uint8_t
     Raise   = 3,
     TwoHour = 4,
     Tank    = 5,
+    Dispel  = 6, // (2026-12-30, Discord squad-suggestions "Dispel order") a Dispel, a Magic Finale: the dispellers' order
 };
 
-inline constexpr std::array<const char*, 6> TurnVar = { "", "ALLY_TURN_STUN", "ALLY_TURN_SLEEP", "ALLY_TURN_RAISE", "ALLY_TURN_2HR", "ALLY_TANK" };
+inline constexpr std::array<const char*, 7> TurnVar = { "", "ALLY_TURN_STUN", "ALLY_TURN_SLEEP", "ALLY_TURN_RAISE", "ALLY_TURN_2HR", "ALLY_TANK", "ALLY_TURN_DISPEL" };
 // on what the turn is about (a monster, a fallen member, the player for a rule on oneself): who took it, and until when
-inline constexpr std::array<const char*, 6> ClaimBy    = { "", "ALLY_TURN_BY_1", "ALLY_TURN_BY_2", "ALLY_TURN_BY_3", "ALLY_TURN_BY_4", "ALLY_TURN_BY_5" };
-inline constexpr std::array<const char*, 6> ClaimUntil = { "", "ALLY_TURN_UNTIL_1", "ALLY_TURN_UNTIL_2", "ALLY_TURN_UNTIL_3", "ALLY_TURN_UNTIL_4", "ALLY_TURN_UNTIL_5" };
+inline constexpr std::array<const char*, 7> ClaimBy    = { "", "ALLY_TURN_BY_1", "ALLY_TURN_BY_2", "ALLY_TURN_BY_3", "ALLY_TURN_BY_4", "ALLY_TURN_BY_5", "ALLY_TURN_BY_6" };
+inline constexpr std::array<const char*, 7> ClaimUntil = { "", "ALLY_TURN_UNTIL_1", "ALLY_TURN_UNTIL_2", "ALLY_TURN_UNTIL_3", "ALLY_TURN_UNTIL_4", "ALLY_TURN_UNTIL_5", "ALLY_TURN_UNTIL_6" };
 
 // how long one member's turn keeps the others off the same event (seconds): a Stun's cast and its effect, a Sleep landing,
-// a Raise's cast, one two-hour's effect before the next member's, a Provoke's recast
+// a Raise's cast, one two-hour's effect before the next member's, a Provoke's recast, a Dispel's cast and its landing (the next
+// member looks again then: another buff is its turn, nothing left is nobody's)
 constexpr auto ClaimSeconds(const Turn turn) -> uint32_t
 {
     switch (turn)
@@ -175,6 +183,8 @@ constexpr auto ClaimSeconds(const Turn turn) -> uint32_t
         case Turn::TwoHour:
             return 30;
         case Turn::Tank:
+            return 5;
+        case Turn::Dispel:
             return 5;
         default:
             return 0;
@@ -196,6 +206,8 @@ constexpr auto PatienceMs(const Turn turn) -> int64_t
             return 6000;
         case Turn::TwoHour:
             return 5000;
+        case Turn::Dispel:
+            return 3000;
         default:
             return 0;
     }
@@ -350,6 +362,40 @@ constexpr auto HateBelowTank(const bool selfIsTank, const bool tankStands, const
     return enemyname::HatePercent(mine, tank) < limit;
 }
 
+// (2026-12-30, Discord blitz "Hold at hate"; the owner: a row of the plan, off by default) "holdhate <on> [<off>]": a member's damage is
+// held (as "hold": its melee and magic rows and its normal attacks; cures, support, hate rows and two-hours go on) while its hate on
+// the monster it fights is at or above <on> % of the tank's, and comes back once it is below <off> % (two numbers, so it does not
+// flutter). The var: on in the low byte, off in the next; 0 = no such row. Hate as HATE_LT_TANK reads it, and as careful:
+//  - the member is (one of) the tank(s): never held;
+//  - no tank stands, or the tank has no enmity on this monster yet: never held (nothing to stay under; no deadlock at the pull).
+inline constexpr const char* VarHoldHate = "ALLY_HOLD_HATE";
+
+constexpr auto HoldHateOn(const uint32_t var) -> int32_t
+{
+    return static_cast<int32_t>(var & 0xFF);
+}
+
+constexpr auto HoldHateOff(const uint32_t var) -> int32_t
+{
+    return static_cast<int32_t>((var >> 8) & 0xFF);
+}
+
+constexpr auto HateHeld(const bool heldBefore, const bool selfIsTank, const bool tankStands, const int64_t mine, const int64_t tank, const int32_t on, const int32_t off) -> bool
+{
+    if (on <= 0 || selfIsTank || !tankStands || tank <= 0)
+    {
+        return false;
+    }
+
+    const auto percent = enemyname::HatePercent(mine, tank);
+    if (heldBefore)
+    {
+        return percent >= off;
+    }
+
+    return percent >= on;
+}
+
 // the condition NOT_FOUGHT: nobody of the alliance is on that monster, and it is not the kill target
 constexpr auto NotFought(const bool somebodyFights, const bool isKillTarget) -> bool
 {
@@ -445,8 +491,8 @@ constexpr auto AimTakes(const Aim aim, const bool eventIsMonster, const bool eve
 
 // Does a turn of this kind depend on what the row is aimed at? Not the two-hour order: there the asking member passes its
 // own target (itself for a row on itself), so an earlier member's row on its enemy or on its own party would never match
-// and two two-hours went at once (code review 2026-12-15). Stun, sleep, raise and tank turns are about one monster or one
-// fallen member, and do.
+// and two two-hours went at once (code review 2026-12-15). Stun, sleep, raise, tank and dispel turns are about one monster or
+// one fallen member, and do.
 constexpr auto TurnAsksAim(const Turn turn) -> bool
 {
     return turn != Turn::TwoHour;

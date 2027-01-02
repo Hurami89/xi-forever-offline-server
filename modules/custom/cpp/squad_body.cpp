@@ -334,7 +334,7 @@ class SquadBodyModule : public CPPModule
         // (2026-12-14, gear swaps stage 3) the named gear sets of a player and job: squad_gearsets.h
         if (!squadgearsets::makeTables())
         {
-            ShowError("[squad_gearsets] the tables squad_gear_set and squad_gear_set_item could not be made");
+            ShowError("[squad_gearsets] the tables squad_gear_set, squad_gear_set_item and squad_gear_when could not be made");
         }
 
         squadgearsets::registerFunctions();

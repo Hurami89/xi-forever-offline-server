@@ -87,10 +87,10 @@ check('a freed number is used again', set.no == 3)
 check('delete what is not there', G.delete(me, WHM, 'Nope') == false)
 
 -- the limit
-for n = 1, 20 do G.save(me, RDM, 'Set ' .. n, {}) end
-check('sixteen sets a job', #G.list(me, RDM) == 16 and G.find(me, RDM, 'Set 16') ~= nil and G.find(me, RDM, 'Set 17') == nil)
+for n = 1, 40 do G.save(me, RDM, 'Set ' .. n, {}) end
+check('thirty-two sets a job', #G.list(me, RDM) == 32 and G.find(me, RDM, 'Set 32') ~= nil and G.find(me, RDM, 'Set 33') == nil)
 local _, full = G.save(me, RDM, 'One more', {})
-check('the seventeenth is refused with the reason', tostring(full):find('at most 16', 1, true) ~= nil, full)
+check('the thirty-third is refused with the reason', tostring(full):find('at most 32', 1, true) ~= nil, full)
 check('but a set that is there can still be saved again', G.save(me, RDM, 'set 3', { [4] = 1 }) ~= nil)
 
 -- a database that cannot be read or written

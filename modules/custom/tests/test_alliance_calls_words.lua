@@ -506,6 +506,50 @@ check(say('mb thunder') and A.call(m.Wabu, 'mb') == 5 and answered('bursting thu
 check(say('mb off') and A.call(m.Wabu, 'mb') == nil and answered('mb limit off'), '"mb off"')
 check(say('support pt1') and A.call(m.Mira, 'support') == 1 and A.call(m.Oriel, 'support') == nil and answered('supporting pt1'), '"support pt1": the healers')
 check(say('support off') and A.call(m.Mira, 'support') == nil, '"support off"')
+-- (2026-12-30) "holdhate <on> [<off>]": the value the engine reads (on + 256 * off; off 20 lower when not said), and "dodgespells"
+check(say('holdhate 80') and A.call(m.Wabu, 'holdhate') == 80 + 256 * 60 and answered('damage held from 80% of the tank\'s hate, back below 60%'), '"holdhate 80"')
+check(m.Wabu:getLocalVar('ALLY_HOLD_HATE') == 80 + 256 * 60 and m.Oriel:getLocalVar('ALLY_HOLD_HATE') == 80 + 256 * 60, 'ALLY_HOLD_HATE is written for everyone it reached (the engine leaves a tank alone)')
+check(say('holdhate 90 50') and A.call(m.Wabu, 'holdhate') == 90 + 256 * 50, '"holdhate 90 50": the lower value named')
+check(say('holdhate off') and A.call(m.Wabu, 'holdhate') == nil and m.Wabu:getLocalVar('ALLY_HOLD_HATE') == 0 and answered('hold at hate off'), '"holdhate off"')
+do
+    local C = xi.alliance.calls
+    check(C.holdHateValue('20') == nil and C.holdHateValue('101') == nil and C.holdHateValue('80', '80') == nil and C.holdHateValue('80', '0') == nil and
+        C.holdHateValue('x') == nil and C.holdHateValue('30') == 30 + 256 * 10 and C.holdHateValue('100') == 100 + 256 * 80, 'holdhate: 30-100, the lower value below it')
+    check(C.check(you, 'holdhate 80') == nil and C.check(you, 'pt1 holdhate off') == nil and C.check(you, 'holdhate 80 90') ~= nil and C.check(you, 'holdhate') ~= nil,
+        'holdhate as a row: with a value or off, nothing else')
+    check(C.defaultKind(you, 'holdhate 70') == 'holdhate' and C.defaultKind(you, 'dodgespells') == 'dodgespells', 'both may be rows of a plan\'s Defaults')
+    check(C.check(you, 'dodgespells') == nil and C.check(you, 'mages dodgespells off') == nil and C.check(you, 'dodgespells now') ~= nil, 'dodgespells as a row: on, or off')
+end
+
+check(say('dodgespells') and A.call(m.Wabu, 'dodgespells') == true and A.call(m.Oriel, 'dodgespells') == true and
+    answered('running clear of wide area spells (Meteor: 31 yalms, the tank too)'), '"dodgespells": everyone, the tank too, Auto (the value kept is true, as before there were distances)')
+-- (2026-12-31, the owner) a distance: auto, or a number of yalms, for whom the line names
+check(say('dodgespells auto') and A.call(m.Wabu, 'dodgespells') == true, '"dodgespells auto" is the plain form')
+check(say('dodgespells 25') and A.call(m.Wabu, 'dodgespells') == 25 and A.call(m.Oriel, 'dodgespells') == 25 and
+    answered('running 25 yalms from a wide area spell (Meteor is not interrupted that close)'), '"dodgespells 25": a fixed distance, and the answer says what it costs')
+check(say('Mira dodgespells 15') and A.call(m.Mira, 'dodgespells') == 15 and A.call(m.Wabu, 'dodgespells') == 25, '"Mira dodgespells 15": a value of her own')
+do
+    local C = xi.alliance.calls
+    check(C.dodgeValue(nil) == true and C.dodgeValue('auto') == true and C.dodgeValue('on') == true and C.dodgeValue('10') == 10 and C.dodgeValue('30') == 30 and
+        C.dodgeValue('9') == nil and C.dodgeValue('31') == nil and C.dodgeValue('far') == nil, 'dodgespells: auto, or 10 to 30 yalms')
+    check(C.check(you, 'dodgespells auto') == nil and C.check(you, 'healers dodgespells 25') == nil and C.check(you, 'dodgespells 40') ~= nil and
+        C.check(you, 'dodgespells 20 30') ~= nil, 'as a row: auto, a number in range, nothing else')
+    local id, value = C.orderOf('dodgespells')
+    local id2, value2 = C.orderOf('healers dodgespells 25')
+    local id3, value3 = C.orderOf('dodgespells off')
+    check(id == 'dodgespells' and value == 'auto' and id2 == 'dodgespells' and value2 == '25' and id3 == 'dodgespells' and value3 == 'off',
+        'a row saved as plain "dodgespells" is shown as Auto; 25 and off as themselves: ' .. tostring(value) .. ' ' .. tostring(value2) .. ' ' .. tostring(value3))
+    local entry
+    for _, e in ipairs(C.catalogue()) do
+        entry = e.id == 'dodgespells' and e or entry
+    end
+
+    check(entry ~= nil and entry.values == 'auto,15,20,25,30,off' and entry.kind == 'dodgespells' and entry.row == true, 'the menu\'s row: Auto, 15, 20, 25, 30, off; a row of the Defaults')
+    local _, kind, _, _, said = C.rowKey('dodgespells', true)
+    local _, _, _, _, said25 = C.rowKey('pt2 dodgespells 25', true)
+    check(kind == 'dodgespells' and said == 'dodgespells auto' and said25 == 'dodgespells 25', 'one spelling for the plain form')
+end
+check(say('dodgespells off') and A.call(m.Wabu, 'dodgespells') == nil and answered('standing our ground when it casts'), '"dodgespells off"')
 check(say('support pt2') and answered('no alliance is formed'), 'another party with no alliance: said')
 -- (fix 8, regression 2 finding 8) a party-addressed call to pt2 / pt3 with no alliance says the same, not "nobody is in pt2"
 check(say('pt2 hold') and answered('no alliance is formed') and not answered('nobody is in pt2') and A.call(m.Wabu, 'hold') == nil,

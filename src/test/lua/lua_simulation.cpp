@@ -115,6 +115,15 @@ void CLuaSimulation::cleanClients(Maybe<ClientScope> scope)
 
         clients_.erase(first, last);
     }
+
+    // On a server MapEngine::sessionCleanup frees the ids of pets, trusts and squad mates that are gone. That timer does not
+    // run in a test, so a long run filled a zone's 512 ids, and every later one got the same id. No client here remembers an old id,
+    // so they are free at once: whole suites run in less than the minute a server waits.
+    zoneutils::ForEachZone(
+        [](CZone* PZone)
+        {
+            PZone->GetZoneEntities()->EraseStaleDynamicTargIDs(0s);
+        });
 }
 
 /************************************************************************

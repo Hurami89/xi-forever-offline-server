@@ -35,6 +35,7 @@
 #include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/gambits_support.h"
 #include "ai/helpers/squad_alliance_on.h"
+#include "ai/helpers/squad_enemy_name.h"
 #include "ai/helpers/squad_fallen_target.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/ability_state.h"
@@ -183,7 +184,7 @@ public:
         StandUpIfWaking();
         // XI: Forever Offline (2026-12-14, gear swaps for squads) the gear set of the rule that casts goes on BEFORE the cast
         // starts: CMagicState works out the cast time as it begins (GearSetBefore / GearSetRefused below)
-        const uint32 gearSet = GearSetBefore("ma", static_cast<uint32>(spellid));
+        const bool   gearSet = GearSetBefore("ma", static_cast<uint32>(spellid));
         const bool   ok      = m_PController->CPlayerController::Cast(aimed.value(), spellid);
         GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), ok);
@@ -259,7 +260,7 @@ public:
         }
 
         StandUpIfWaking();
-        const uint32 gearSet = GearSetBefore("ja", abilityid); // (gear swaps: the rule's set, see Cast)
+        const bool   gearSet = GearSetBefore("ja", abilityid); // (gear swaps: the rule's set, see Cast)
         const bool   ok      = m_PController->CPlayerController::Ability(target, abilityid);
         GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ja", abilityid, target, ok);
@@ -297,7 +298,7 @@ public:
         }
 
         StandUpIfWaking();
-        const uint32 gearSet = GearSetBefore("ra", 0); // (gear swaps: the rule's set, see Cast)
+        const bool   gearSet = GearSetBefore("ra", 0); // (gear swaps: the rule's set, see Cast)
         const bool   ok      = m_PController->CPlayerController::RangedAttack(target);
         GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ra", 0, target, ok);
@@ -308,22 +309,20 @@ public:
     // rule's action. The engine keeps the set's number in GAMBIT_GEAR_SET while that rule's actions run
     // (gambits_container.cpp GearSetScope); here, right before the action, Lua puts the set on
     // (modules/custom/v2/gearswap.lua S.before), and takes it off at once when the action was refused (S.after). When
-    // the action started, Lua takes it off once the character is no longer in that action. Only bots, and only when the
-    // rule names a set: any other action costs one local var read. Never the player's own character.
-    auto GearSetBefore(const char* kind, const uint32 id) -> uint32
+    // the action started, Lua takes it off once the character is no longer in that action. Only bots, never the player's own
+    // character.
+    // (2027-01-01, "When to wear") Lua is asked before EVERY action of a bot, also one no rule names a set for and one that
+    // runs outside the rules (a step-in cast, Sneak Attack + Trick Attack, an automatic weapon skill): the player's list
+    // there says what is worn for this spell, ability or weapon skill (modules/custom/lua/squad_gearwhen.lua).
+    // -> true when a set went on for it
+    auto GearSetBefore(const char* kind, const uint32 id) -> bool
     {
-        const uint32 gearSet = IsBot() ? m_PChar->GetLocalVar("GAMBIT_GEAR_SET") : 0;
-        if (gearSet != 0)
-        {
-            luautils::callGlobal<void>("xi.v2.gearswap.before", m_PChar, std::string(kind), id, gearSet);
-        }
-
-        return gearSet;
+        return IsBot() && luautils::callGlobal<bool>("xi.v2.gearswap.before", m_PChar, std::string(kind), id, m_PChar->GetLocalVar("GAMBIT_GEAR_SET"));
     }
 
-    void GearSetRefused(const uint32 gearSet, const bool started)
+    void GearSetRefused(const bool gearSet, const bool started)
     {
-        if (gearSet != 0 && !started)
+        if (gearSet && !started)
         {
             luautils::callGlobal<void>("xi.v2.gearswap.after", m_PChar);
         }
@@ -398,7 +397,7 @@ public:
         }
 
         // (2026-12-14, gear swaps for squads) and the gear set of the rule itself, without its weapons (see Cast)
-        const uint32 gearSet = GearSetBefore("ws", wsid);
+        const bool   gearSet = GearSetBefore("ws", wsid);
         const bool   ok      = m_PController->CPlayerController::WeaponSkill(target, wsid);
         GearSetRefused(gearSet, ok);
         if (wsSet && !ok)
@@ -468,6 +467,25 @@ public:
         }
 
         return m_PChar;
+    }
+
+    // XI: Forever Offline (2026-12-31, review) "you" in a rule: the player it answers to when that player is found; itself
+    // only when it answers to nobody (the player's own character); nobody while its player is in another zone or zoning
+    // (squad_enemy_name.h WhoIsYou). Master() above is not changed: its other callers want the character then.
+    auto You() const -> CCharEntity* override
+    {
+        auto* PLeader = Leader();
+        switch (squad::enemyname::WhoIsYou(PLeader != nullptr, m_PController->LeaderId(), m_PChar->id))
+        {
+            case squad::enemyname::YouIs::Player:
+                return PLeader;
+            case squad::enemyname::YouIs::Self:
+                return m_PChar;
+            case squad::enemyname::YouIs::Nobody:
+                break;
+        }
+
+        return nullptr;
     }
 
     // (alliances, review E5) the player it answers to. During its own tick: the one found at the tick's start. At any other time

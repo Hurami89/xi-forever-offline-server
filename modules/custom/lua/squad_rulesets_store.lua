@@ -182,13 +182,14 @@ function St.serialize(store)
 end
 
 -- A set's revision: a check number of its canonical text (changes whenever anything in the set changes, also by hand)
--- (2026-12-26) but not set.gear (St.setGear): it is written on its own and a Save of the rules leaves it alone. Counted in, a gear
+-- (2026-12-26) but not set.gear (of before 2027-01-02, not used any more): it was written on its own and a Save of the rules leaves it alone. Counted in, a gear
 -- set chosen for a mode made the editor's next Save "changed on the server"
+-- (2026-12-30) nor set.smn (St.setSmn: the Summoner settings a set carries), for the same reason
 function St.rev(set)
-    if type(set) == 'table' and set.gear ~= nil then
+    if type(set) == 'table' and (set.gear ~= nil or set.smn ~= nil) then
         local rest = {}
         for key, value in pairs(set) do
-            if key ~= 'gear' then
+            if key ~= 'gear' and key ~= 'smn' then
                 rest[key] = value
             end
         end
@@ -608,6 +609,10 @@ function St.applyEdit(raw, edit, charId, R, now)
     end
 
     set.name, set.job, set.rules = edit.name, edit.job, edit.rules
+    if set.job ~= 'SMN' then
+        set.smn = nil -- (2026-12-30) the Summoner settings a set carries go with the job
+    end
+
     set.attack = nil -- (r79 kept "normal attacks" on the set; it is the mate's own setting now, so a saved one is dropped)
     -- (2026-12-16, review R1) version 2 while a row needs alliances, so the release refuses that set alone; 1 again without
     if R and type(R.setVersion) == 'function' then
@@ -661,9 +666,10 @@ function St.save(edit, charId, R, path, fs, now)
     return result, how
 end
 
--- (2026-12-14, gear swaps) the gear sets a Rule Set names for its mate's modes: gear = { fight = NAME, idle = NAME,
--- rest = NAME }, each optional (none at all: the field goes). The rules are not touched. -> true | nil, code, why
-function St.setGear(num, gear, charId, path, fs)
+-- (2026-12-30, Discord squad-suggestions) the Summoner settings a Summoner's Rule Set carries: smn = { avatar = 0-11,
+-- engage = true | false, between = 0-2 }, each optional (none at all: the field goes). Checked by the caller
+-- (squad_rulesets.lua R.smnProblems). The rules are not touched. -> true | nil, code, why
+function St.setSmn(num, smn, charId, path, fs)
     fs = fs or St.fs
     path = path or St.PATH
     St.recover(path, fs)
@@ -678,69 +684,24 @@ function St.setGear(num, gear, charId, path, fs)
         return nil, code, why
     end
 
+    if set.job ~= 'SMN' then
+        return nil, 'invalid', 'Summoner settings belong to a Summoner\'s Rule Set'
+    end
+
     local kept = {}
-    for _, mode in ipairs({ 'fight', 'idle', 'rest' }) do
-        if type(gear) == 'table' and type(gear[mode]) == 'string' and gear[mode] ~= '' then
-            kept[mode] = gear[mode]
+    for _, key in ipairs({ 'avatar', 'engage', 'between' }) do
+        if type(smn) == 'table' and smn[key] ~= nil then
+            kept[key] = smn[key]
         end
     end
 
-    set.gear = next(kept) ~= nil and kept or nil
+    set.smn = next(kept) ~= nil and kept or nil
     local wrote, how = St.write(raw, path, fs)
     if not wrote then
         return nil, 'write', how
     end
 
     return true
-end
-
--- (2026-12-14, gear swaps) a gear set got another name: every Rule Set of that job that names it (a rule's gs, the set's
--- gear.fight / idle / rest) names the new one. Rules point at a set by its name (the owner's decision), so the names
--- must follow. Gear sets are each character's own, so only that character's Rule Sets (2026-12-26). job: 'WHM' ...;
--- names are compared without their capitals. -> how many places changed | nil, why
-function St.renameGearSet(job, old, new, charId, path, fs)
-    fs = fs or St.fs
-    path = path or St.PATH
-    St.recover(path, fs)
-    local raw, err = St.readRaw(path, fs)
-    if raw == nil then
-        return nil, err
-    end
-
-    local want, changed = string.lower(tostring(old)), 0
-    for _, set in ipairs(raw.sets or {}) do
-        if type(set) == 'table' and set.job == job and charId ~= nil and set.owner == charId then
-            for _, rule in ipairs(type(set.rules) == 'table' and set.rules or {}) do
-                if type(rule) == 'table' and type(rule.gs) == 'string' and string.lower(rule.gs) == want then
-                    rule.gs = new
-                    changed = changed + 1
-                end
-
-                if type(rule) == 'table' and type(rule.gss) == 'string' and string.lower(rule.gss) == want then
-                    rule.gss = new -- (2026-12-15: the set for the start of a cast)
-                    changed = changed + 1
-                end
-            end
-
-            for mode, name in pairs(type(set.gear) == 'table' and set.gear or {}) do
-                if type(name) == 'string' and string.lower(name) == want then
-                    set.gear[mode] = new
-                    changed = changed + 1
-                end
-            end
-        end
-    end
-
-    if changed == 0 then
-        return 0
-    end
-
-    local ok, how = St.write(raw, path, fs)
-    if not ok then
-        return nil, how
-    end
-
-    return changed
 end
 
 return St

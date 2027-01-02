@@ -233,7 +233,7 @@ function J.analyse(mob, rules)
 
     local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
     if okR and type(R) == 'table' and type(R.expandRules) == 'function' then
-        rules = R.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+        rules = R.expandRules(rules, mob) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
     end
 
     local uses, songs, songIds, limited = {}, { fam = {}, spell = {} }, familyIds(), false
@@ -812,11 +812,22 @@ end
 -- (2026-11-29, Discord Hasuko / Ruri: a NIN changed to WHM kept "tank, melee, TA partner") the settings a mate keeps per main
 -- job: the Role and mode (SQUAD_AI_), the party role (SQUAD_PROLE_), the fight range (SQUAD_RANGE_) and the position
 -- (SQUAD_POS_). Every reader keeps reading the per-mate var; !squad job swaps them: the old job's values are saved under
--- <var><mate id>_J<job> (stored + 1, so 0 = never saved), and the new job's are loaded when it has any. A job without saved
--- values keeps what the mate has (the per-mate value is the fallback). The action switches are not part of it.
+-- <var><mate id>_J<job> (stored + 1, so 0 = never saved), and the new job's are loaded when it has any. The action switches
+-- are not part of it.
 -- (2026-12-10, Discord Jaymz "Save squad settings per job per toon") also Auto-attack (SQUAD_AUTOATK_) and Rest in fights
 -- (SQUAD_RESTFIGHT_): the four rows of the Squads menu (Range, Attack, Position, Rest) are all kept per job now
-J.PER_JOB_VARS = { 'SQUAD_AI_', 'SQUAD_PROLE_', 'SQUAD_RANGE_', 'SQUAD_POS_', 'SQUAD_AUTOATK_', 'SQUAD_RESTFIGHT_' }
+-- (2026-12-30, Discord blitz "food per job") also the food it was told to eat (SQUAD_FOOD_) and its food mode at level 3
+-- (SQUAD_FOODM_, squad_meals.lua)
+-- (2026-12-31, Discord blitz / puresin) and the wait before it joins a fight (!squad delay: SQUAD_DELAY_ with its marker
+-- SQUAD_DELAYSET_); a job never used waits as its job does (squad.lua SQUAD_DELAY.secs)
+J.PER_JOB_VARS = { 'SQUAD_AI_', 'SQUAD_PROLE_', 'SQUAD_RANGE_', 'SQUAD_POS_', 'SQUAD_AUTOATK_', 'SQUAD_RESTFIGHT_',
+                   'SQUAD_FOOD_', 'SQUAD_FOODM_', 'SQUAD_DELAY_', 'SQUAD_DELAYSET_' }
+
+-- (2026-12-30, Discord JustiaTIA: a BLM with Attack off that became a WAR for the first time stood still; mark devlin: a
+-- new job kept resting for MP; the owner decided) a job without saved values no longer keeps what the mate had (the choice
+-- of 2026-11-29): Range, Attack, Position, Rest in fights, the food and the food mode start on their default (0: by job /
+-- Auto / normal / off / its own pick). Only the Role and the party role still stay with the mate on a job never used.
+J.PER_JOB_KEEP = { SQUAD_AI_ = true, SQUAD_PROLE_ = true }
 
 function J.jobVarName(prefix, mateId, jobId)
     return string.format('%s%d_J%d', prefix, mateId, jobId)
@@ -837,10 +848,27 @@ function J.swapJobSettings(player, mateId, oldJob, newJob)
         if saved > 0 then
             player:setCharVar(prefix .. mateId, saved - 1)
             loaded = true
+        elseif not J.PER_JOB_KEEP[prefix] and current ~= 0 then
+            player:setCharVar(prefix .. mateId, 0) -- (2026-12-30) a job never used starts on the default
         end
     end
 
     return loaded
+end
+
+-- (2026-12-30) a value is gone for good (a food the squad forgot, squad_meals.lua M.forget): the jobs of this mate that
+-- saved it are back on the default, so it is not chosen again by itself when the food is given a second time
+function J.forgetJobValue(player, prefix, mateId, value)
+    mateId, value = tonumber(mateId), tonumber(value)
+    if player == nil or mateId == nil or value == nil then
+        return
+    end
+
+    for jobId = 1, 22 do
+        if (tonumber(player:getCharVar(J.jobVarName(prefix, mateId, jobId))) or 0) == value + 1 then
+            player:setCharVar(J.jobVarName(prefix, mateId, jobId), 0)
+        end
+    end
 end
 
 -- the mate is deleted: its per-job values go too (only the vars that hold something are written)

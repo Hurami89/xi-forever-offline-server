@@ -101,10 +101,12 @@ A.NO_SPELL    = 896 -- spell ids from here on are Trusts (custom/v2/words.lua): 
 A.PARTY_ROLES = { tanks = 1, melee = 2, mages = 3, ranged = 4, healers = 5 }
 A.ONE_OF      = { 'tanks', 'melee', 'mages', 'ranged' } -- a member is in one of these lists at most
 A.HEALER      = 5
-A.ROLE_ORDER  = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr' }
+-- (2026-12-30, Discord squad-suggestions "Dispel order") dispellers: the turn order of the rules marked "in turn" whose action is a
+-- Dispel (Dispel, Magic Finale, Blank Gaze, Geist Wall; gambits_container.cpp RuleTurn). Last in the list: what was saved keeps its place
+A.ROLE_ORDER  = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr', 'dispellers' }
 -- (fix 6) what nothing acts on yet is kept (a saved plan or a share code still loads it) but not shown: the pullers role
 A.STORED_ONLY = { pullers = true }
-A.SHOWN_ROLES = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'raisers', '2hr' }
+A.SHOWN_ROLES = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'raisers', '2hr', 'dispellers' }
 -- (2026-12-15, the owner: kiting is left out of the first release) Kiting is switched off here: the call says so, a
 -- tactic may not hold it, and the kiters role is kept but not shown (as the pullers role). The code stays (alliance_marks.lua
 -- kiteTurn, leaveAlone): a play test and a code review found it does not hold up in a real fight yet (a kiter that leaves,
@@ -115,7 +117,7 @@ function A.setKiting(on)
     A.KITING = on == true
     A.STORED_ONLY.kiters = not A.KITING or nil
     A.SHOWN_ROLES = {}
-    for _, role in ipairs({ 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'raisers', '2hr' }) do
+    for _, role in ipairs({ 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'raisers', '2hr', 'dispellers' }) do
         if role ~= 'kiters' or A.KITING then
             A.SHOWN_ROLES[#A.SHOWN_ROLES + 1] = role
         end
@@ -126,21 +128,21 @@ A.setKiting(false)
 A.ROLE_ONE    =
 {
     tanks = 'tank', healers = 'healer', melee = 'melee', mages = 'mage', ranged = 'ranged', stunners = 'stunner',
-    sleepers = 'sleeper', kiters = 'kiter', pullers = 'puller', raisers = 'raiser', ['2hr'] = '2hr',
+    sleepers = 'sleeper', kiters = 'kiter', pullers = 'puller', raisers = 'raiser', ['2hr'] = '2hr', dispellers = 'dispeller',
 }
 
 -- the local var a role's turn order is written to (the place in the list, 0 = not in it)
 A.TURN_VARS =
 {
     tanks = 'ALLY_TANK', stunners = 'ALLY_TURN_STUN', sleepers = 'ALLY_TURN_SLEEP', raisers = 'ALLY_TURN_RAISE',
-    ['2hr'] = 'ALLY_TURN_2HR',
+    ['2hr'] = 'ALLY_TURN_2HR', dispellers = 'ALLY_TURN_DISPEL',
     -- (fix 6) no ALLY_TURN_KITE, ALLY_TURN_PULL: nothing read them (kiting asks A.role('kiters') itself)
 }
 
 A.VARS =
 {
     'ALLY_PARTY', 'ALLY_GATES', 'ALLY_TANK', 'ALLY_TURN_STUN', 'ALLY_TURN_SLEEP', 'ALLY_TURN_RAISE', 'ALLY_TURN_2HR',
-    'ALLY_SUPPORT', 'ALLY_MB', 'ALLY_KILL', 'ALLY_SLEEP', 'ALLY_LIFT',
+    'ALLY_SUPPORT', 'ALLY_MB', 'ALLY_KILL', 'ALLY_SLEEP', 'ALLY_LIFT', 'ALLY_TURN_DISPEL', 'ALLY_HOLD_HATE',
     -- (fix 10) the marker "this member's state is written" (A.tickRecord): no engine var, and not named ALLY_* so that a
     -- member of an ended alliance reads every ALLY_* var at 0 (as ALLY_SEEN, the tick wrote it back to 1)
     'ALLIANCE_SEEN',
@@ -182,6 +184,15 @@ A.AUTO =
         first        = {},
         healersFirst = true,
         word         = 'Raise',
+    },
+    -- (2026-12-30) only what takes a buff off the enemy; a debuff is no dispel. Dark Shot is a Quick Draw (a damage row): not here
+    dispellers =
+    {
+        spells    = { 'DISPEL', 'MAGIC_FINALE', 'BLANK_GAZE', 'GEIST_WALL' },
+        families  = {},
+        abilities = {},
+        first     = { 'rdm', 'brd' },
+        word      = 'Dispel',
     },
 }
 
@@ -1146,6 +1157,7 @@ local function refresh(controller, members)
         member:setLocalVar('ALLY_LIFT', A.liftOf(member))
         member:setLocalVar('ALLY_SUPPORT', tonumber(calls.support) or 0)
         member:setLocalVar('ALLY_MB', tonumber(calls.mb) or 0)
+        member:setLocalVar('ALLY_HOLD_HATE', tonumber(calls.holdhate) or 0) -- (2026-12-30: "holdhate <on> [<off>]", alliance_calls.lua)
         member:setLocalVar('ALLY_SLEEP', asleep)
         member:setLocalVar('ALLY_KILL', kill)
         member:setLocalVar('ALLIANCE_SEEN', 1)
@@ -2623,12 +2635,12 @@ function A.reserve(words, what)
 end
 
 A.reserve(A.ROLE_ORDER, 'a role')
-A.reserve('tank healer mage stunner sleeper kiter puller raiser', 'a role')
+A.reserve('tank healer mage stunner sleeper kiter puller raiser dispeller', 'a role')
 A.reserve(A.JOBS, 'a job')
 A.reserve('front side behind back away withyou', 'a position')
 A.reserve('camp recovery', 'a mark the squad keeps')
 A.reserve('all everyone everybody pt1 pt2 pt3 party party1 party2 party3 us group team squad me myself and it', 'a word for who is called')
-A.reserve('hold go to layout tactic follow kill reset swap bring keep asleep sleep adds support kite release mb', 'a call')
+A.reserve('hold go to layout tactic follow kill reset swap bring keep asleep sleep adds support kite release mb holdhate dodgespells', 'a call')
 -- (2026-12-16) "sleepadds" was a built-in tactic: it stays a word no tactic, mark or plan may be called, so that nothing a
 -- player names reads like it (a Rule Set's rows that named it are read without it: squad_rulesets.lua)
 A.reserve('readycheck ready check attack stop stay burst on off around next last first status', 'a call')

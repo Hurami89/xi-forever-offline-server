@@ -1820,8 +1820,12 @@ void stepMovement(Bot* b, float dt)
     const bool sungAndPulling = PChar->PAI && PChar->PAI->IsCurrentState<CMagicState>() && PChar->PAI->GetCurrentState()->IsCompleted() &&
                                 PChar->GetLocalVar("GAMBIT_PULLING") > static_cast<uint32>(std::time(nullptr));
 
+    // (2026-12-30, the owner: "Run from area spells", squad_dodge.lua) a monster casts a wide area spell and this one runs from it: it
+    // walks at once, and the walk breaks its own spell, shot or item (CMagicState::HasMoved), as a player who runs does
+    const bool dodging = PChar->GetLocalVar("SQUAD_DODGE_RUN") > static_cast<uint32>(std::time(nullptr));
+
     // moving cancels a spell, a shot and an item: a bot that is casting (a cure on you, say) stands still until it is done
-    if (PChar->PAI && ((PChar->PAI->IsCurrentState<CMagicState>() && !sungAndPulling) || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
+    if (!dodging && PChar->PAI && ((PChar->PAI->IsCurrentState<CMagicState>() && !sungAndPulling) || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
     {
         return;
     }

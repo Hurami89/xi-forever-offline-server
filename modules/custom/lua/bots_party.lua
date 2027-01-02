@@ -748,6 +748,10 @@ local function subjectOf(kind, who, ctx)
         return kind, ctx.self, true
     elseif subject == 2 then
         return kind, ctx.mob, true
+    elseif subject == 10 then
+        -- (2026-12-31) one named member of the squad (squad_cond_subject.h Member): only the engine looks that member up.
+        -- Here nobody is found, so the condition is false; it is never read on the rule's own target instead
+        return kind, nil, true
     end
 
     return kind, who, true
@@ -827,6 +831,12 @@ local function one(c, who, ctx)
         -- (2026-12-06) the same enemy, of another ecosystem; no enemy = false, as in the engine
         local foe = (xi.objType ~= nil and who:getObjType() == xi.objType.MOB) and who or ctx.mob
         return foe ~= nil and foe.getEcosystem ~= nil and foe:getEcosystem() ~= value
+    elseif C.MAIN_JOB_IN ~= nil and (kind == C.MAIN_JOB_IN or kind == C.SUB_JOB_IN) then
+        -- (2026-12-31, Discord blitz) one of the ticked jobs (a bit per job id); players and squad mates only, as in the engine
+        local obj = who:getObjType()
+        local member = xi.objType ~= nil and obj ~= xi.objType.MOB and obj ~= xi.objType.PET and obj ~= xi.objType.NPC
+        local job = member and (kind == C.MAIN_JOB_IN and who:getMainJob() or who:getSubJob()) or 0
+        return (job or 0) > 0 and math.floor(value / 2 ^ job) % 2 == 1
     elseif C.WAKE ~= nil and kind == C.WAKE then
         return true -- (only a marker)
     elseif C.OUT_OF_COMBAT ~= nil and kind == C.OUT_OF_COMBAT then
@@ -842,7 +852,7 @@ local JUDGED = { ALWAYS = true, HPP_LT = true, HPP_GTE = true, MPP_LT = true, MP
                  RANDOM = true, PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, HP_MISSING = true, STATUS_FLAG = true,
                  IS_ECOSYSTEM = true, NOT_SC_AVAILABLE = true, HAS_MP = true, HAS_MP_MPP_LT = true, HAS_MP_MPP_GTE = true,
                  MOD_LT = true, ERASABLE = true, ENEMY_ECOSYSTEM = true, WAKE = true, OUT_OF_COMBAT = true,
-                 NOT_ENEMY_ECOSYSTEM = true }
+                 NOT_ENEMY_ECOSYSTEM = true, MAIN_JOB_IN = true, SUB_JOB_IN = true }
 
 -- set: a Rule Set (squad_rulesets.lua). Returns { { rule = n, cond = 'TIMER' }, ... } in rule order (empty: all judged)
 function P.unjudged(set, condList)
@@ -2067,7 +2077,7 @@ end
 -- (unified AI, roadmap M4; B10: a bot puller with a fishing rod stared at its monster, and none pulled with Provoke or a
 -- spell) a bot camp puller opens on its monster as a squad mate puller does (trust_controller.cpp campPullSpell /
 -- hasRangedWeapon / the opener): the opener you chose for it (SQUAD_PULLOPEN_<bot id>: 0 Auto, 1 Ranged, 2 Spell,
--- 3 Provoke; SQUAD_PULLSPELL_<bot id> = a spell), else a pull spell it can cast, else a shot from a real ranged weapon (a bow
+-- 3 Provoke, 4 Pet (2026-12-30, squad_pet_pull.lua); SQUAD_PULLSPELL_<bot id> = a spell), else a pull spell it can cast, else a shot from a real ranged weapon (a bow
 -- or gun with its ammo, or a throwing weapon), at most 3 shots at one monster. What it cannot do falls back to Auto.
 -- p is the pull's own state (bots.lua campPullTurn). True while it opened (or waits for its try) from where it stands;
 -- false: it walks in and swings, as before.
@@ -2163,6 +2173,17 @@ function P.pullOpen(bot, leader, mob, p)
     end
 
     local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. settingsId(bot, leader))
+    -- (2026-12-30, Discord squad-suggestions) 4 Pet: a Summoner, Beastmaster or Puppetmaster sends its pet and waits for the
+    -- monster to turn on it (squad_pet_pull.lua). nil: no pet opener for this pull (another job, no pet, it failed): as Auto
+    if choice == 4 then
+        local okP, held = pcall(function()
+            return require('modules/custom/lua/squad_pet_pull').open(bot, mob, p, away, t)
+        end)
+        if okP and held ~= nil then
+            return held
+        end
+    end
+
     local spell, shoot = pullSpell(bot, leader), canShoot(bot) and BotShoot ~= nil
     local useProvoke = choice == 3 and provokeReady(bot) and (p.provokes or 0) < 3 -- (refused each time: as Auto)
     local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3
@@ -2213,6 +2234,22 @@ function P.pullOpen(bot, leader, mob, p)
 
     p.tryAt = t + PULL_TRY_S
     return true
+end
+
+-- (2026-12-30) the Pet opener's two questions of bots.lua campPullTurn (squad_pet_pull.lua): is the monster on the puller's
+-- own pet (its pull, not somebody else's), and the pet is called back on the way home
+function P.petPullHolds(bot, mob, p)
+    local ok, mine = pcall(function()
+        return require('modules/custom/lua/squad_pet_pull').holds(bot, mob, p)
+    end)
+
+    return ok and mine == true
+end
+
+function P.petPullBack(bot, p, t)
+    pcall(function()
+        require('modules/custom/lua/squad_pet_pull').back(bot, p, t)
+    end)
 end
 
 -- for the tests

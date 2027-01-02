@@ -223,6 +223,39 @@ ayame.vars['[BotJob]LastAt'] = 0
 local okR, codeR = api.release(ayame, owner)
 check(okR and codeR == 'done' and ayame.main == WAR and ayame.sub == MNK and not api.isHeld(ayame), 'released: back on its own WAR/MNK')
 
+-- (2026-12-31) the plan in use is told what the player asked a bot for, and that he gave it back; not what the plan itself asks,
+-- and never a squadmate (its record is the home of its jobs)
+local asked = {}
+xi.alliance = { memberSettings = { botAsked = function(_, bot, main, sub) asked[#asked + 1] = string.format('%s %s/%s', bot:getName(), tostring(main), tostring(sub)) end } }
+ayame.vars['[BotJob]LastAt'] = 0
+api.request(owner, ayame, THF, WAR)
+check(#asked == 1 and asked[1] == string.format('Ayame %d/%d', THF, WAR), 'told: ' .. tostring(asked[1]))
+ayame.vars['[BotJob]LastAt'] = 0
+api.release(ayame, owner)
+check(#asked == 2 and asked[2] == 'Ayame nil/nil' and ayame.main == WAR, 'released: told too')
+ayame.vars['[BotJob]LastAt'] = 0
+ok, code = api.request(owner, ayame, THF, WAR, true)
+check(ok and code == 'done' and #asked == 2 and ayame.main == THF, 'the plan\'s own wish: done, not told again')
+ayame.vars['[BotJob]LastAt'] = 0
+api.release(ayame, owner)
+
+-- in the field, in the asker's party: his own wish sends it to town, the plan's waits for the next town
+local town, wayBack = api.canChangeHere, ayame.party
+api.canChangeHere = function() return false end
+ayame.party = { owner, ayame }
+ayame.setPos = function() ayame.trips = (ayame.trips or 0) + 1 end
+ayame.getNation = function() return 0 end
+ayame.vars['[BotJob]LastAt'] = 0
+ok, code = api.request(owner, ayame, THF, WAR, true)
+check(ok and code == 'queued' and ayame.trips == nil and api.pendingOf(ayame) ~= nil, 'the plan\'s wish in the field: it waits, no trip: ' .. tostring(code))
+api.cancel(ayame)
+check(asked[#asked] == 'Ayame nil/nil' and api.pendingOf(ayame) == nil, 'cancelled: the plan forgets it')
+ok, code = api.request(owner, ayame, THF, WAR)
+check(ok and code == 'trip' and ayame.trips == 1, 'the player\'s own wish: the trip, as before: ' .. tostring(code))
+api.cancel(ayame)
+api.canChangeHere, ayame.party = town, wayBack
+asked = {}
+
 -- ------------------------------------------------------------ 2. a squadmate on a body: the record changes, and stays
 ok, code = api.request(owner, grunug, WAR, MNK)
 check(ok and code == 'done', string.format('the squadmate agrees (%s)', tostring(code)))
@@ -259,6 +292,9 @@ check(api.isHeld(grunug) == false and grunug.vars['[BotJob]Holder'] == nil and g
     'an old hold on a squadmate is cleared, not restored')
 local _, relCode = api.release(grunug, owner)
 check(relCode == 'notheld' and grunug.main == MNK, 'release: nothing held, it stays MNK')
+
+check(#asked == 0, 'a squadmate: the plan notes nothing (its record keeps its jobs)')
+xi.alliance = nil
 
 -- ------------------------------------------------------------ 3. party chat: one answer, from job talk
 load('modules/custom/lua/bots_live_jobtalk.lua')

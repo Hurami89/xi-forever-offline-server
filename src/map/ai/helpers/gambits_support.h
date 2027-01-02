@@ -59,6 +59,7 @@ constexpr uint16_t TargetHealer         = 16; // XI: Forever Offline (2026-12-03
 constexpr uint16_t TargetPartyFallen    = 17; // XI: Forever Offline (2026-12-13): G_TARGET::PARTY_FALLEN
 constexpr uint16_t TargetMainTank       = 40; // XI: Forever Offline (alliances, 2026-12-13): G_TARGET::MAIN_TANK, OFF_TANK (40-49: alliances)
 constexpr uint16_t TargetOffTank        = 41;
+constexpr uint16_t TargetActiveTank     = 42; // XI: Forever Offline (2026-12-31): G_TARGET::ACTIVE_TANK
 
 constexpr uint16_t ConditionStatus     = 9;
 constexpr uint16_t ConditionStatusFlag = 11;
@@ -85,6 +86,7 @@ constexpr auto IsPartyTarget(const uint16_t target) -> bool
         case TargetHealer:
         case TargetMainTank:
         case TargetOffTank:
+        case TargetActiveTank:
             return true;
         default:
             return false;

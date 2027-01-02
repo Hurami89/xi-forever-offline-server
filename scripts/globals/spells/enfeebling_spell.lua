@@ -394,6 +394,16 @@ xi.spells.enfeebling.calculateDuration = function(caster, target, spellId, spell
 end
 
 -- Main function, called by spell scripts
+-- (XI: Forever Offline) what its magic accuracy is worked out with -> effect, stat, bonus | nil: not in this table
+xi.spells.enfeebling.getAccuracyData = function(spellId)
+    local row = pTable[spellId]
+    if row == nil then
+        return nil
+    end
+
+    return row[column.EFFECT_ID], row[column.STAT_USED], row[column.BONUS_MACC]
+end
+
 xi.spells.enfeebling.useEnfeeblingSpell = function(caster, target, spell)
     local spellId      = spell:getID()
     local spellElement = spell:getElement()

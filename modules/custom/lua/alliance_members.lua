@@ -1538,6 +1538,112 @@ S.askBotJob = function(player, rec, main, sub)
     return ok, not ok and type(lines) == 'table' and tostring(lines[1]) or nil
 end
 
+-- (2026-12-31, Discord JustiaTIA: "bots should remember the jobs they held when the alliance is formed again") the job the
+-- player asked a bot player for is kept in the plan in use, by its name: plan.botJobs[name] = { job, sub }. A bot goes back to
+-- its own jobs 30 min after it left the party (bot_job_request.lua) and the slot follows it (S.botJobFollow); this stays.
+-- main nil: the player gave the job back (!botjob <Name> release or cancel)
+S.MAX_BOT_JOBS = 30
+S.botAsked = function(player, bot, main, sub)
+    if not plans.on(player) or xi.alliance.record(player) == nil then
+        return
+    end
+
+    local plan = plans.working(player)
+    local name = lowerName(bot)
+    local kept = type(plan.botJobs) == 'table' and plan.botJobs or {}
+    local job = main ~= nil and plans.JOBS[main] or nil
+    if job == nil and kept[name] == nil then
+        return
+    end
+
+    if job ~= nil and kept[name] == nil then
+        local n, first = 0, nil
+        for other in pairs(kept) do
+            n = n + 1
+            -- (full: one that is not in the line-up any more gives up its place)
+            first = (plans.slotOf(plan, other) == nil and (first == nil or other < first)) and other or first
+        end
+
+        if n >= S.MAX_BOT_JOBS then
+            if first == nil then
+                return
+            end
+
+            kept[first] = nil
+        end
+    end
+
+    kept[name] = job ~= nil and { job = job, sub = sub ~= nil and sub ~= main and plans.JOBS[sub] or nil } or nil
+    plan.botJobs = next(kept) ~= nil and kept or nil
+    S.recalled[player:getID() .. ':' .. bot:getID()] = nil
+    plans.keepSoon(player)
+end
+
+-- the bot players that are with a player again and are not on the job his plan remembers: asked again, by !botjob's own rules
+-- (not in a fight, only where jobs can be changed; in the field it waits for the next town, it is never sent away). Every 20
+-- seconds (bot_job_request.lua sweep). Said once a stay on a job; a job it does not have any more is forgotten
+S.recalled = S.recalled or {} -- [player id:bot id] = the answer said last
+S.askBotsAgain = function()
+    local api = rawget(xi, 'botJob')
+    if type(api) ~= 'table' or type(api.request) ~= 'function' or type(api.parseJob) ~= 'function' then
+        return
+    end
+
+    local ids = {}
+    for id in pairs(xi.alliance.records or {}) do
+        ids[#ids + 1] = id
+    end
+
+    for _, id in ipairs(ids) do
+        local player = GetPlayerByID(id)
+        local plan = player ~= nil and plans.on(player) and plans.working(player) or nil
+        if type(plan) == 'table' and type(plan.botJobs) == 'table' then
+            local ok, all = pcall(xi.alliance.all, player)
+            for _, member in ipairs(ok and type(all) == 'table' and all or {}) do
+                local want = type(plan.botJobs) == 'table' and plan.botJobs[lowerName(member)] or nil -- (the last one may just have been forgotten)
+                local rec = want ~= nil and S.forEntity(player, member) or nil
+                if rec ~= nil and rec.kind == 'b' then
+                    plans.guard('a bot player\'s job of the plan', S.askBotAgain, player, plan, rec, want, api)
+                end
+            end
+        end
+    end
+end
+
+S.askBotAgain = function(player, plan, rec, want, api)
+    local key = player:getID() .. ':' .. rec.id
+    local main, sub = api.parseJob(want.job), want.sub ~= nil and api.parseJob(want.sub) or nil
+    local bot = rec.entity
+    if bot:getMainJob() == main and (sub == nil or bot:getSubJob() == sub) then
+        S.recalled[key] = nil
+        return
+    end
+
+    local holder = bot:getCharVar('[BotJob]Holder')
+    if
+        main == nil or
+        (holder ~= 0 and holder ~= player:getID()) or                -- (another player's wish)
+        (type(api.pendingOf) == 'function' and api.pendingOf(bot) ~= nil)  -- (on its way)
+    then
+        return
+    end
+
+    local ok, code, lines = api.request(player, bot, main, sub, true)
+    if not ok and (code == 'nojob' or code == 'nosub' or code == 'same') then
+        plan.botJobs[lowerName(bot)] = nil
+        plan.botJobs = next(plan.botJobs) ~= nil and plan.botJobs or nil
+        plans.keepSoon(player)
+    elseif not ok or code == 'soon' then
+        return -- (in a fight, a battlefield: again later)
+    end
+
+    if S.recalled[key] ~= code then
+        S.recalled[key] = code
+        plans.tell(player, string.format('[BotJob] Your plan has %s as %s%s. %s', rec.shown, want.job, want.sub ~= nil and '/' .. want.sub or '',
+            type(lines) == 'table' and tostring(lines[1] or '') or ''))
+    end
+end
+
 -- one field of one member, through the release's word. -> true, or false and why
 S.setField = function(player, rec, field, value, pairsDone)
     if rec.kind == 'y' and field ~= 'gambit' then

@@ -429,7 +429,9 @@ M.BOT_LISTENERS =
                 end
             end
 
-            accepted = pets.usePact(bot, aim, name, ruleIndex or 0)
+            -- (2026-12-30, Discord squad-suggestions) the rule's gear set: the engine holds its number in GAMBIT_GEAR_SET while it
+            -- asks (gambits_container.cpp GearSetScope); Pets.usePact puts the set on when the pact is really used
+            accepted = pets.usePact(bot, aim, name, ruleIndex or 0, bot:getLocalVar('GAMBIT_GEAR_SET'))
             -- A live physical weakness rule still wants its avatar while Rage is on recast.
             -- Let Auto see the request even when the pact cannot fire on this pass.
             if abilityId == S.WEAK_IDS.WEAK_PHYSICAL and prefs and prefs.choice == 0 and aim then
@@ -516,6 +518,14 @@ function M.settingsKey(leader, bot)
     -- rules go in again when one starts or ends
     for _, key in ipairs(type(xi.squad.settingNow) == 'function' and { 'pos', 'range', 'autoattack' } or {}) do
         parts[#parts + 1] = tostring(xi.squad.settingNow(leader, bot, key) or '-')
+    end
+
+    -- (2026-12-31) the plan's songs and rolls of its party, for a Bard or a Corsair (alliance_support.lua: its rules "Songs / Rolls
+    -- from the plan" are written out when they go in)
+    local ally = rawget(xi, 'alliance')
+    local support = type(ally) == 'table' and rawget(ally, 'support') or nil
+    if type(support) == 'table' and type(support.key) == 'function' then
+        parts[#parts + 1] = support.key(leader, bot)
     end
 
     if soloWhiteMage(bot, leader) then

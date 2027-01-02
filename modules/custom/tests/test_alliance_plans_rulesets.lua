@@ -420,4 +420,119 @@ end
 menuSaid = run('code end menulong')
 check(menuSaid:find(string.format('longer than %d characters', plans.MAX_CODE), 1, true) ~= nil, 'a code over the most characters: said')
 
+-- ---------------------------------------------------------------- (2026-12-31, review) the names of the player's own squad never leave with a plan
+-- A condition about a member named by name: about the rule's target and the rule switched off in the plan; a skillchain
+-- partner named by name: anyone. "You" stays in both. The player's own stored set is not changed. A plan that arrives with
+-- such a name (shared before this) is treated the same on the way in.
+do
+    SquadMemberSubjectEngine = function() return 1 end
+    SquadScPartnerEngine = function() return 1 end
+    local function namedRules()
+        return {
+            { id = 'r1', on = true, target = 'PARTY', conds = { { 'HPP_LT', 50 }, { 'MPP_LT', 35, of = 'NAME_KUPIPI' } }, action = { 'family', 'CURE' } },
+            { id = 'r2', on = true, target = 'PARTY', conds = { { 'HPP_LT', 40 }, { 'HPP_LT', 60, of = 'NAME_YOU' } }, action = { 'family', 'CURE' } },
+            { id = 'r3', on = true, target = 'PARTY', cond = { 'HPP_LT', 30 }, cond2 = { 'SC_PARTNER_READY', 'VOLKER' }, action = { 'family', 'CURE' } },
+            { id = 'r4', on = true, target = 'PARTY', cond = { 'HPP_LT', 20 }, cond2 = { 'SC_PARTNER_READY', 'YOU' }, action = { 'family', 'CURE' } },
+            { id = 'r5', on = true, target = 'PARTY', cond = { 'HPP_LT', 10 }, action = { 'family', 'CURE' } },
+        }
+    end
+
+    local namedSet = ownSet(4, 'WHM', 'Named', namedRules())
+    local stored = nil
+    for _, set in ipairs(raw.sets) do
+        stored = set.num == namedSet.num and set or stored
+    end
+
+    check(stored ~= nil and stored.rules[1].conds[2].of == 'NAME_KUPIPI' and stored.rules[3].cond2[2] == 'VOLKER', 'the set is saved with a named member and a named partner')
+    local ref = { num = namedSet.num, hash = R.idHash(namedSet.id), job = 'WHM', name = 'Named' }
+    local copy, named = plans.setCopy(player, ref)
+    local all = copy and table.concat(copy.rules, ';') or ''
+    check(copy ~= nil and named == true and #copy.rules == 5, 'the copy a plan carries: made, and it says a name was taken off')
+    check(all:find('KUPIPI', 1, true) == nil and all:find('VOLKER', 1, true) == nil, 'no member\'s name is in it: ' .. all)
+    check(copy.rules[1]:sub(1, 2) == '0,' and copy.rules[1]:find(',MPP_LT,35,', 1, true) ~= nil and copy.rules[1]:find('.N', 1, true) == nil,
+        'a rule about a named member: about its target, and switched off - ' .. tostring(copy.rules[1]))
+    check(copy.rules[2]:sub(1, 2) == '1,' and copy.rules[2]:find(',HPP_LT.N-YOU,60,', 1, true) ~= nil, '"you" stays, the rule stays on - ' .. tostring(copy.rules[2]))
+    check(copy.rules[3]:sub(1, 2) == '1,' and copy.rules[3]:find(',SC_PARTNER_READY,,', 1, true) ~= nil, 'a named skillchain partner: anyone, the rule stays on - ' .. tostring(copy.rules[3]))
+    check(copy.rules[4]:find(',SC_PARTNER_READY,YOU,', 1, true) ~= nil, 'the partner "you" stays - ' .. tostring(copy.rules[4]))
+    check(copy.rules[5] == G.encodeRule(stored.rules[5], 5), 'a rule without a name is carried as it is')
+    check(stored.rules[1].conds[2].of == 'NAME_KUPIPI' and stored.rules[1].on == true and stored.rules[3].cond2[2] == 'VOLKER' and stored.rules[3].on == true
+        and stored.rules[1].cond == nil, 'the player\'s own stored set is not changed by it')
+    local plainCopy, plainNamed = plans.setCopy(player, { num = whmSet.num, hash = R.idHash(whmSet.id), job = 'WHM', name = 'My WHM' })
+    check(plainCopy ~= nil and plainNamed == false, 'a set that names nobody: carried, nothing to say')
+    local same, changed = plans.withoutNames(stored.rules[5], R)
+    check(same == stored.rules[5] and changed == false, 'plans.withoutNames: a rule that names nobody is given back itself')
+    local off, wasNamed = plans.withoutNames(stored.rules[1], R)
+    local offProblems = R.setProblems({ format = R.SET_FORMAT, version = R.VERSION, id = 'x', name = 'X', job = 'WHM', num = 1, rules = { off, stored.rules[5] } })
+    check(off ~= stored.rules[1] and wasNamed == true and off.on == false and off.id == 'r1' and #offProblems == 0,
+        'and one that does comes back as a copy the server still takes - ' .. table.concat(offProblems, ' / '))
+
+    -- the plan's share: what the player is told, each line under 150 bytes; nothing of the names in the file or the code
+    local namedPlan = plans.empty()
+    namedPlan.slots[1][1] = { job = 'WHM', rs = ref }
+    plans.keep(player:getID(), 'named', namedPlan, true)
+    local said = run('export named')
+    local namedFile = T.disk[plans.SHARE_DIR .. '/named.plan.txt']
+    check(namedFile ~= nil and namedFile:find('KUPIPI', 1, true) == nil and namedFile:find('VOLKER', 1, true) == nil and namedFile:find('N-YOU', 1, true) ~= nil,
+        'the share file: no member\'s name, "you" is there - ' .. said:sub(1, 200))
+    check(said:find('Not carried (names of your members): in Named.', 1, true) ~= nil
+        and said:find('a rule about a named member is switched off; a named skillchain partner is anyone', 1, true) ~= nil, 'the player is told: ' .. said)
+    for _, line in ipairs(player.lines) do
+        check(#line < 150, #line .. ' bytes: ' .. line)
+    end
+
+    local namedShare = plans.toShare(plans.saved(plans.readStore(), player:getID(), 'named').plan, nil, function(r) return plans.setCopy(player, r) end)
+    local namedCode = assert(plans.encode(namedShare))
+    local namedBack = assert(plans.parse(namedCode))
+    check(#namedBack.rulesets == 1 and table.concat(namedBack.rulesets[1].rules, ';') == all, 'the share code carries the same rules')
+    said = run('export fight')
+    check(said:find('names of your members', 1, true) == nil, 'a plan whose sets name nobody: nothing said about names - ' .. said)
+
+    -- the way in, on another character: the copy is added without the names
+    local fifth = T.entity({ id = 8, name = 'Fifth', job = 'WHM', sub = 'BLM' })
+    A.ensure(fifth).out = {}
+    local fifthBefore = #raw.sets
+    fifth.lines = {}
+    plans.command(fifth, { 'import', 'named', 'as', 'named' })
+    local got = raw.sets[#raw.sets]
+    check(#raw.sets == fifthBefore + 1 and got.owner == 8 and got.name == 'Named', 'the plan is imported and its set added: ' .. table.concat(fifth.lines, ' / '))
+    check(R.condList(got.rules[1])[2].of == nil and got.rules[1].on == false and R.condList(got.rules[2])[2].of == 'NAME_YOU' and got.rules[2].on == true
+        and R.condList(got.rules[3])[2][2] == nil and R.condList(got.rules[4])[2][2] == 'YOU', 'as the plan carried it: no name, that rule off, "you" kept')
+    check(T.said(fifth, 'named members of another squad') == nil, 'a plan that came without names: nothing said about them')
+
+    -- a plan shared BEFORE this (the names still in its rules' text): taken off on the way in, and said
+    local older = plans.parse(namedFile)
+    local withNames = {}
+    for i, one in ipairs(namedRules()) do
+        withNames[i] = G.encodeRule(one, i)
+    end
+
+    check(table.concat(withNames, ';'):find('.N-KUPIPI', 1, true) ~= nil and table.concat(withNames, ';'):find('SC_PARTNER_READY,VOLKER', 1, true) ~= nil,
+        '(the text an older server put in a plan has both names)')
+    older.rulesets[1].rules = withNames
+    older.rulesets[1].name = 'Older'
+    T.disk[plans.SHARE_DIR .. '/older.plan.txt'] = plans.fileText(plans.toShare(older))
+    check(T.disk[plans.SHARE_DIR .. '/older.plan.txt']:find('KUPIPI', 1, true) ~= nil, '(and the file made from it carries them)')
+    local sixth = T.entity({ id = 9, name = 'Sixth', job = 'WHM', sub = 'BLM' })
+    A.ensure(sixth).out = {}
+    local sixthBefore = #raw.sets
+    sixth.lines = {}
+    plans.command(sixth, { 'import', 'older', 'as', 'older' })
+    got = raw.sets[#raw.sets]
+    check(#raw.sets == sixthBefore + 1 and got.owner == 9 and got.name == 'Older', 'a plan from before the fix is still imported: ' .. table.concat(sixth.lines, ' / '))
+    check(R.condList(got.rules[1])[2].of == nil and got.rules[1].on == false and R.condList(got.rules[1])[2][1] == 'MPP_LT',
+        'its rule about a named member: about the target, switched off')
+    check(R.condList(got.rules[3])[2][1] == 'SC_PARTNER_READY' and R.condList(got.rules[3])[2][2] == nil and got.rules[3].on == true, 'its named partner: anyone')
+    check(R.condList(got.rules[2])[2].of == 'NAME_YOU' and R.condList(got.rules[4])[2][2] == 'YOU' and got.rules[5].on == true, '"you" and the other rules as they were')
+    check(T.said(sixth, '1 of them named members of another squad: the names are off, a rule about one is off.') ~= nil, 'and said: ' .. table.concat(sixth.lines, ' / '))
+    for _, line in ipairs(sixth.lines) do
+        check(#line < 150, #line .. ' bytes: ' .. line)
+    end
+
+    -- imported again: the set he has now (without the names) is found, nothing is added twice
+    sixth.lines = {}
+    plans.command(sixth, { 'import', 'older', 'as', 'older2' })
+    check(#raw.sets == sixthBefore + 1 and T.said(sixth, '0 added to yours, 1 you had already') ~= nil, 'imported twice: the same set is used: ' .. table.concat(sixth.lines, ' / '))
+    SquadMemberSubjectEngine, SquadScPartnerEngine = nil, nil
+end
+
 T.done()

@@ -54,7 +54,7 @@ local TOPICS =
         '!squad camp off | pause | resume | status  |  !squad camp rest on | off',
         '!squad pull <slot> | me | <bot name>  |  !squad camp range <yalms>  |  !squad camp fight <5-20>',
         '!squad camp want <Monster_Name | any>  |  !squad camp levels <low> <high> | reset',
-        '!squad camp opener auto | ranged | spell | provoke [slot]  how the puller opens',
+        '!squad camp opener auto | ranged | spell | provoke | pet [slot]  how the puller opens',
     } },
     { 'chat', 'party chat orders (/p)', {
         '/p cure  |  /p cure me  |  /p cure ii Altair  |  /p Kasumi cure  |  /p all protect',

@@ -1,7 +1,7 @@
 -----------------------------------
 -- squad_gearsets.lua (2026-12-14, gear swaps stage 3): a player's named gear sets, per job.
 --
--- A set belongs to the player and a job, so every squad mate of that job shares the list. It has a number (1-16, its
+-- A set belongs to the player and a job, so every squad mate of that job shares the list. It has a number (1-32, its
 -- place in the list), a name and pieces { [equip slot] = item id }; a slot that is not named keeps what the mate wears
 -- ("no change"). Rule Sets point at a set by its NAME (the owner's decision), so a name is taken once per job, whatever
 -- its capitals.
@@ -14,12 +14,15 @@
 -----------------------------------
 local G = {}
 
-G.MAX = 16          -- sets per job
+G.MAX = 32          -- sets per job (2027-01-02, the owner: was 16)
 G.NAME_MAX = 16     -- letters in a name
 -- what a set may hold: weapons, an instrument or other ranged piece, armour, accessories. Not ammunition (slot 3): the
 -- rule "Ranged attack with <ammunition>" chooses that.
 G.SLOTS = { 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }
 G.WEAPON_SLOTS = { [0] = true, [1] = true, [2] = true }
+
+-- (2027-01-01) Slot 3 of a set may hold the number 65535 in the database: the box "Use the matching elemental staff" of
+-- 2026-12-31, gone since "When to wear" does the same with a row per element. It is no piece and is not read.
 
 local allowed = {}
 for _, slot in ipairs(G.SLOTS) do
@@ -121,6 +124,12 @@ function G.find(owner, job, name)
     end
 
     return nil
+end
+
+-- a set by its number: { no, name, items } | nil
+function G.byNo(owner, job, no)
+    local set = (load(owner, job) or {})[no]
+    return set and { no = no, name = set.name, items = set.items } or nil
 end
 
 -- a name as it is kept: letters, digits, spaces, - and . only (what a rule line carries to and from the Gambits editor,

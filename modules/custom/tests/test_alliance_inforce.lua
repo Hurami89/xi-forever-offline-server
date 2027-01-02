@@ -827,6 +827,53 @@ fresh.name = 'fresh'
 plans.use(you, fresh, 'plan new')
 check(held(m.Oriel) == '--' and A.tacticsOf(m.Oriel).t == nil and select(1, plans.chips(you, A.record(you), (plans.members(you)))) == 0,
     '3: New: the tactics of the plan before are off and out of the chips')
+
+-- (2026-12-31, the owner; review of part 4, finding 1) General made by itself, some seconds after the first order of a session
+-- (plans.ensure from the keep timer: plans.use(player, plan, 'plan general')): the order by hand given before it stays
+do
+    -- no saved General: it is made from what the player has
+    start(true)
+    check(say('hold') and say('mira holdhate 80') and held(m.Oriel) == 'mg' and A.call(m.Mira, 'holdhate') == 80 + 256 * 60 and
+        orders():find('all|hold', 1, true) ~= nil and orders():find('mira|holdhate', 1, true) ~= nil, 'by itself: two orders by hand, no plan named yet')
+    local general = plans.clean(A.plan(you), true)
+    general.name, general.general = 'General', true
+    plans.use(you, general, 'plan general')
+    check(A.plan(you).name == 'General' and held(m.Oriel) == 'mg' and held(m.Koten) == 'mg' and A.call(m.Mira, 'holdhate') == 80 + 256 * 60 and
+        m.Mira:getLocalVar('ALLY_HOLD_HATE') == 80 + 256 * 60, 'by itself, General made from the current state: "hold" and "holdhate 80" are still in force')
+    check(orders():find('all|hold', 1, true) ~= nil and orders():find('mira|holdhate', 1, true) ~= nil, 'and they are still orders by hand (the In force chips): ' .. orders())
+    check(say('hold off') and held(m.Oriel) == '--' and say('mira holdhate off') and A.call(m.Mira, 'holdhate') == nil, 'and end as any order by hand')
+
+    -- a saved General: its Defaults apply, the order given just before still wins for its kind and its members
+    start(true)
+    say('pt2 hold magic')
+    say('mira holdhate 70')
+    local saved = plans.clean({ defaultCalls = { 'follow', 'join me', 'holdhate 90', 'mb thunder', 'pt3 hold melee' } }, true)
+    saved.name, saved.general = 'General', true
+    plans.use(you, saved, 'plan general')
+    check(held(m.Koten) == '-g' and A.call(m.Mira, 'holdhate') == 70 + 256 * 50, 'a saved General: the orders given just before it still hold ("pt2 hold magic", "mira holdhate 70")')
+    check(A.call(m.Oriel, 'holdhate') == 90 + 256 * 70 and A.call(m.Wabu, 'mb') == xi.element.THUNDER and held(m.Sten) == 'm-' and C.joinOf(m.Oriel) == 'me',
+        'and its Defaults apply to everything else (holdhate 90 for the others, mb thunder, pt3 hold melee, join me)')
+    check(orders():find('pt2|hold', 1, true) ~= nil and orders():find('mira|holdhate', 1, true) ~= nil, 'both are still orders by hand: ' .. orders())
+    -- an order given after it, for comparison: the same standing
+    check(say('wabu holdhate 60') and A.call(m.Wabu, 'holdhate') == 60 + 256 * 40 and A.call(m.Mira, 'holdhate') == 70 + 256 * 50, 'an order given after General behaves the same')
+
+    -- a member that comes out afterwards gets the Defaults, as before (no order names it)
+    local c = A.record(you)
+    check(c.defaultsFor ~= nil and c.defaultsFor[m.Mira.id] == true and c.defaultsFor[m.Koten.id] == true, 'everyone out has the Defaults marked as applied (one that comes out later gets them then)')
+
+    -- what the player asks for still ends the orders by hand: a plan loaded, "reset all"
+    local other = plans.clean({ defaultCalls = { 'follow', 'join defend' } }, true)
+    other.name = 'other2'
+    plans.use(you, other, 'plan load')
+    check(orders() == '' and held(m.Koten) == '--' and A.call(m.Mira, 'holdhate') == nil and A.call(m.Wabu, 'holdhate') == nil, 'Load still ends every order by hand')
+    say('hold')
+    say('mira holdhate 80')
+    check(say('reset all') and orders() == '' and held(m.Oriel) == '--' and A.call(m.Mira, 'holdhate') == nil, '"reset all" still ends every order by hand')
+    say('hold')
+    C.applyDefaults(you, nil, 'log in', true)
+    check(orders() == '' and held(m.Oriel) == '--', 'and so does the plan back at the log in')
+end
+
 plans.keepWorking = keepWorking
 
 -- 8: the orders list says which entries without values take " off" (and nothing offered is refused)

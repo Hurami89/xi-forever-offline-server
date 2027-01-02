@@ -100,7 +100,9 @@ do
     local WHM, BLM = 3, 4
     local p = player({ SQUAD_AUTOATK_7 = 2, SQUAD_RESTFIGHT_7 = 20, SQUAD_RANGE_7 = 3, SQUAD_POS_7 = 1 })
     check(J.swapJobSettings(p, 7, WHM, BLM) == false, 'a job never used: nothing loaded')
-    check(p.vars.SQUAD_AUTOATK_7 == 2 and p.vars.SQUAD_RESTFIGHT_7 == 20, '... and the mate keeps what it had')
+    -- (2026-12-30, the owner: a job never used starts on the default; it kept what the mate had before.
+    -- test_squad_suggestions_1230.lua has the rest)
+    check(p.vars.SQUAD_AUTOATK_7 == 0 and p.vars.SQUAD_RESTFIGHT_7 == 0, '... and it starts on the default')
     p.vars.SQUAD_AUTOATK_7, p.vars.SQUAD_RESTFIGHT_7 = 1, 0 -- (the BLM's own choices: attacks on, no rest)
     check(J.swapJobSettings(p, 7, BLM, WHM) == true, 'back to WHM: its saved values are loaded')
     check(p.vars.SQUAD_AUTOATK_7 == 2 and p.vars.SQUAD_RESTFIGHT_7 == 20, 'WHM: Attack off and Rest 20 again')
@@ -179,7 +181,7 @@ do
     local a = assert(S:find('S.CAMP_REST_KEEP_MPP = 25', 1, true))
     local b = assert(S:find('\nend\n', S:find('function S.campRestMpLow', a, true), true))
     local avatar, between, byRules = true, 0, false
-    local Sx = { getSettings = function() return { between = between } end }
+    local Sx = { settingsNow = function() return { between = between } end }
     assert(load('local S, currentAvatar, petByRules = ...\n' .. S:sub(a, b + 4), '=campRestMpLow'))(Sx,
         function() return avatar end, function() return byRules end)
     local function smn(mp) return { getMaxMP = function() return 190 end, getMP = function() return mp end, getLocalVar = function() return 1 end } end

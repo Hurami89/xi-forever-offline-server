@@ -46,7 +46,7 @@ local function note() return (line('squadpanel:gste|') or ''):match('|([^|]*)$')
 
 check('ready with the map server\'s functions', U.ready() == true)
 run()
-check('no sets: the end line only, with the most, the lock and the job', #LINES == 1 and LINES[1] == 'squadpanel:gste|2|0|16|0|WHM|-', LINES[1])
+check('no sets: the end line only, with the most, the lock and the job', #LINES == 1 and LINES[1] == 'squadpanel:gste|2|0|32|0|WHM|-', LINES[1])
 
 run('new', 'Cure')
 check('new: an empty set, listed', line('squadpanel:gst|2|1|Cure|') == 'squadpanel:gst|2|1|Cure|' and line('squadpanel:gsf|2|1|0|0|-') ~= nil and note() == '-')
@@ -116,21 +116,12 @@ run('save', rno, pieces({ { 5, 0 } }))
 check('"No change" on a slot takes the piece out of the set', G.find(player, WHM, 'Refresh').items[5] == nil and line('squadpanel:gsv|2|s|32|0|0|0') ~= nil, line('squadpanel:gsv|'))
 run('delete', rno)
 -- rename, copy, delete
-local renamedJobs = {}
-xi.v2.gearswap.changed = function(_, _, runs, names)
-    if names then
-        for _, job in ipairs({ WHM, 7 }) do
-            if not runs or runs(31, job) then
-                renamedJobs[job] = names.new
-            end
-        end
-    end
-end
+local toldBodies = 0
+xi.v2.gearswap.changed = function() toldBodies = toldBodies + 1 end
 run('rename', '1', 'Big', 'Cure')
-check('only active mates of the renamed job follow', renamedJobs[WHM] == 'Big Cure' and not renamedJobs[7])
 xi.v2.gearswap.changed = nil
-check('rename: the set, and the Rule Sets of the job follow', G.find(player, WHM, 'Big Cure') ~= nil and G.find(player, WHM, 'Cure') == nil
-    and RENAMED and RENAMED[1] == WHM and RENAMED[2] == 'Cure' and RENAMED[3] == 'Big Cure')
+check('rename: the set has its new name; the list holds its number, so no mate and no Rule Set has to change', G.find(player, WHM, 'Big Cure') ~= nil
+    and G.find(player, WHM, 'Cure') == nil and toldBodies == 0 and RENAMED == nil)
 RENAMED = nil
 run('rename', '1', 'MP', 'recovery')
 check('rename to a name that is taken: said, nothing renamed', note():find('already', 1, true) ~= nil and RENAMED == nil and G.find(player, WHM, 'Big Cure') ~= nil, note())
@@ -143,9 +134,9 @@ check('delete what is not there: said', note() == 'There is no such gear set.')
 
 -- lock, try
 run('lock', 'on')
-check('Lock weapons on: the mate\'s own setting, shown in the end line', VARS['SQUAD_GSLOCK_31'] == 1 and line('squadpanel:gste|2|3|16|1|WHM|-') ~= nil, line('squadpanel:gste|'))
+check('Lock weapons on: the mate\'s own setting, shown in the end line', VARS['SQUAD_GSLOCK_31'] == 1 and line('squadpanel:gste|2|3|32|1|WHM|-') ~= nil, line('squadpanel:gste|'))
 run('lock', 'off')
-check('and off', VARS['SQUAD_GSLOCK_31'] == 0 and line('squadpanel:gste|2|3|16|0|WHM|-') ~= nil)
+check('and off', VARS['SQUAD_GSLOCK_31'] == 0 and line('squadpanel:gste|2|3|32|0|WHM|-') ~= nil)
 run('try', '1')
 check('Try on: the body wears it for a few seconds', TRIED and TRIED[1] == BODY and TRIED[2] == 'Big Cure' and TRIED[3] == U.TRY_SECONDS and note():find('wears "Big Cure"', 1, true) ~= nil, note())
 deps.mateBody = function() return nil end
@@ -213,7 +204,11 @@ do
     check('all: a number is no name (it means another set in every job)', #W == 0)
     wear(false, { mate }, 'Nothing')
     check('a name that is not there', #W == 0 and said() == 'No gear set "Nothing": Alla (WHM)', said())
-    wear(true, squad)
+    LINES, W = {}, {}
+U.wear(player, squad, true, { 'wearp', 'Healer', 'only' }, deps)
+check('(2027-01-02) wearp: the same, its words as lines for the menu', #W > 0 and #LINES > 0 and LINES[1]:find('squadpanel:gswt|Wearing "Healer only"', 1, true) == 1, LINES[1])
+U.command(player, mate, { 'wearp', 'off' }, deps, squad)
+wear(true, squad)
     check('no name: how to use it', #W == 0 and said():find('Use: !squad gearset', 1, true) ~= nil)
     wear(false, { squad[4] }, 'off')
     check('one that is at home', said() == 'Doris is not out.', said())

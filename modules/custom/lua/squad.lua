@@ -554,6 +554,7 @@ local function usage(player)
     say(player, '!squad cipher [mate] [name | off]   - a mate looks like a story character; !squad give <Cipher> unlocks a look (it is used up)')
     say(player, '!squad gear <slot>   (gear is saved per job; equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back)')
     say(player, '!squad gearset <slot | all> wear <name>   - put on the saved gear set of that name (each mate its own job\'s)   |   !squad gearset <slot | all> wear off')
+    say(player, '!squad gearwhen <slot> show   - when the mates of that job wear which gear set   |   add <when> <precast set or -> <midcast set or ->')
     say(player, '!squad rename <slot> <name>   |   !squad delete <slot>')
     say(player, '!squad call [slot or all]   |   !squad dismiss [slot]   |   !squad food   (what they have eaten)')
     say(player, '!squad ls   |   !squad ls <slot | all> on | off   - put squad mates on your linkshell: they talk there, out with you or not')
@@ -2253,6 +2254,13 @@ end
 -- SQUAD_PULLOPEN_<mate id>: 0 Auto (a pull spell, else a shot), 1 Ranged, 2 Spell, 3 Provoke. What the mate cannot do falls
 -- back to Auto (trust_controller.cpp). squadpanel:pullopen|<the current puller's choice, 0 when you or a bot pull>
 SQUAD_CAMPX.OPENERS = { auto = 0, ranged = 1, spell = 2, provoke = 3 }
+-- (2026-12-30, Discord squad-suggestions, mark devlin) 4 Pet: a Summoner, Beastmaster or Puppetmaster puller sends its pet,
+-- waits for the monster to turn on it and brings both home (squad_pet_pull.lua; a puller that is a character). Any other
+-- puller opens as on Auto with it. squadpanel:pullpet|<1 = the menu offers Pet for the current puller>
+SQUAD_CAMPX.OPENERS.pet = 4
+pcall(function()
+    SQUAD_CAMPX.petPull = require('modules/custom/lua/squad_pet_pull')
+end)
 -- (unified AI, B10) the id the camp's puller keeps its opener under: the mate (its mate id), else a bot puller, else 0.
 -- (2026-12-12, Discord blitz: the opener of a New puller did nothing) a bot puller by the id bots_party.lua P.pullOpen reads
 -- SQUAD_PULLOPEN_ / SQUAD_PULLSPELL_ with (xi.v2.member.settingsId): its card for a mate out as a character, its
@@ -2276,7 +2284,7 @@ function SQUAD_CAMPX.pullerId(c, player)
     return id
 end
 
-SQUAD_CAMPX.OPENER_NAMES = { [0] = 'Auto', [1] = 'Ranged', [2] = 'Spell', [3] = 'Provoke' }
+SQUAD_CAMPX.OPENER_NAMES = { [0] = 'Auto', [1] = 'Ranged', [2] = 'Spell', [3] = 'Provoke', [4] = 'Pet' }
 function SQUAD_CAMPX.openerLine(player)
     local c = camps[player:getID()]
     local who = SQUAD_CAMPX.pullerId(c, player) -- (a mate puller, or a bot puller: unified AI, B10)
@@ -2515,7 +2523,9 @@ end
 -- say the Ready HP / Opener spell lines (all when force, else only what changed)
 function SQUAD_CAMPX.pushReadySpell(player, force)
     SQUAD_CAMPX.lastExtra = SQUAD_CAMPX.lastExtra or {}
-    for _, extra in ipairs({ SQUAD_CAMPX.readyLine(player), SQUAD_CAMPX.othersMpLine(player), SQUAD_CAMPX.pullSpellLine(player) }) do
+    -- (2026-12-30) and whether the Opener list offers Pet for the current puller (squad_pet_pull.lua M.line)
+    for _, extra in ipairs({ SQUAD_CAMPX.readyLine(player), SQUAD_CAMPX.othersMpLine(player), SQUAD_CAMPX.pullSpellLine(player),
+        SQUAD_CAMPX.petPull ~= nil and SQUAD_CAMPX.petPull.line(player, camps[player:getID()]) or nil }) do
         local key = player:getID() .. extra:match('^squadpanel:(%a+)')
         if force or SQUAD_CAMPX.lastExtra[key] ~= extra then
             SQUAD_CAMPX.lastExtra[key] = extra
@@ -9377,6 +9387,30 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if #jobWords > 0 then
             say(player, string.format('squadpanel:cap4|%s', table.concat(jobWords, ',')))
         end
+        -- (2026-12-30, squad-suggestions) a cap4 line of its own: dodge1 (!squad dodge, the order "dodgespells"), allydispel1 (the
+        -- Dispellers turn order), allyhathate1 (the order "holdhate"); then dodge|<1/0>, the player's switch (squad_dodge.lua)
+        pcall(function()
+            local dodge = require('modules/custom/lua/squad_dodge')
+            say(player, dodge.capLine())
+            say(player, dodge.panelLine(player))
+        end)
+
+        -- (2026-12-30, Discord squad-suggestions) pullpet = the opener Pet (!squad camp opener pet) and the pullpet| line
+        -- (servermenu 1.95). A cap4 line of its own, as the job words above: the cap line is full
+        if SQUAD_CAMPX.petPull ~= nil then
+            say(player, 'squadpanel:cap4|pullpet')
+        end
+
+        -- (2026-12-31, Discord blitz) allysupport1 = Plan > Support: the plan's tank healing, songs and rolls (alliance_support.lua)
+        if type(rawget(xi, 'alliance')) == 'table' and type(rawget(xi.alliance, 'support')) == 'table' then
+            say(player, 'squadpanel:cap4|allysupport1')
+        end
+
+        -- (2027-01-01) gearwhen1 = !squad gearwhen and the gw| / gwe| lines: the list "When to wear" (squad_gearwhen_ui.lua).
+        -- Only with the map server that keeps it
+        if xi.squad.gearSave ~= nil and rawget(_G, 'GetSquadGearWhen') ~= nil then
+            say(player, 'squadpanel:cap4|gearwhen1')
+        end
         pcall(function()
             require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
         end)
@@ -9402,6 +9436,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'squadpanel:campwant|' .. (c.want or '-'))
             -- (2026-12-16, servermenu: pull priority) campprio|<priority 1/0>|<page 1/0>; the picks' order is campwant's
             pcall(function() say(player, require('modules/custom/lua/squad_camp_prio').panelLine(player)) end)
+            -- (2026-12-30, the owner) campface|<1/0>: the camp's tank turns the monster away from the party (squad_camp_face.lua)
+            pcall(function() say(player, require('modules/custom/lua/squad_camp_face').panelLine(player)) end)
             for _, k in ipairs(xi.squad.campKinds(player, c)) do
                 say(player, string.format('squadpanel:campmob|%s|%d|%d|%d|%d', k.name, k.lo, k.hi, k.count, k.fits and 1 or 0))
             end
@@ -9570,6 +9606,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 needed = ok and (tonumber(value) or 0) or 0
             end
             say(player, string.format('squadsheet:exp|%s|%d|%d|%d', jobNames[mate.mjob] or '???', ownLevel, tonumber(mainInfo.exp) or 0, needed))
+            -- (2026-12-30, Discord Jaymz) a New mate at the level cap: its limit points and merit points as well
+            -- (squad_recruit_merits.lua M.sheetLine: squadsheet:lp|...; nothing for a Classic mate, an older menu skips it)
+            if needed == 0 and ownLevel >= MAX_LEVEL and (live == nil or liveBody) then
+                pcall(function()
+                    local line = xi.recruits.merits.sheetLine(player, mate, live)
+                    if line ~= nil then
+                        say(player, line)
+                    end
+                end)
+            end
         end
 
         if live ~= nil then
@@ -9925,6 +9971,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         elseif what == 'priority' or what == 'page' then
             -- (2026-12-16, Discord blitz, Takabe) !squad camp priority on|off, !squad camp page on|off (squad_camp_prio.lua)
             require('modules/custom/lua/squad_camp_prio').command(player, what, arg2, say)
+        elseif what == 'face' then
+            -- (2026-12-30, the owner) !squad camp face on|off: the tank stands on the far side of the monster (squad_camp_face.lua)
+            require('modules/custom/lua/squad_camp_face').command(player, arg2, say)
         elseif what == 'range' then
             local n = tonumber(arg2 or '')
             if n and n >= CAMP_RANGE_LIMITS[1] and n <= CAMP_RANGE_LIMITS[2] then
@@ -9997,7 +10046,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             if who == -1 then
                 SQUAD_CAMPX.push(player, true)
             elseif who == 0 then
-                say(player, 'Choose a mate as the puller first (!squad camp puller <slot>), or name one: !squad camp opener <auto|ranged|spell|provoke> <slot>.')
+                say(player, 'Choose a mate as the puller first (!squad camp puller <slot>), or name one: !squad camp opener <auto|ranged|spell|provoke|pet> <slot>.')
+            elseif pick == 4 and not (SQUAD_CAMPX.petPull ~= nil and SQUAD_CAMPX.petPull.petJob(SQUAD_CAMPX.petPull.jobOf(player, who))) then
+                -- (2026-12-30) Pet is for a main job with a pet; nothing is kept for another job
+                say(player, 'Only a Summoner, Beastmaster or Puppetmaster can open with its pet. Nothing changed.')
             elseif pick ~= nil then
                 player:setCharVar('SQUAD_PULLOPEN_' .. who, pick)
                 for _, trust in ipairs(squadTrusts(player)) do
@@ -10006,11 +10058,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     end
                 end
 
+                -- (2026-12-31, review) Pet is for a puller that is out as a character (a New squadmate, an invited bot): a
+                -- Classic squadmate pulls in the map server, which opens as on Auto with it. Said plainly, not promised.
                 say(player, string.format('The puller opens with: %s%s.', SQUAD_CAMPX.OPENER_NAMES[pick],
-                    pick == 0 and ' (a pull spell, else a shot)' or ' (when it cannot, it opens as on Auto)'))
+                    pick == 0 and ' (a pull spell, else a shot)'
+                    or pick == 4 and (SQUAD_CAMPX.petPull.character(player, who, mateBody(player, who))
+                        and ' (it sends its pet and brings the monster home; without a pet, as on Auto)'
+                        or ' (only when it is out as a New squadmate; a Classic squadmate opens as on Auto)')
+                    or ' (when it cannot, it opens as on Auto)'))
                 SQUAD_CAMPX.push(player, true)
             else
-                say(player, string.format('The puller opens with: %s. Change: !squad camp opener <auto|ranged|spell|provoke> [mate slot].',
+                say(player, string.format('The puller opens with: %s. Change: !squad camp opener <auto|ranged|spell|provoke|pet> [mate slot].',
                     SQUAD_CAMPX.OPENER_NAMES[player:getCharVar('SQUAD_PULLOPEN_' .. who)] or 'Auto'))
             end
         elseif what == 'links' then
@@ -10318,6 +10376,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         say(player, string.format('%s pulls. Monsters %s within %d yalms of camp, one at a time when everyone is ready.',
             mate.name, squadCampWindowText(player), campRange(player)))
         SQUAD_CAMPX.push(player, true)
+        return
+    end
+
+    if action == 'dodge' then
+        -- (2026-12-30, the owner) !squad dodge on|off: everyone, the tank too, runs from a monster's wide area spell (squad_dodge.lua)
+        require('modules/custom/lua/squad_dodge').command(player, arg1, say)
         return
     end
 
@@ -11125,7 +11189,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-12-29) !squad gearset all wear <name | off>: every mate that is out wears its job's gear set of that name
     if action == 'gearset' and string.lower(arg1 or '') == 'all' then
         require('modules/custom/lua/squad_gearset_ui').wear(player, squad, true,
-            string.lower(arg2 or '') == 'wear' and { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 } or {}, xi.squad.gearSave)
+            (string.lower(arg2 or '') == 'wear' or string.lower(arg2 or '') == 'wearp') and { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 } or {}, xi.squad.gearSave)
         return
     end
 
@@ -11590,6 +11654,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (squad_gearset_ui.lua; servermenu 1.81, capability gearsets1)
         require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave, squad)
         return
+    elseif action == 'gearwhen' then
+        -- (2027-01-01) "When to wear": which gear sets the mates of this job wear, and when (squad_gearwhen_ui.lua)
+        require('modules/custom/lua/squad_gearwhen_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7 }, xi.squad.gearSave, squad)
+        return
     elseif action == 'gear' then
         local worn = mate.equip[mate.mjob] or {}
         say(player, string.format('%s - %s gear:', mate.name, jobNames[mate.mjob]))
@@ -11639,6 +11707,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_CIPHER_' .. mate.id, 0) -- (2026-12-03) its Cipher look (squad_ciphers.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').clearJobSettings(player, mate.id) end) -- (2026-11-29) per job
         pcall(function() require('modules/custom/lua/squad_presets').forget(player, mate.id) end) -- (2026-12-13) its place in your presets
+        pcall(function() require('modules/custom/lua/squad_gearwhen').moveMate(player, mate.id, nil) end) -- (2027-01-02) its own rows in When to wear
         squadBlueSetPut(player, mate.id, nil)
         -- (2026-12-16, plans) its rows in the plans go with it
         if xi.squad.plansOn(player) and rawget(xi, 'alliance') and xi.alliance.memberSettings and xi.alliance.memberSettings.mateRenamed then
@@ -11696,6 +11765,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (squad_jobs.lua J.roleKeptHint; nothing is changed by it)
         -- (2026-11-29) Role, mode, party role, range and position are kept per main job: the new job's saved ones are loaded
         -- (squad_jobs.lua J.swapJobSettings); a job without saved ones keeps the mate's, and the hint says so
+        -- (2026-12-30) also the food and its mode; a job never used keeps only the Role and the party role, the rest
+        -- (Range, Attack, Position, Rest, food) starts on its default
         local okKept, kept = pcall(function()
             local Jobs = require('modules/custom/lua/squad_jobs')
             if Jobs.swapJobSettings and Jobs.swapJobSettings(player, mate.id, mate.mjob, job) then
@@ -13251,6 +13322,15 @@ local function ruleAction(spec, early)
         end
 
         return { ai.r.MA, ai.s.EN_MOB_WEAKNESS, 0 }
+    elseif kind == 'threnweak' then
+        -- (2026-12-30, Discord) the Threnody of the element the enemy resists least, else the next weakest the Bard can sing
+        -- (the engine's THRENODY_MOB_WEAKNESS)
+        if ai.s.THRENODY_MOB_WEAKNESS == nil or type(rawget(_G, 'SquadThrenodyEngine')) ~= 'function' then
+            print('[squad] threnweak needs the updated map server - rule skipped')
+            return nil
+        end
+
+        return { ai.r.MA, ai.s.THRENODY_MOB_WEAKNESS, 0 }
     elseif kind == 'item' then
         -- (2026-12-03, squad bags step 5, D14) "Use item" on the mate itself: the engine asks squad_item_rule.lua
         local okU, itemRule = pcall(require, 'modules/custom/lua/squad_item_rule')
@@ -13313,7 +13393,7 @@ SQUAD_TWO_HOURS = { MIGHTY_STRIKES = true, HUNDRED_FISTS = true, BENEDICTION = t
 local function applyRules(mob, rules, isSub)
     local okEx, expander = pcall(require, 'modules/custom/lua/squad_rulesets')
     if okEx and type(expander) == 'table' and type(expander.expandRules) == 'function' then
-        rules = expander.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+        rules = expander.expandRules(rules, mob) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
     end
 
     for _, rule in ipairs(rules) do
@@ -13348,6 +13428,15 @@ local function applyRules(mob, rules, isSub)
                             if not (okRs and Rs.subjectReady and Rs.subjectReady()) then
                                 print('[squad] a condition about SELF or ENEMY needs the updated map server - rule skipped')
                                 broken = true
+                            elseif type(Rs.memberOf) == 'function' and Rs.memberOf(of) ~= nil then
+                                -- (2026-12-31) a named member of the squad: who it is goes as the condition's third number
+                                -- (the player, or the name's hash). Without the map server that reads it the rule is left out
+                                if not Rs.memberSubjectReady() or Rs.memberArg(of) == nil then
+                                    print('[squad] a condition about a named member needs the updated map server - rule skipped')
+                                    broken = true
+                                else
+                                    c = { Rs.subjectId(c[1], of), c[2], Rs.memberArg(of) }
+                                end
                             else
                                 c = { Rs.subjectId(c[1], of), c[2] }
                             end
@@ -13413,7 +13502,8 @@ local function applyRules(mob, rules, isSub)
                 local condition = nil
                 if not broken then
                     -- (an "or" group always goes in a list: addGambit reads a bare one as no condition at all)
-                    condition = (#parts == 1 and parts[1].logic == nil) and parts[1] or parts
+                    -- (2026-12-31) so does a condition with a third number (a named member): a bare one is read only with two
+                    condition = (#parts == 1 and parts[1].logic == nil and parts[1][3] == nil) and parts[1] or parts
                 end
 
                 -- (Gambits 0.3.3, Bard role targeting) include / exclude roles ride in the target argument's high byte
@@ -13431,11 +13521,6 @@ local function applyRules(mob, rules, isSub)
 
                 if target ~= nil then
                     local id = addGambit(mob, target, condition, ruleAction(rule.action, rule.early == true), rule.retry)
-                    -- (2026-12-14, gear swaps stage 3) gs = the gear set a squad mate's body wears for this rule's action
-                    -- (2026-12-15) gss = the set for the start of a cast or a shot only (Fast Cast, Snapshot), over gs
-                    if (rule.gs ~= nil or rule.gss ~= nil) and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
-                        pcall(xi.v2.gearswap.rule, mob, id, rule.gs, rule.gss)
-                    end
                     if xi.squad.ruleNotes ~= nil and okRs then
                         xi.squad.ruleNotes.add(mob, rule, id, condOf, Rs.rowOf)
                     end
@@ -13596,10 +13681,19 @@ local function squadSpawn(mob)
             m:setLocalVar('SQUAD_ITEM_USED', 0)
         end
     end)
-    -- (2026-12-14, gear swaps stage 3) a squad mate's body: the gear sets its Rule Set names for Fighting, Idle and Resting
-    -- (set.gear; none for a Stock set), and its rules' own sets are counted afresh (modules/custom/v2/gearswap.lua)
+    -- (2026-12-14, gear swaps) a squad mate's body begins its gear anew (modules/custom/v2/gearswap.lua). (2027-01-02) what it
+    -- wears comes from Squads > Gear > When to wear; gear an older Rule Set still names is not worn, its player is told once
     if rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
-        pcall(xi.v2.gearswap.rules, mob, customSet ~= nil and customSet.gear or nil)
+        pcall(xi.v2.gearswap.rules, mob, customSet)
+    end
+
+    -- (2026-12-30, Discord squad-suggestions) the Summoner settings its Rule Set carries (set.smn: Default avatar, Normal
+    -- attacks, Between pulls, each optional; none for a Stock set): they win over the mate's own while it runs the set
+    -- (squad_summoner.lua S.putSet; read by its plan and by bots_pets.lua Pets.smnPrefs)
+    if mob:getMainJob() == xi.job.SMN then
+        pcall(function()
+            require('modules/custom/lua/squad_summoner').putSet(mob, customSet ~= nil and customSet.smn or nil)
+        end)
     end
 
     if customSet ~= nil then

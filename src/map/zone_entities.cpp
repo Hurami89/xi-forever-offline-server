@@ -747,12 +747,12 @@ void CZoneEntities::AssignDynamicTargIDandLongID(CBaseEntity* PEntity)
     }
 }
 
-void CZoneEntities::EraseStaleDynamicTargIDs()
+void CZoneEntities::EraseStaleDynamicTargIDs(const timer::duration minAge)
 {
     for (auto it = m_dynamicTargIdsToDelete.begin(); it != m_dynamicTargIdsToDelete.end();)
     {
         // Erase dynamic targid if it's stale enough
-        if ((timer::now() - it->second) > 60s)
+        if ((timer::now() - it->second) >= minAge)
         {
             m_dynamicTargIds.erase(it->first);
             it = m_dynamicTargIdsToDelete.erase(it);

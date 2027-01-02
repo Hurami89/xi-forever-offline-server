@@ -1274,6 +1274,144 @@ do
     war.target, c.nextPull = nil, 0
     check(turn(p, war, st) and st.pull.mob == pullable:getID(), 'eligible again without waiting for despawn')
 end
+
+section('2026-12-30: the Pet opener (Discord squad-suggestions, mark devlin: !squad camp opener pet)')
+do
+    local BST = 9
+    -- the real opener of bots_party.lua (P.pullOpen, P.petPullHolds, P.petPullBack) and squad_pet_pull.lua behind the real pull
+    -- part of bots.lua
+    local PP = {}
+    do
+        local h = assert(io.open(LUA_DIR .. '/bots_party.lua', 'rb'))
+        local text = h:read('*a'):gsub('\r\n', '\n')
+        h:close()
+        local a = assert(text:find('local PULL_SONGS', 1, true))
+        local b = assert(text:find('-- for the tests', a, true))
+        assert((loadstring or load)('local P, canCast, settingsId, abilityRecast = ...\n' .. text:sub(a, b - 1), '=bots_party.lua opener'))(PP,
+            function() return false end, function(bot, leader) return xi.v2.member.settingsId(bot, leader) end, function() return 5 end)
+    end
+    local campOfPet, _, petTurn = assert((loadstring or load)('local TALK, partyPlay = ...\nlocal function chat(_, _, t) TALK[#TALK + 1] = t end\n' ..
+        part('local CAMP_FIGHT = 20', '-- what to fight at camp') .. part('local function campTarget(', '-- its own spot around the camp') ..
+        part('-- the bot puller, once a second', '\nlocal think\n'):gsub('^', function() return src:find('local function campPullOver', 1, true)
+            and part('local function campPullOver', '-- the bot puller, once a second') or '' end, 1) ..
+        '\nreturn campOf, campTarget, campPullTurn', '=bots.lua camp, pet opener'))(TALK, PP)
+    local function go(p, bot, st)
+        return petTurn(bot, st, p, campOfPet(p))
+    end
+
+    -- a Beastmaster puller (card 7) with its pet out; ORDERS: what it told the pet
+    local ORDERS, BODIES = {}, {}
+    local wasById = rawget(_G, 'GetPlayerByID')
+    GetPlayerByID = function(id) return BODIES[id] end
+    local function puller(job, withPet)
+        local bot, whm = character(WARP, 'Bst', job), character(WHMB, 'Whm', WHM)
+        ORDERS = {}
+        function bot:getPet() return rawget(self, 'pet') end
+        function bot:petAttack(m) ORDERS[#ORDERS + 1] = 'attack'; if rawget(self, 'pet') and self.obeys ~= false then self.pet.target = m end end
+        function bot:petRetreat() ORDERS[#ORDERS + 1] = 'retreat'; if rawget(self, 'pet') then self.pet.target = nil end end
+        function bot:canSee() return true end
+        function bot:lookAt() end
+        function bot:getCurrentAction() return 0 end
+        if withPet then
+            local pet = {}
+            function pet:getID() return 900 end
+            function pet:getTarget() return rawget(self, 'target') end
+            function pet:getMaster() return bot end
+            bot.pet = pet
+        end
+
+        local p, c = world({ bot, whm }, WARP)
+        W.squad[1].mjob = job
+        p.vars.SQUAD_PULLOPEN_7 = 4
+        BODIES = { [WARP] = bot, [WHMB] = whm }
+        return p, c, bot, {}
+    end
+
+    local p, c, bst, st = puller(BST, true)
+    DID = {}
+    check(go(p, bst, st) and st.pull ~= nil and st.pull.phase == 'go', 'it goes out for the monster the camp chose')
+    check(go(p, bst, st) and did('BotFollow') and #ORDERS == 0, '30 yalms away: it walks, the pet is not sent yet')
+    bst.x, DID = 13, {}
+    check(go(p, bst, st) and ORDERS[1] == 'attack' and bst.pet.target == pullable and st.pull.petSent ~= nil, '17 yalms away, in sight: it sends its pet')
+    check(not did('BotFollow') and not did('BotAttack ') and not did('BotShoot'), '... and stands: no shot, no swing, no step closer')
+    check(go(p, bst, st) and #ORDERS == 1 and st.pull.phase == 'go', 'it waits where it is while the pet is on its way')
+    pullable.target, DID = bst.pet, {}
+    check(go(p, bst, st) and st.pull ~= nil and st.pull.phase == 'back', 'the monster turns on the pet: the pull is its own, and it turns for home')
+    check(ORDERS[2] == 'retreat' and did('BotMoveTo') and not did('BotAttackOff'), '... the pet is called back and it runs to camp on that same turn')
+    check(go(p, bst, st) and #ORDERS == 2, 'the pet follows: it is not called again while it does not fight')
+    bst.pet.target = pullable
+    st.pull.petBackAt = 0
+    check(go(p, bst, st) and ORDERS[3] == 'retreat', 'a pet that turned round on the way is called back again')
+    bst.x, pullable.x = 3, 5
+    check(not go(p, bst, st) and st.pull == nil and c.state == 'fighting', 'home with the monster after the pet: the camp fights it')
+    check(p.lv.SQUAD_CAMP_FOCUS == 99, '... and it is the camp\'s monster')
+
+    -- the pet does not bring it: as on Auto, and the pull goes on
+    p, c, bst, st = puller(BST, true)
+    go(p, bst, st)
+    bst.x, bst.obeys = 13, false
+    check(go(p, bst, st) and st.pull.petSent == nil and st.pull.petTries == 1, 'an order the game does not take: it tries again')
+    go(p, bst, st)
+    check(go(p, bst, st) and st.pull ~= nil and st.pull.petFail == true, 'three such orders: no pet opener for this pull any more')
+    check(go(p, bst, st) and st.pull ~= nil and #ORDERS == 3, '... it opens as on Auto from then on, the pull is not dropped')
+
+    p, c, bst, st = puller(BST, true)
+    go(p, bst, st)
+    bst.x = 13
+    go(p, bst, st)
+    st.pull.petSent = os.time() - 20
+    check(go(p, bst, st) and st.pull.petFail == true and ORDERS[#ORDERS] == 'retreat', 'the pet has not brought it in 15 s: called back, as on Auto')
+    -- (review, 2026-12-31) the monster turns on the pet all the same, in that very moment: still this pull, not a rival's
+    check(st.pull.petWas == true and st.pull.petSent == nil, 'the pull remembers that a pet was sent')
+    pullable.target = bst.pet
+    check(go(p, bst, st) and st.pull ~= nil and st.pull.phase == 'back', 'the monster is on the pet after the opener gave up: the pull goes home with it, it is not dropped')
+    pullable.target = nil
+
+    p, c, bst, st = puller(BST, false)
+    go(p, bst, st)
+    bst.x = 13
+    check(go(p, bst, st) and st.pull.petFail == true and #ORDERS == 0, 'no pet out and none to be had: as on Auto')
+
+    p, c, bst, st = puller(1, true) -- (a Warrior with the choice left on Pet)
+    go(p, bst, st)
+    bst.x = 13
+    check(go(p, bst, st) and #ORDERS == 0 and st.pull.petSent == nil, 'a job without a pet: as on Auto, nothing is sent')
+
+    -- somebody else's claim is still somebody else's
+    p, c, bst, st = puller(BST, true)
+    go(p, bst, st)
+    bst.x = 13
+    go(p, bst, st)
+    pullable.target = character(INVITED, 'Other', 1)
+    check(not go(p, bst, st) and st.pull == nil, 'the monster on somebody else: the pull is over, as before')
+    pullable.target = nil
+
+    -- the command and the menu's lines
+    p, c, bst, st = puller(BST, true)
+    p.vars.SQUAD_PULLOPEN_7 = 0
+    local said = run(p, 'camp', 'opener', 'pet')
+    check(p.vars.SQUAD_PULLOPEN_7 == 4 and has(said, 'opens with: Pet'), '!squad camp opener pet for a Beastmaster: kept (' .. said .. ')')
+    check(SQUAD_CAMPX.openerLine(p) == 'squadpanel:pullopen|4', 'the menu shows it')
+    check(SQUAD_CAMPX.petPull.line(p, c) == 'squadpanel:pullpet|1', 'and is told to offer Pet for this puller')
+    check(has(said, 'it sends its pet and brings the monster home') and not has(said, 'Classic'), 'a puller that is out as a character: the answer says what it does')
+    -- (review, 2026-12-31) a mate that is not out as a character (a Classic squadmate, or one that is not called): said plainly
+    W.squad[3].mjob = BST
+    said = run(p, 'camp', 'opener', 'pet', '3')
+    check(p.vars.SQUAD_PULLOPEN_9 == 4 and has(said, 'The puller opens with: Pet (only when it is out as a New squadmate; a Classic squadmate opens as on Auto).'),
+        'for a Beastmaster that is not out as a character: kept, and the answer does not promise a pet pull (' .. said .. ')')
+    local answer = said:match('(The puller opens with: Pet[^\n]*)') or ''
+    check(#answer > 0 and #answer < 150, 'the line fits a chat line: ' .. #answer .. ' bytes')
+    said = run(p, 'camp', 'opener', 'ranged', '3')
+    check(has(said, 'opens with: Ranged (when it cannot, it opens as on Auto)'), 'the other openers answer as before')
+    p, c, bst, st = puller(1, false)
+    p.vars.SQUAD_PULLOPEN_7 = 1
+    said = run(p, 'camp', 'opener', 'pet')
+    check(p.vars.SQUAD_PULLOPEN_7 == 1 and has(said, 'Only a Summoner, Beastmaster or Puppetmaster'), 'for a Warrior: refused, its choice stays (' .. said .. ')')
+    check(SQUAD_CAMPX.petPull.line(p, c) == 'squadpanel:pullpet|0', 'the menu does not offer Pet for it')
+    check(SQUAD_CAMPX.OPENERS.auto == 0 and SQUAD_CAMPX.OPENERS.ranged == 1 and SQUAD_CAMPX.OPENERS.spell == 2 and SQUAD_CAMPX.OPENERS.provoke == 3,
+        'Auto, Ranged, Spell and Provoke keep their numbers')
+    GetPlayerByID = wasById
+end
 end
 
 io.write(string.format('\npassed %d, failed %d\n', passed, failed))

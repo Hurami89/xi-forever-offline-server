@@ -115,7 +115,7 @@ public:
 
     auto GetNewCharTargID() -> uint16;
     void AssignDynamicTargIDandLongID(CBaseEntity* PEntity);
-    void EraseStaleDynamicTargIDs();
+    void EraseStaleDynamicTargIDs(timer::duration minAge = std::chrono::seconds(60));
     auto GetUsedDynamicTargIDsCount() const -> std::size_t;
 
 private:

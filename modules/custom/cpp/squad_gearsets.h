@@ -20,6 +20,11 @@
 //     DeleteSquadGearSet(charid, job, set_no) -> bool
 //     SquadGearSetEngine() -> 1     marker: this map server keeps gear sets
 //
+// (2027-01-01) "When to wear", the list of a player and job that says when which set is worn:
+//   squad_gear_when      (charid, job, row_no) -> row       a short text, modules/custom/lua/squad_gearwhen.lua reads it
+//     GetSquadGearWhen(charid, job) -> { [row_no] = text } | nil      nil when the table could not be read
+//     SaveSquadGearWhen(charid, job, { text, ... }) -> bool           the whole list at once, in one transaction
+//
 // The checks (the name, the number, what may be in a set) are Lua's: modules/custom/lua/squad_gearsets.lua.
 // Included by squad_body.cpp, whose module makes the tables at start and registers the functions (no init.txt line of
 // its own: DEV's init.txt is the launcher's). custom/sql/squad_gear_sets.sql makes the same tables for a new world.
@@ -66,7 +71,15 @@ inline auto makeTables() -> bool
                                         "  PRIMARY KEY (`charid`, `job`, `set_no`, `slot`, `prio`)"
                                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci") != nullptr;
 
-    return sets && items;
+    const bool when = db::preparedStmt("CREATE TABLE IF NOT EXISTS `squad_gear_when` ("
+                                       "  `charid` int(10) unsigned NOT NULL,"
+                                       "  `job`    tinyint(3) unsigned NOT NULL,"
+                                       "  `row_no` tinyint(3) unsigned NOT NULL,"
+                                       "  `row`    varchar(120) NOT NULL DEFAULT '',"
+                                       "  PRIMARY KEY (`charid`, `job`, `row_no`)"
+                                       ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci") != nullptr;
+
+    return sets && items && when;
 }
 
 inline auto getSets(uint32 charId, uint32 job) -> sol::object
@@ -160,6 +173,56 @@ inline auto deleteSet(uint32 charId, uint32 job, uint32 setNo) -> bool
         });
 }
 
+inline auto getWhen(uint32 charId, uint32 job) -> sol::object
+{
+    const auto rows = db::preparedStmt("SELECT row_no, `row` AS row_text FROM squad_gear_when WHERE charid = ? AND job = ?", charId, job);
+    if (!rows)
+    {
+        ShowError("[squad_gearsets] the table squad_gear_when could not be read");
+        return sol::make_object(::lua, sol::lua_nil);
+    }
+
+    auto result = ::lua.create_table();
+    while (rows->next())
+    {
+        result[rows->get<uint32>("row_no")] = rows->get<std::string>("row_text");
+    }
+
+    return sol::make_object(::lua, result);
+}
+
+inline auto saveWhen(uint32 charId, uint32 job, const sol::table& rows) -> bool
+{
+    if (charId == 0 || job == 0 || job > 255 || rows.size() > 255)
+    {
+        return false;
+    }
+
+    return db::transaction(
+        [&]()
+        {
+            if (!db::preparedStmt("DELETE FROM squad_gear_when WHERE charid = ? AND job = ?", charId, job))
+            {
+                throw std::runtime_error("squad_gear_when: the old rows could not be removed");
+            }
+
+            for (std::size_t i = 1; i <= rows.size(); ++i)
+            {
+                const sol::optional<std::string> text = rows.get<sol::optional<std::string>>(i);
+                if (!text || text->size() > 120)
+                {
+                    throw std::runtime_error("squad_gear_when: a row is no short text");
+                }
+
+                if (!db::preparedStmt("INSERT INTO squad_gear_when (charid, job, row_no, `row`) VALUES (?, ?, ?, ?)",
+                                      charId, job, static_cast<uint32>(i), *text))
+                {
+                    throw std::runtime_error("squad_gear_when: a row could not be written");
+                }
+            }
+        });
+}
+
 // SetGambitGearSet(entity, gambit id, n) -> bool
 //     The rule with that id (what addGambit answered) wears gear set number n for its action (Gambit_t::gear_set;
 //     0 = none). The numbers are Lua's: modules/custom/v2/gearswap.lua S.rule.
@@ -202,6 +265,8 @@ inline void registerFunctions()
     ::lua.set_function("GetSquadGearSets", getSets);
     ::lua.set_function("SaveSquadGearSet", saveSet);
     ::lua.set_function("DeleteSquadGearSet", deleteSet);
+    ::lua.set_function("GetSquadGearWhen", getWhen);
+    ::lua.set_function("SaveSquadGearWhen", saveWhen);
     ::lua.set_function("SquadGearSetEngine", []() -> int32 { return 1; });
 }
 

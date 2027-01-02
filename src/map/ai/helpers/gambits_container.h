@@ -85,6 +85,9 @@ enum class G_TARGET : uint16
     // AddGambit reads the bits above it as role filters.
     MAIN_TANK = 40,
     OFF_TANK  = 41,
+    // XI: Forever Offline (2026-12-31, Discord blitz): the tank the monster is really on, as modules/custom/lua/alliance_support.lua
+    // told this member (its local var ALLY_HEAL_TANK); when it was told nobody, as MAIN_TANK
+    ACTIVE_TANK = 42,
 };
 
 enum class G_LOGIC : uint16
@@ -258,6 +261,10 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (2026-12-16, Discord mark devlin: "a condition to delay the weapon skill until SATA is ready") the
     // opposite of JA_ON_COOLDOWN: that ability's recast is not running (the same check, IsAbilityOnRecast); condition_arg = its id
     JA_READY = 91,
+    // XI: Forever Offline (2026-12-31, Discord blitz: "lowest HP among the NIN and DRK tanks") the subject's main / support job is
+    // one of these; condition_arg = a bit per job (1 << job id). Players and squad mates only: false for a monster or a pet.
+    MAIN_JOB_IN = 92,
+    SUB_JOB_IN  = 93,
     // XI: Forever Offline (alliances). Conditions 150 to 179 are reserved for the alliance work; upstream keeps counting up
     // from 91. The numbers travel only inside the server (Lua ai.c -> addGambit); Rule Sets, share codes and the editor
     // protocol carry the names.
@@ -297,6 +304,12 @@ enum class G_CONDITION : uint16
     // MAIN_TANK means fights this member's enemy (as for ENEMY_FAMILY), or the member is the main tank itself. The Stock
     // Alliance sets' Provoke, Flash and Shield Bash rows carry it. False with no enemy.
     MAIN_TANK_NOT_ON = 162,
+    // XI: Forever Offline (2026-12-31, Discord blitz; alliance_support.lua V.publish) what the plan in use says about healing the
+    // active tank, for this healer (its local vars ALLY_HEAL_HPP and ALLY_HEAL_REGEN):
+    //   PLAN_HP_LT  the target's HP percent is below the plan's number; below condition_arg when the plan has none (0)
+    //   PLAN_REGEN  the plan's row for that tank says Regen
+    PLAN_HP_LT = 163,
+    PLAN_REGEN = 164,
     // XI: Forever Offline (2026-12-27, the optional jobs; from 180: clear of the alliance block and of upstream's own count)
     // The subject's pet (a Geomancer's luopan) stands farther than N yalms from the enemy the subject fights; false without
     // a pet or an enemy. The subject has no rune against the element its enemy last cast; false until it has cast one.
@@ -351,6 +364,9 @@ enum class G_SELECT : uint16
     RANDOM_ANIMATION    = 19,
     BEST_AOE_WEAKNESS   = 20, // XI: Forever Offline (2026-11-29): the best -ga nuke of the enemy's weakest element (BestAoeAgainstWeakness)
     SQUAD_PICK          = 21, // XI: Forever Offline (2026-12-09): Lua picks the spell when the rule fires (SquadPickSpell; squad_smart.lua)
+    // XI: Forever Offline (2026-12-30): the Threnody of the element the enemy resists least, else the next weakest the Bard can
+    // sing (ThrenodyForWeakness, squad_threnody_pick.h)
+    THRENODY_MOB_WEAKNESS = 22,
 };
 
 enum class G_TP_TRIGGER : uint16
@@ -372,6 +388,9 @@ struct Predicate_t
 {
     G_CONDITION condition{};
     uint32      condition_arg;
+    // XI: Forever Offline (2026-12-31) the named member a condition is about (squad_cond_subject.h Subject::Member): 1 = the
+    // player, else the hash of the member's name; 0 for every other condition. It comes as the condition's third number.
+    uint32      subject_arg = 0;
 
     Predicate_t()
     : condition_arg(0)
@@ -381,6 +400,13 @@ struct Predicate_t
     Predicate_t(G_CONDITION _condition, uint32 _condition_arg)
     : condition(_condition)
     , condition_arg(_condition_arg)
+    {
+    }
+
+    Predicate_t(G_CONDITION _condition, uint32 _condition_arg, uint32 _subject_arg)
+    : condition(_condition)
+    , condition_arg(_condition_arg)
+    , subject_arg(_subject_arg)
     {
     }
 
@@ -621,6 +647,12 @@ public:
     {
         return m_Host->Master();
     }
+    // XI: Forever Offline (2026-12-31, review) the player a rule means by "you"; nullptr while a character's player is not
+    // found (gambits_host.h You)
+    auto You() const -> CCharEntity*
+    {
+        return m_Host->You();
+    }
     // XI: Forever Offline (2026-12-09, Discord Jaymz): the owner's side is in a fight: the owner, the player, a party member
     // or one of the player's mates is engaged (OUT_OF_COMBAT / ALSO_OUT_OF_COMBAT read it; before, only owner and player)
     auto PartyFighting() const -> bool;
@@ -688,6 +720,11 @@ private:
 
     auto ReadAlly() const -> AllyState;
     auto HoldGates() const -> uint32; // (the gates that count against the monster it fights)
+    // (2026-12-30) the plan row "Hold at hate" (squad_alliance.h HateHeld): what it read last, for which monster, and when
+    auto                      HateHoldNow(const CBattleEntity* PTarget, uint32 holdHate) const -> bool;
+    mutable bool              m_hateHeld{ false };
+    mutable uint32            m_hateHeldMob{ 0 };
+    mutable timer::time_point m_hateHeldAt{};
     // the party walks: the owner's own party (a trust's: its master's, as before), its whole alliance, the members a rule's
     // scope means now, and the number (1-3) of a party of the alliance
     void ForOwnParty(const std::function<void(CBattleEntity*)>& fn) const;
@@ -705,7 +742,13 @@ private:
     auto WeaponSkillHeld(const CWeaponSkill* PWeaponSkill, CBattleEntity* target) -> bool;
     auto CanReachMember(const CSpell* PSpell, const CBattleEntity* target) const -> bool;
     auto SpellBlocked(const Gambit_t& gambit, CSpell* PSpell, CBattleEntity* target, const AllyState& ally) -> std::optional<note::Reason>;
-    auto AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally) const -> bool; // an area sleep on an add
+    auto AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, bool swaps) const -> bool; // an area sleep on an add
+    // (2026-12-31) its area would reach a fight / how many awake adds nobody fights it covers / how far it spreads (swaps: the
+    // gear set of this action may bring another instrument) / the adds in the order an area sleep takes them
+    auto AreaSleepHitsFight(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, float radius) const -> bool;
+    auto AreaSleepCovers(CSpell* PSpell, CBattleEntity* target, float radius) -> uint32;
+    auto AreaSleepRadius(CSpell* PSpell, bool swaps) const -> float;
+    void OrderForAreaSleep(std::vector<CBattleEntity*>& adds, CSpell* PSpell, const AllyState& ally, bool swaps);
     auto KeepAsleepAdd(float reach, const AllyState& ally) -> std::vector<CBattleEntity*>;                   // "keep asleep <t>": that add, or none
     auto MainTankPlace() const -> uint32; // the lowest ALLY_TANK alive in the alliance, 0 = none
     // whom the target MAIN_TANK means, and those members in the whole alliance (the condition HATE_LT_TANK)
@@ -718,8 +761,8 @@ private:
     auto              MyTurn(const Gambit_t& gambit, CBattleEntity* target, timer::time_point tick) -> bool;
     void              ClaimTurn(const Gambit_t& gambit, CBattleEntity* target);
     // (the event another member was left the turn for, and since when: one for each kind of turn, squad::alliance::Turn)
-    std::array<uint32, 6>            m_turnWaitFor{};
-    std::array<timer::time_point, 6> m_turnWaitSince{};
+    std::array<uint32, 7>            m_turnWaitFor{};   // (one per squad::alliance::Turn; 2026-12-30: Dispel)
+    std::array<timer::time_point, 7> m_turnWaitSince{};
     void AfterSleepOnAdd(const Gambit_t& gambit, CBattleEntity* PAdd, int64_t now); // a sleep row cast on an add: marks, the report
     auto SomebodyFights(const CBattleEntity* PMob, bool othersOnly = false) const -> bool; // a member of the alliance is on this monster now
     bool m_holdPaused{ false }; // (the normal attacks are off for a hold; what they were before)
@@ -763,7 +806,7 @@ private:
     auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
     auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
-    auto PotentialCloserReady(const CBattleEntity* target, uint32 opener) const -> bool;       // opener: the weapon skill a rule names, 0 = the opening pick
+    auto PotentialCloserReady(const CBattleEntity* target, uint32 opener, uint32 partner = 0) const -> bool; // opener: the weapon skill a rule names, 0 = the opening pick; (2026-12-30) partner: the one member the rule names (squad_enemy_name.h IsPartner), 0 = anyone
     auto ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, uint32 only) const -> bool; // only: 0 = any
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     auto ReachesWithWeaponSkill(const CBattleEntity* target, uint32 only = 0) const -> bool; // only: 0 = any

@@ -33,6 +33,21 @@ enum class Subject : uint16_t
     // (Gambits-only plan, phase 2c) the mate's own pet (jug pet, wyvern, avatar, automaton): "Its pet: HP below 50% -> Reward".
     // No pet out: the condition is false. An older xi_map treats 4 as unknown: the condition is false.
     Pet = 4,
+    // (2026-12-30, Discord Yurial: "Healer's MP below 35%") a party role: the condition holds when ANY living member of the
+    // mate's own party with that role meets it, the mate itself included; nobody with the role: false. The roles are the role
+    // targets' (squad_party_role.h: a !squad partyrole setting, else the main job). The action still goes on the rule's own
+    // target. An older xi_map treats 5 and up as unknown: the condition is false.
+    RoleTank   = 5,
+    RoleHealer = 6,
+    RoleMelee  = 7,
+    RoleMage   = 8,
+    RoleRanged = 9,
+    // (2026-12-31, the owner: "Kupipi: MP below 35% -> Convert") one named member of the squad: the player ("you") or a member
+    // by name. Which one travels beside the condition as its third number (Predicate_t::subject_arg: 1 = the player, else the
+    // hash of the member's plain name, squad_enemy_name.h IsNamedMember). The condition is read on that member; nobody of
+    // that name in the alliance, or the member dead or in another zone: false (never somebody else). The action still goes
+    // on the rule's own target. An older xi_map treats 10 as unknown: the condition is false.
+    Member = 10,
 };
 
 inline constexpr uint16_t SubjectStep = 0x1000; // condition id + subject * SubjectStep
@@ -46,13 +61,34 @@ constexpr auto BaseOf(uint16_t raw) -> uint16_t
 constexpr auto SubjectOf(uint16_t raw) -> Subject
 {
     const auto s = static_cast<uint16_t>(raw / SubjectStep);
-    return s == 1 ? Subject::Self : (s == 2 ? Subject::Enemy : (s == 3 ? Subject::EnemyTarget : (s == 4 ? Subject::Pet : Subject::Target)));
+    return s <= static_cast<uint16_t>(Subject::Member) ? static_cast<Subject>(s) : Subject::Target;
 }
 
-// true for a subject bit pattern this engine does not know (5 and up): such a condition is false
+// true for a subject bit pattern this engine does not know (11 and up): such a condition is false
 constexpr auto UnknownSubject(uint16_t raw) -> bool
 {
-    return raw / SubjectStep > 4;
+    return raw / SubjectStep > static_cast<uint16_t>(Subject::Member);
+}
+
+// (2026-12-30) the party role bit of a role subject (squad_party_role.h: 1 Tank, 2 Melee, 4 Mage, 8 Ranged, 16 Healer); 0 for
+// any other subject
+constexpr auto RoleBitOf(Subject subject) -> uint8_t
+{
+    switch (subject)
+    {
+        case Subject::RoleTank:
+            return 1;
+        case Subject::RoleHealer:
+            return 16;
+        case Subject::RoleMelee:
+            return 2;
+        case Subject::RoleMage:
+            return 4;
+        case Subject::RoleRanged:
+            return 8;
+        default:
+            return 0;
+    }
 }
 
 constexpr auto Encode(uint16_t base, Subject subject) -> uint16_t

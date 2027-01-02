@@ -871,6 +871,43 @@ M.panel = function(player, id, e, bot)
     player:printToPlayer(string.format('squadpanel:recmend|%d|%d', id, n))
 end
 
+-- (2026-12-30, Discord Jaymz: "limit points on the mates' EXP row") the Profile's line for a New mate (a character) at the
+-- level cap, sent by !squad sheet after its exp line (squad.lua; servermenu 1.95 draws it in place of "max level"):
+--   squadsheet:lp|<limit points>|<limit points for one merit point>|<merit points>|<the most>|<mode: 1 limit points, 0 exp, -1 not known>
+-- live: its character while it is out (read from it); away, what its sheet last knew. nil for a Classic mate, a map server
+-- without BotLimitPoints, or a mate never seen: the menu keeps its "max level" row then. An older menu skips the line.
+M.LIMIT_PER_MERIT = 10000 -- (merit.cpp MAX_LIMIT_POINTS)
+
+M.sheetLine = function(player, mate, live)
+    local s = nil
+    if live ~= nil then
+        if type(BotLimitPoints) ~= 'function' then
+            return nil
+        end
+
+        local id = live:getID()
+        s = { limit = tonumber(BotLimitPoints(id)) or -1, points = tonumber(live:getMeritCount()) or 0, most = mostPoints(live), mode = -1 }
+        if type(BotMeritMode) == 'function' then
+            s.mode = BotMeritMode(id) and 1 or 0
+        end
+    elseif type(R.of) == 'function' and type(R.mateOf) == 'function' then
+        load()
+        for _, id in ipairs(R.of(player:getID()) or {}) do
+            if R.mateOf(id) == mate.id then
+                s = sheets[id]
+                break
+            end
+        end
+    end
+
+    if s == nil or (tonumber(s.limit) or -1) < 0 then
+        return nil
+    end
+
+    return string.format('squadsheet:lp|%d|%d|%d|%d|%d', s.limit, M.LIMIT_PER_MERIT, tonumber(s.points) or 0, tonumber(s.most) or 0,
+        tonumber(s.mode) or -1)
+end
+
 -- !recruit merits <Name> [group] | !recruit merit <Name> <merit> [down] [n]   (words: after the action)
 M.command = function(player, action, words)
     load()

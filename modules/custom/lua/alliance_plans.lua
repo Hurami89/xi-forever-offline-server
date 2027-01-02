@@ -76,6 +76,8 @@
 --   tactics      { [name] = { about, on = { calls }, pin = true | nil } }                                     (pin: S4)
 --   camp         the camp's pulling settings, as the char vars hold them (plans.CAMP_VARS: range, fight, avoidlinks, lo,
 --                hi, from, rest, wait, pullat, healermp, othersmp, readyhp) and want (the kinds to pull, comma list)
+--   support      { heal = { row }, music = { [party] = { song1-4, roll1-4 } } }: healing the tank, songs and rolls (alliance_support.lua)
+--   botJobs      { [name] = { job, sub } }: the jobs the player asked bot players for, asked again when they are back (own plans only)
 --   rulesets     the Rule Sets a share carries (a share only); rsOn   as version 1
 -- A version 1 plan (saved before 2026-12-16) reads as it is, with gambits made from rs; the old '#working' entry (a whole plan)
 -- becomes the plan it was loaded as when it is the same, else General (or a plan of its own when there is a General).
@@ -148,9 +150,9 @@ plans.TACTIC_CALLS = 8    -- calls in a tactic's list
 plans.DEFAULT_CALLS = 30  -- rows of a plan's Defaults: the twelve rows of plans.BASE, ten of the player's own, and room for the rows a plan of before needs
 plans.CALL_TEXT    = 100  -- characters of one call in such a list (a party chat line, without "/p ")
 
-plans.ROLE_ORDER = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr' }
+plans.ROLE_ORDER = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'pullers', 'raisers', '2hr', 'dispellers' } -- (2026-12-30: dispellers)
 -- (fix 6) the roles shown (the plan view, the plan check, the panel): the pullers role is kept and loaded, nothing acts on it
-plans.SHOWN_ROLES = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'raisers', '2hr' }
+plans.SHOWN_ROLES = { 'tanks', 'healers', 'melee', 'mages', 'ranged', 'stunners', 'sleepers', 'kiters', 'raisers', '2hr', 'dispellers' }
 plans.JOBS       =
 {
     'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR',
@@ -1885,8 +1887,27 @@ plans.clean = function(raw, keepMore)
         plan.camprow = raw.camprow
     end
 
+    -- (2026-12-31) what it says about healing the tank and the parties' songs and rolls; it names nobody, so a share has it too
+    local support = rawget(xi.alliance, 'support')
+    support = type(support) == 'table' and type(support.clean) == 'function' and support or nil
+    plan.support = support ~= nil and support.clean(raw.support) or nil
     plan.macros = lineList(raw.macros, plans.MAX_LIST, 120, false)
     plan.cautions = lineList(raw.cautions, plans.MAX_LIST, 40, true)
+
+    -- (2026-12-31) the jobs the player asked bot players for, by name (alliance_members.lua S.botAsked). Own plans only: a share
+    -- names nobody
+    local botJobs, noted = {}, 0
+    for name, one in pairs(keepMore and type(raw.botJobs) == 'table' and raw.botJobs or {}) do
+        local who = plans.who(name)
+        local job = type(one) == 'table' and type(one.job) == 'string' and string.upper(one.job) or nil
+        local sub = type(one) == 'table' and type(one.sub) == 'string' and string.upper(one.sub) or nil
+        if who and string.sub(who, 1, 1) ~= '#' and jobIndex[job] and noted < 30 then
+            noted = noted + 1
+            botJobs[who] = { job = job, sub = jobIndex[sub] and sub ~= job and sub or nil }
+        end
+    end
+
+    plan.botJobs = noted > 0 and botJobs or nil
 
     if keepMore then
         local budget = { left = 300 }
@@ -1894,7 +1915,8 @@ plans.clean = function(raw, keepMore)
             -- (a name or a cleanse order that was not taken above is not one: it is not kept as something unknown; nor is
             -- careful, the setting removed 2026-12-14: a plan saved before still carries it, and it is dropped here)
             local known = type(key) ~= 'string' or plan[key] ~= nil or key == 'name' or key == 'cleanse' or key == 'rsOn' or key == 'rulesets' or
-                key == 'careful' or key == 'general' or key == 'camp' or key == 'version' or key == 'own' or key == 'joinWas' or key == 'attackWords'
+                key == 'careful' or key == 'general' or key == 'camp' or key == 'version' or key == 'own' or key == 'joinWas' or key == 'attackWords' or
+                key == 'botJobs' or (key == 'support' and support ~= nil)
             if not known and string.match(key, '^[%a_][%w_]*$') and #key <= 24 then
                 plan[key] = plainCopy(v, 1, budget)
             end
@@ -2349,7 +2371,65 @@ plans.handChoice = function(controller, name, ref, job)
     return false
 end
 
+-- (2026-12-31, review of the named member) a rule as a shared plan may carry it: without the names of the player's own
+-- squad. A condition about a member named by name (squad_rulesets.lua R.memberOf; not "you", NAME_YOU) is about the rule's
+-- target again and the rule is switched off, as the add-on's share code does (M.strip_members): a rule about Kupipi's MP must
+-- never run on somebody else in another player's squad. A skillchain partner named by name (12-30) is "anyone" again; "you"
+-- stays. Works on a copy: the rule given (a stored set's, a decoded one) is never changed. Returns the rule to use - the one
+-- given when it names nobody - and whether a name was taken off.
+plans.withoutNames = function(rule, rsMod)
+    if
+        type(rule) ~= 'table' or
+        type(rsMod) ~= 'table' or
+        type(rsMod.condList) ~= 'function' or
+        type(rsMod.setConds) ~= 'function'
+    then
+        return rule, false
+    end
+
+    local you = rsMod.PARTNER_YOU or 'YOU'
+    local named, switchOff, list = false, false, {}
+    for n, cond in ipairs(rsMod.condList(rule)) do
+        local one = cond
+        if type(cond) == 'table' then
+            one = {}
+            for k, v in pairs(cond) do
+                one[k] = v
+            end
+
+            if type(rsMod.memberOf) == 'function' and rsMod.memberOf(one.of) ~= nil and rsMod.memberOf(one.of) ~= you then
+                one.of = nil
+                named, switchOff = true, true
+            end
+
+            if one[1] == 'SC_PARTNER_READY' and type(one[2]) == 'string' and one[2] ~= '' and one[2] ~= you then
+                one[2] = nil
+                named = true
+            end
+        end
+
+        list[n] = one
+    end
+
+    if not named then
+        return rule, false
+    end
+
+    local copy = {}
+    for k, v in pairs(rule) do
+        copy[k] = v
+    end
+
+    rsMod.setConds(copy, list)
+    if switchOff then
+        copy.on = false
+    end
+
+    return copy, true
+end
+
 -- a set of the player's own, as a plan carries it: { job, name, rules = { wire text } }, or nil when it is not there
+-- (2026-12-31) second value: true when a name of the player's squad was taken off one of its rules (plans.withoutNames)
 plans.setCopy = function(player, ref)
     local rsMod, wire = rulesetsModule(), codec()
     if rsMod == nil or wire == nil then
@@ -2361,9 +2441,11 @@ plans.setCopy = function(player, ref)
         return nil
     end
 
-    local rules = {}
+    local rules, named = {}, false
     for i, rule in ipairs(set.rules) do
-        local text = wire.encodeRule(rule, i)
+        local bare, changed = plans.withoutNames(rule, rsMod) -- (2026-12-31: a copy; the stored set stays as it is)
+        named = named or changed
+        local text = wire.encodeRule(bare, i)
         if type(text) ~= 'string' or #text > plans.RULE_TEXT then
             return nil
         end
@@ -2371,7 +2453,7 @@ plans.setCopy = function(player, ref)
         rules[#rules + 1] = text
     end
 
-    return { job = set.job, name = set.name, rules = rules }
+    return { job = set.job, name = set.name, rules = rules }, named
 end
 
 -- "plan save": the set each member out uses now, in its slot (members not out keep what the slot said)
@@ -2540,13 +2622,24 @@ plans.adoptSets = function(player, plan)
     end
 
     local refs, added, reused, refused = {}, 0, 0, {}
+    local namesOff = 0 -- (2026-12-31) the sets that came with a name of the sender's squad (a plan shared before the fix)
     for n, one in ipairs(plan.rulesets) do
         local rules, why = {}, nil
+        local hadName = false
         for i, text in ipairs(one.rules) do
             local rule, problem = wire.decodeRule(text, i)
             why = why or (rule == nil and problem or nil)
+            -- (2026-12-31) a member's name means nobody here: taken off as on the way out (plans.withoutNames)
+            if rule ~= nil then
+                local changed
+                rule, changed = plans.withoutNames(rule, rsMod)
+                hadName = hadName or changed
+            end
+
             rules[#rules + 1] = rule
         end
+
+        namesOff = namesOff + (hadName and 1 or 0)
 
         if why == nil and type(wire.renumberIds) == 'function' then
             wire.renumberIds(rules)
@@ -2588,6 +2681,10 @@ plans.adoptSets = function(player, plan)
     local lines = { string.format('Rule Sets of the plan: %d added to yours, %d you had already.', added, reused) }
     for _, line in ipairs(refused) do
         lines[#lines + 1] = string.format('Not added: %s', line)
+    end
+
+    if namesOff > 0 then -- (2026-12-31)
+        lines[#lines + 1] = string.format('%d of them named members of another squad: the names are off, a rule about one is off.', namesOff)
     end
 
     return lines
@@ -3870,13 +3967,34 @@ local function shareOf(player, name)
     end
 
     local _, _, infoOf = plans.members(player)
+    local named = {} -- (2026-12-31) the copies a name of the player's own squad was taken off (plans.withoutNames)
     local share, lost = plans.toShare(source, infoOf, function(ref)
-        return plans.setCopy(player, ref)
+        local copy, changed = plans.setCopy(player, ref)
+        if copy ~= nil and changed then
+            named[#named + 1] = copy
+        end
+
+        return copy
     end)
 
     share.name = name or share.name
     if #lost > 0 then
         tell(player, string.format('Not carried (no longer saved, or no room): %s.', table.concat(lost, ', ')))
+    end
+
+    -- (2026-12-31) said for the sets the plan does carry; the two lines stay under 150 bytes each (a set's name is cut to fit)
+    local namedIn = {}
+    for _, copy in ipairs(named) do
+        for _, carried in ipairs(type(share.rulesets) == 'table' and share.rulesets or {}) do
+            if carried == copy and #namedIn < 3 then
+                namedIn[#namedIn + 1] = string.sub(tostring(copy.name), 1, 24)
+            end
+        end
+    end
+
+    if #namedIn > 0 then
+        tell(player, string.format('Not carried (names of your members): in %s%s.', table.concat(namedIn, ', '), #named > #namedIn and ' and more' or ''))
+        tell(player, 'In the plan a rule about a named member is switched off; a named skillchain partner is anyone.')
     end
 
     return share
@@ -4392,6 +4510,13 @@ commands.delete = function(player, words)
     if inUse then
         plans.unwritten[id] = nil
         plans.working(player).name = nil
+        -- (2026-12-31) the player's own word, as a load: the orders by hand end here. General made by itself keeps them
+        -- (alliance_calls.lua C.applyDefaults, 'plan general')
+        local rec = xi.alliance.record(player)
+        if rec ~= nil then
+            rec.orders = nil
+        end
+
         plans.ensure(player)
     end
 
@@ -4569,6 +4694,17 @@ plans.check = function(player)
     if #notOut > 0 then
         add(string.format('%d member%s of party 1 %s not out: %s', #notOut, #notOut == 1 and '' or 's', #notOut == 1 and 'is' or 'are',
             table.concat(notOut, ', ')), 'members', #notOut == 1 and notOut[1] or 'pt1')
+    end
+
+    -- (2026-12-31) songs and rolls of the plan that nobody in that party will do (alliance_support.lua)
+    local support = rawget(xi.alliance, 'support')
+    local okN, notes = pcall(function() return type(support) == 'table' and support.notes(player) or {} end)
+    for _, note in ipairs(okN and notes or {}) do
+        if note[1] == 0 then
+            add(string.format('tank healing: %s', note[2]), 'support')
+        else
+            add(string.format('pt%d songs and rolls: %s', note[1], note[2]), 'support', note[3] ~= '-' and note[3] or string.format('pt%d', note[1]))
+        end
     end
 
     -- (2026-12-16, glue: propose, do not act) a plan with a second party whose After a Raise for everyone is at once, and no
@@ -5338,7 +5474,7 @@ plans.KIND_WORDS =
     place = 'where they are', away = 'stand back', side = 'position', spread = 'gather on the tank',
     tankpos = 'tank position', meleepos = 'melee position', rangedpos = 'ranged position', spacing = 'ranged spacing',
     bring = 'bring the enemy', hold = 'hold', hold2hr = 'hold two-hours', join = 'join fights',
-    support = 'support a party', mb = 'burst element', engagedist = 'engage distance', getup = 'after a Raise',
+    support = 'support a party', mb = 'burst element', engagedist = 'engage distance', getup = 'after a Raise', holdhate = 'hold at hate', dodgespells = 'run from area spells',
     weakness = 'weakness', raisewait = 'wait for Raise', rest = 'rest between fights', restfight = 'rest in fights', keepasleep = 'keep asleep', range = 'range',
     autoattack = 'attack', kite = 'kite', kill = 'primary target',
 }
@@ -6018,12 +6154,23 @@ commands.inforce = function(player, words)
         if line ~= nil then
             calls.line(player, line, true)
         elseif kind == 'attack' then
+            -- (2026-12-30, Discord Jaymz) the primary target on the same monster is the same chip (plans.chips): it ends with
+            -- the attack order, at once, when nobody is left with that order
+            local okB, both = pcall(plans.sameTarget, player, c)
             if not calls.endAttack(player, who) then
                 plans.no(player, 'inforce', who, kind, 'No attack order of yours stands for them.')
                 return
             end
 
             tell(player, string.format('The attack order is over: %s.', who == 'all' and 'everyone' or (string.gsub(who, '_', ' '))))
+            if okB and both ~= nil and not plans.attacked(player, both) and type(xi.alliance.dropKill) == 'function' then
+                xi.alliance.dropKill(player, { [both] = true })
+                if c ~= nil and c.attackKill == both then
+                    c.attackKill = nil
+                end
+
+                tell(player, 'primary target cleared')
+            end
         elseif kind == 'stop' then
             -- (2026-12-17) the stop is over for them: they fight by their Join fights and Defend the party again
             if not calls.endFor(player, who, 'stopped') then
@@ -6875,11 +7022,42 @@ function plans.chipsFor(group, list)
     return out
 end
 
+-- (2026-12-30) is a member of the player's ordered to attack this monster (bots.lua st.order)?
+plans.attacked = function(player, mobId)
+    for _, member in ipairs(try(xi.alliance.all, player) or {}) do
+        local state = (xi.bots and type(xi.bots.state) == 'function') and try(xi.bots.state, member:getID()) or nil
+        if type(state) == 'table' and state.order == mobId then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- (2026-12-30) the monster that is both the primary target (the whole kill order, what a tactic put in it left out) and
+-- under an attack order: the one chip plans.chips says for the two. nil when they differ or one of them is not there
+plans.sameTarget = function(player, c)
+    local byTactics, own = {}, {}
+    for _, run in pairs(c ~= nil and c.tacticRuns or {}) do
+        for id in pairs(run.kills or {}) do
+            byTactics[id] = true
+        end
+    end
+
+    for _, id in ipairs(type(xi.alliance.kill) == 'function' and (try(xi.alliance.kill, player) or {}) or {}) do
+        if not byTactics[id] and mobName(player, id) ~= nil then
+            own[#own + 1] = id
+        end
+    end
+
+    return (#own == 1 and plans.attacked(player, own[1])) and own[1] or nil
+end
+
 -- (2026-12-16, the owner: "In force" lists what differs from the plan's Defaults now) the chips: each tactic that is on, for
 -- whom; each order given by hand (alliance_calls.lua c.orders: one per who and kind, its text the chat line that made it); the
 -- kill order and attack orders. What the Defaults say is no chip. One line each, at most plans.CHIPS:
--- alin|<call that ends it, or ->|<text>|<who: all, pt2, a name, pt2_and_koten>|<kind>. Removed by who and kind (commands.inforce;
--- a tactic: "inforce off <who> tactic <name>"). -> how many were said
+-- alin|<call that ends it, or ->|<text>|<who: all, pt2, a name, pt2_and_koten>|<kind>[|kill]. Removed by who and kind
+-- (commands.inforce; a tactic: "inforce off <who> tactic <name>"). -> how many were said
 plans.chips = function(player, c, list)
     local ally = xi.alliance
     local chips = {}
@@ -6961,8 +7139,20 @@ plans.chips = function(player, c, list)
         end
     end
 
+    local killIds = {}
     for _, id in ipairs(type(ally.kill) == 'function' and (try(ally.kill, player) or {}) or {}) do
-        kill[#kill + 1] = not byTactics[id] and mobName(player, id) or nil
+        local name = not byTactics[id] and mobName(player, id) or nil
+        if name ~= nil then
+            kill[#kill + 1], killIds[#killIds + 1] = name, id
+        end
+    end
+
+    -- (2026-12-30, Discord Jaymz: "Attack my target" showed two buttons for one monster) the primary target and an attack
+    -- order on the same monster are ONE chip, the attack's, with a fifth field "kill" (an older menu reads four); its end
+    -- (commands.inforce: inforce off <who> attack) ends both. Two monsters, or a kill order of several: two chips as before.
+    local both = (#killIds == 1 and attacks[killIds[1]] ~= nil) and killIds[1] or nil
+    if both ~= nil then
+        kill = {}
     end
 
     if #kill > 1 then
@@ -6974,7 +7164,7 @@ plans.chips = function(player, c, list)
     for _, target in ipairs(targets) do
         local who = whoOf(attacks[target], list, false)
         chip('-', string.format('attack %s', mobName(player, target) or 'one'),
-            who, 'attack')
+            who, target == both and 'attack|kill' or 'attack')
     end
 
     for n = 1, math.min(#chips, plans.CHIPS) do
@@ -7471,6 +7661,16 @@ plans.UI[''] = function(player)
     plans.part('tactics')
     plans.sayTactics(player, plan, c)
 
+    -- (2026-12-31, cap word allysupport1) Plan > Support: alhl, alhn, almu, almx, almp and alsw lines (alliance_support.lua V.say)
+    plans.part('support')
+    local support = rawget(xi.alliance, 'support')
+    if type(support) == 'table' and type(support.say) == 'function' then
+        local okSay, why = pcall(support.say, player, plan, function(line) tell(player, line) end)
+        if not okSay then
+            print(string.format('[alliance] plans: the Support part for %s: %s', player:getName(), tostring(why)))
+        end
+    end
+
     plans.part('places')
     local zone = plan.zones[player:getZoneID()] or { marks = {}, layouts = {} }
     for _, pair in ipairs({ { 'layouts', 'all' }, { 'marks', 'alk' } }) do
@@ -7632,7 +7832,7 @@ plans.command = function(player, words)
     local run = plans.COMMANDS[what] or commands[what]
     if run == nil then
         tell(player, '!squad plan | load <name> [members] | new <name> [empty | copy [<other>]] | save <name> (Save as) | rename | delete <name> | preset <n>')
-        tell(player, '!squad plan check | tactic | default | member | role | macros | slot | export [name] | import <file>  (a plan keeps itself)')
+        tell(player, '!squad plan check | tactic | default | member | role | heal | music | macros | slot | export [name] | import <file>  (a plan keeps itself)')
         return
     end
 

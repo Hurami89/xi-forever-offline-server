@@ -17205,7 +17205,9 @@ auto CLuaBaseEntity::addGambit(uint16 targ, const sol::table& predicates, const 
                             const sol::table& predicateTable = predicateDefinitionPair.second.as<sol::table>();
                             auto              predicateType  = static_cast<G_CONDITION>(predicateTable.get<uint16>(1));
                             auto              predicateArg   = predicateTable.get<uint32>(2);
-                            wrappedPredicates.emplace_back(predicateType, predicateArg);
+                            // (XI: Forever Offline, 2026-12-31) a third number: the named member the condition is about (Predicate_t::subject_arg)
+                            auto              predicateWho   = predicateTable.get<sol::optional<uint32>>(3).value_or(0);
+                            wrappedPredicates.emplace_back(predicateType, predicateArg, predicateWho);
                         }
                         // (XI: Forever Offline, 2026-12-01) the group is added once, below: it was added here AND there, so an
                         // ai.logic.OR group was checked twice (the same result, but twice the work, and twice in every scan)
@@ -17216,7 +17218,8 @@ auto CLuaBaseEntity::addGambit(uint16 targ, const sol::table& predicates, const 
                         // { { condition, arg1 }, { condition, arg1 } }
                         auto predicateType = static_cast<G_CONDITION>(conditionTable.get<uint16>(1));
                         auto predicateArg  = conditionTable.get<uint32>(2);
-                        wrappedPredicates.emplace_back(predicateType, predicateArg);
+                        auto predicateWho  = conditionTable.get<sol::optional<uint32>>(3).value_or(0); // (XI: Forever Offline, 2026-12-31) the named member
+                        wrappedPredicates.emplace_back(predicateType, predicateArg, predicateWho);
                     }
                     predicateGroups.emplace_back(logic, wrappedPredicates);
                 }
