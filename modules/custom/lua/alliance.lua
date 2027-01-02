@@ -1628,6 +1628,12 @@ function A.all(controller)
     return out
 end
 
+-- (2027-01-02, the owner: "tanks stack on fafnir" left out a Paladin by job, as the turn order of the tanks named two others) who an
+-- order for a party role reaches: everybody that has the role, ticked or by job. The list only says who goes first
+function A.inPartyRole(member, role)
+    return A.PARTY_ROLES[role] ~= nil and derived(member, role)
+end
+
 -- who: nil (everyone), one selector, or a list of them; a selector's fields all have to fit. No duplicates, A.all's order
 function A.members(controller, who)
     local all = A.all(controller)
@@ -1646,6 +1652,10 @@ function A.members(controller, who)
             inRole = {}
             for _, member in ipairs(A.role(controller, selector.role)) do
                 inRole[member:getID()] = true
+            end
+
+            for _, member in ipairs(all) do
+                inRole[member:getID()] = inRole[member:getID()] or A.inPartyRole(member, selector.role) or nil
             end
         end
 

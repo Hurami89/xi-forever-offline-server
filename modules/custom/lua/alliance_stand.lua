@@ -987,6 +987,9 @@ S.first = function(bot, st, leader, target, back)
     local role, since = S.roleNow(bot, st, leader, back, target)
     if swapWalk(bot, st, leader) then
         return true
+    elseif st.stacked ~= nil and A.marks.turn(bot, st, leader, target, back) then
+        st.stand, st.gather = nil, nil
+        return true -- (2027-01-01: "stack on me", "stack on <mark>": alliance_marks.lua M.stackTurn)
     end
 
     if role == 'tank' and onIt(bot, target) then
@@ -1003,7 +1006,7 @@ S.first = function(bot, st, leader, target, back)
         return false
     elseif st.markCamp ~= nil then
         return A.marks.turn(bot, st, leader, target, back)
-    elseif S.value(bot, leader, 'stack') ~= nil then
+    elseif A.marks.stackWay(S.value(bot, leader, 'stack')) == 'tank' then
         return S.gather(bot, st, leader, target, back)
     end
 

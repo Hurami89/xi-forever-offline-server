@@ -406,6 +406,10 @@ do
     check(names(A.role(me, 'tanks')):find('Oriel', 1, true) ~= nil, 'with its tick: a tank')
 end
 
+-- (2027-01-02, the owner) an order for the tanks reaches a Paladin by job the turn order does not name; the order itself stays
+A.setRole(me, 'tanks', { 'Mira' })
+check(koten.vars.SQUAD_ROLE == 0 and names(A.role(me, 'tanks')) == 'Mira' and names(A.members(me, { role = 'tanks' })):find('Koten', 1, true) ~= nil and
+    names(A.members(me, { role = 'tanks' })):find('Mira', 1, true) ~= nil, 'tanks: who has the role, by job too')
 A.clearRole(me, 'tanks')
 check(names(A.role(me, 'tanks')) == 'Koten' and mira.vars.SQUAD_ROLE == 0 and koten.vars.ALLY_TANK == 1, 'tanks off: by job again, the Paladin is ALLY_TANK 1')
 -- (fix 8, regression 2 finding 8) the order a "tank swap" turned with no list named: bare "reset" keeps it, "reset all" ends it

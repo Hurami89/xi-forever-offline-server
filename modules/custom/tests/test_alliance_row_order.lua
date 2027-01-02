@@ -1217,6 +1217,44 @@ check(say('stack') and A.call(m.Wabu, 'stack') == true and C.cancelOrder(you, 'a
     A.call(m.Koten, 'stack') == true, '... and the stack of a tactic is back for those it names')
 say('tactic near off')
 
+-- (2027-01-01) "stack on me", "stack on <mark>": one kind with "stack"; the later one wins, "follow" ends it, In force gives it back
+start(true)
+check(say('stack on me') and A.call(m.Koten, 'stack') == 'on' and orders() == 'all|spread', 'stack on me: an order: ' .. orders())
+check(say('stack on ledge') and orders() == 'all|spread' and say('stack') and A.call(m.Koten, 'stack') == true and orders() == 'all|spread', 'one of them at a time')
+check(say('stack on me') and say('follow') and A.call(m.Koten, 'stack') == nil and orders() == '', 'follow ends it: ' .. orders())
+tactic('foot', { 'pt2 stack on ledge' })
+say('tactic foot')
+check(say('follow') and A.call(m.Koten, 'stack') == nil and C.cancelOrder(you, 'all', 'place') ~= nil and A.call(m.Koten, 'stack') == 'on', 'a tactic\'s is back after follow')
+-- another area: the marks module ends the calls that name a mark, then the rows are read again
+A.clearCall(you, { m.Koten }, 'stack')
+C.enteredArea(you)
+check(A.call(m.Koten, 'stack') == 'on' and A.call(m.Oriel, 'stack') == nil, 'another area: the tactic\'s is made again')
+say('tactic foot off')
+say('stack on me')
+C.enteredArea(you)
+check(A.call(m.Koten, 'stack') == 'on' and orders() == 'all|spread', 'stack on me goes along')
+say('stack on ledge')
+A.clearCall(you, C.everyone ~= nil and C.everyone(you) or A.all(you), 'stack')
+C.enteredArea(you)
+check(A.call(m.Koten, 'stack') == nil and orders() == '', 'my own on a mark is over there: ' .. orders())
+for text, entry in pairs({ ['stack'] = 'stack on', ['stack on tank'] = 'stack on', ['stack on me'] = 'stackme on', ['pt2 stack here'] = 'stackhere on' }) do
+    local id, value = C.orderOf(text)
+    check(C.check(you, text) == nil and string.format('%s %s', tostring(id), tostring(value)) == entry, string.format('the menu reads "%s" as %s', text, entry))
+end
+
+-- (2027-01-02) "stack here" has the place of "Stack on mark" in the menu; the typed one still works
+check(C.check(you, 'pt2 stack on ledge') == nil and C.orderOf('pt2 stack on ledge') == nil, 'stack on <mark>: a call, no order of the menu any more')
+check(say('pt2 stack here') and orders() == 'pt2|spread' and A.record(you).orders['pt2|spread'].said == 'stack here' and A.call(m.Koten, 'stack') == 'here', 'stack here: an order: ' .. orders())
+check(say('follow') and orders() == '' and say('pt2 stack here'), 'follow ends it')
+A.clearCall(you, C.everyone ~= nil and C.everyone(you) or A.all(you), 'stack')
+C.enteredArea(you)
+check(orders() == '', 'and another area: ' .. orders())
+check(C.check(you, 'to here now') ~= nil and C.check(you, 'stack here now') ~= nil and C.check(you, 'stack me') ~= nil and C.check(you, 'stack on') ~= nil and C.check(you, 'stack on me now') ~= nil and C.notDefault('stack on me') ~= nil,
+    'other words are no such call, and it is no row of the Defaults')
+for _, entry in ipairs(C.catalogue()) do
+    check((entry.id ~= 'stackme' and entry.id ~= 'stackhere') or (entry.kind == 'spread' and not entry.row and not entry.off), 'the list: a moment of a fight: ' .. entry.id)
+end
+
 -- (review of round 4) a shared plan names places, never members; a row of a place nobody has, or of somebody who is not here, reaches nobody
 start(true)
 defaults({ 'gone spacing 9', 'slot12 spacing 8' })

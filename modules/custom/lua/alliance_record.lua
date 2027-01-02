@@ -357,7 +357,11 @@ end
 local function modeOf(m)
     local st = xi.bots and type(xi.bots.state) == 'function' and try(xi.bots.state, m:getID()) or {}
     local parts = {}
-    local to = A.call(m, 'to')
+    local to, stack = A.call(m, 'to'), A.call(m, 'stack')
+    if stack ~= nil then
+        parts[#parts + 1] = string.format('stack %s', stack == true and 'tank' or tostring(stack))
+    end
+
     if to ~= nil then
         parts[#parts + 1] = string.format('at %s', to)
     elseif type(st) == 'table' and st.mode == 'stay' then
