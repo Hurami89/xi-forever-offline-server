@@ -46,6 +46,7 @@
 --   putm / takem / statm / voidm         (2026-12-16, 0.6.2) several stacks in one request: see "several stacks" below
 --   rec / have / synth                  (2026-12-19, 0.8.0) crafting out of storage: see xitrove_synth.lua
 --   names <itemId> ...                  nm|itemId|category|name   (2026-12-21) names the game files lack: ops.names
+--   prices <itemId> ...                 pr|itemId|single|stack|stack size   suggested auction prices: ops.prices
 --   <scope> is the scope of the last "info" answer. The C++ module compares it with the value it computes itself and
 --   refuses the request with err|epoch when they differ (another world timeline, another place, another character):
 --   the addon then asks "info" again and repeats nothing by itself.
@@ -889,6 +890,42 @@ ops.aprice = function(player, w, answer)
     local r = call(answer, 'XiTroveAhPrice', player, itemId)
     if r then
         answer.add('aprice', itemId, r.single or 0, r.stack or 0, r.size or 1, bit01(r.listable))
+    end
+end
+
+-- The suggested prices of several items at once, for the window's order "Value" (read only; the same numbers as
+-- "aprice"). One pr line an id, in the order asked; 0 = no sale known, or an item the server does not know.
+X.MAX_PRICES = 16 -- ids in one request (5 digits and a space each: the line stays under MAX_LINE)
+ops.prices = function(player, w, answer)
+    if #w < 4 or #w > 3 + X.MAX_PRICES then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local ids = {}
+    for i = 4, #w do
+        local id = number(w[i], 1, 65534)
+        if id == nil then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        ids[#ids + 1] = id
+    end
+
+    local found = {}
+    for i, id in ipairs(ids) do
+        local refusal = { add = function(_, code, detail) found[i] = { code, detail } end }
+        local r = call(refusal, 'XiTroveAhPrice', player, id)
+        if r ~= nil then
+            found[i] = { r.single or 0, r.stack or 0, r.size or 1 }
+        elseif found[i][1] == 'unknown' then
+            found[i] = { 0, 0, 1 }
+        else
+            return answer.add('err', found[i][1], found[i][2]) -- (about the character or the server, not the item)
+        end
+    end
+
+    for i, id in ipairs(ids) do
+        answer.add('pr', id, found[i][1], found[i][2], found[i][3])
     end
 end
 
