@@ -12,6 +12,11 @@
 --   * if the stamp from last time is more than 10 minutes ahead of now, or a squad mate's call time is in the future,
 --     the clock went back: the player's ability and spell recasts are reset, and every future call time is cleared.
 -- A real call time or stamp is never in the future, so nothing changes for a player whose clock is right.
+--
+-- (2027-01-02, Discord SofaKingJack: a squad mate's Provoke was "still recharging" for days) squad mates and bot players are
+-- characters with saved ability recasts of their own. They log in after the player, so each one is looked at when it comes in
+-- itself (guardBot): its own stamp, and its own ability and spell recasts. One without a stamp is from before this was here:
+-- its recasts are reset once, which frees the ones already stuck.
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -19,6 +24,25 @@ local m = Module:new('clock_guard')
 
 local SEEN_VAR = '[CLK]Seen'
 local SLACK    = 600 -- seconds: small clock corrections (internet time sync) are left alone
+local RESTAMP  = 600 -- seconds: a bot's stamp is written again at most this often (many bots change areas all the time)
+
+-- a squad mate's body or a bot player came into an area; its saved recasts are loaded already (charutils::LoadChar)
+local function guardBot(bot)
+    local now  = os.time()
+    local seen = bot:getCharVar(SEEN_VAR)
+    local back = seen > now + SLACK
+    if back or seen == 0 then
+        bot:resetRecasts()
+    end
+
+    if back then
+        print(string.format('[clock_guard] the clock went back: the recasts of %s have been reset', bot:getName()))
+    end
+
+    if back or now - seen >= RESTAMP then
+        bot:setCharVar(SEEN_VAR, now)
+    end
+end
 
 local function guard(player)
     if not player or player:getObjType() ~= xi.objType.PC then
@@ -26,6 +50,7 @@ local function guard(player)
     end
 
     if BotIsBot and BotIsBot(player:getID()) then
+        guardBot(player)
         return
     end
 
