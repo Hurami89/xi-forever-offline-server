@@ -12,7 +12,8 @@
 --    automatons (Ovjang, Mnejing) and Gessho (a Yagudo: no mate is one) are left out. So is Rainemard for now: the
 --    Red Mage quests of the era know him, but his Trust is the living man of the Crystal War (the user decides);
 --  - a look with a Cipher item (retail's "Cipher: Lion", items 10112-10193, in the game files as they are) is unlocked
---    by trading the Cipher to any squad mate (or !squad give). The Cipher is used up and the look is the squad's for
+--    by giving the Cipher to the squad (!squad give, or Give in the Squads menu: the game greys an Exclusive item out in
+--    a trade to another character, and a squad mate is one now). The Cipher is used up and the look is the squad's for
 --    good: squad_unlock, under the Cipher's item id, so a squad backup and a co-op passport carry it;
 --  - the Ciphers come from battlefields, NMs, quests and missions (the lists below); the five Ark Angels only from
 --    Ventures: a squad that comes home may bring one (C.VENTURE_CHANCE percent for each hour it was out);
@@ -22,9 +23,9 @@
 -- Quests and missions done before this file count: they are checked at log in and when you change areas.
 -- Bot players get nothing.
 --
--- The look a mate wears: char var SQUAD_CIPHER_<mate id> = the model (0 = its own look). squad.lua's callMate hands it
--- to SpawnSquadMate ({ cipher = model }) and the map server draws it (trustutils.cpp: look.size 0, look.modelid).
--- An xi_map built before this has no SquadCipherEngine: the choice is kept and shows once the server is rebuilt.
+-- The look a mate wears: char var SQUAD_CIPHER_<mate id> = the model (0 = its own look). (2027-01-01, the user) Squad
+-- mates are characters now (V2), so the model goes where the game puts a costume: "the look on a mate that is out",
+-- below. (A Trust mate, closed with V1, got it from SpawnSquadMate's cipher = model: C.spawnModel, trustutils.cpp.)
 -- The launcher's Squad tab reads the C.LOOKS lines below (launcher_cipher.py): keep one look per line, in this form.
 --
 -- Commands: !squad cipher | !squad cipher all | !squad cipher <mate> | !squad cipher <mate> <look> | <mate> off
@@ -269,8 +270,13 @@ local function roll(chance)
     return chance >= 100 or math.random() * 100 < chance
 end
 
-local function holds(player, itemId)
+-- container: one bag only (xi.inv), else all of them
+local function holds(player, itemId, container)
     local ok, has = pcall(function()
+        if container ~= nil then
+            return player:hasItem(itemId, container)
+        end
+
         return player:hasItem(itemId)
     end)
     return ok and has == true
@@ -286,7 +292,7 @@ local function unlocksOf(player)
     return ok and type(rows) == 'table' and rows or {}
 end
 
--- this xi_map draws a Cipher look (squad.cpp sets the marker)
+-- this xi_map draws a Cipher look on a Trust mate (squad.cpp sets the marker)
 C.engineReady = function()
     return type(rawget(_G, 'SquadCipherEngine')) == 'function'
 end
@@ -394,21 +400,10 @@ C.refreshStory = function(player)
     return fresh
 end
 
--- Match the !squad cipher command. New squadmates are player characters,
--- so the client may grey out their trade slots and they cannot wear a Cipher look.
-local function usesNewBodies(player)
-    local recruits = xi.recruits
-    if recruits and type(recruits.newBodies) == 'function' then
-        return recruits.newBodies(player)
-    end
-
-    return recruits and type(recruits.convertedOn) == 'function' and recruits.convertedOn()
-end
-
 -- refreshStory, and the news in chat
 C.sync = function(player)
     local fresh = C.refreshStory(player)
-    if #fresh == 1 and not usesNewBodies(player) then
+    if #fresh == 1 then
         note(player, string.format('New squad look: %s (%s). See !squad cipher.', fresh[1].name, fresh[1].how))
     elseif #fresh > 0 then
         local names = {}
@@ -417,8 +412,7 @@ C.sync = function(player)
         end
 
         note(player, string.format('New squad looks (%d): %s.', #fresh, table.concat(names, ', ')))
-        note(player, usesNewBodies(player) and 'Saved to your collection. V2 squadmates cannot wear Cipher looks.' or
-            'Any squad mate can wear them. See !squad cipher.')
+        note(player, 'Any squad mate can wear them. See !squad cipher.')
     end
 
     return fresh
@@ -459,13 +453,9 @@ C.award = function(player, look, why, tell, unlocks)
                 local ID = zones[player:getZoneID()]
                 player:messageSpecial(ID.text.ITEM_OBTAINED, look.item)
             end)
-            if usesNewBodies(player) then
-                tell(player, string.format('%s!%s V2 squadmates cannot wear it. !squad give %d consumes it to save the look in your collection.',
-                    itemName(look), reason, look.item))
-            else
-                tell(player, string.format('%s!%s Trade it to a Classic squadmate or use !squad give %d to unlock the look.',
-                    itemName(look), reason, look.item))
-            end
+
+            tell(player, string.format('%s!%s Use !squad give %d to unlock the look for your squad (Squads menu: Gear, Look, Give).',
+                itemName(look), reason, look.item))
             return 'item'
         end
     end
@@ -476,7 +466,7 @@ C.award = function(player, look, why, tell, unlocks)
     end
 
     unlock(player:getID(), look.item)
-    tell(player, string.format('%s!%s Your bags are full. Saved to your collection. V2 squadmates cannot wear Cipher looks.',
+    tell(player, string.format('%s!%s Your bags are full, so the look went straight to your squad. See !squad cipher.',
         itemName(look), reason))
     return 'squad'
 end
@@ -671,6 +661,7 @@ C.unlock = function(owner, itemId, take)
     end
 
     unlock(owner:getID(), look.item)
+    C.chosen[owner:getID()] = nil
     return 'given', look
 end
 
@@ -710,11 +701,7 @@ C.give = function(player, itemId)
         say(player, string.format('Your squad already has %s\'s look.', look.name))
     elseif result == 'given' then
         say(player, string.format('You give the %s to your squad.', itemName(look)))
-        if usesNewBodies(player) then
-            say(player, string.format('The %s look is saved to your collection. V2 squadmates cannot wear Cipher looks.', look.name))
-        else
-            say(player, unlockedLine(look))
-        end
+        say(player, unlockedLine(look))
     else
         say(player, string.format('You do not have the %s with you.', look and itemName(look) or 'Cipher'))
     end
@@ -775,17 +762,182 @@ C.setMate = function(player, mateId, model)
     player:setCharVar(C.VAR_MATE .. mateId, model or 0)
 end
 
--- the lines for the Squads menu, with !squad sheet <slot> (send: squad.lua's own say):
---   squadsheet:cipher|<model, 0 = its own look>|<name or ->|<1 = this map server draws it>
---   squadsheet:cipheropt|<model>|<name>     a look this mate can wear now
---   squadsheet:cipherlock|<name>|<how>      a look of its race that is not unlocked yet
-C.sheet = function(player, mate, send)
-    send = send or say
-    C.sync(player)
-    if usesNewBodies(player) then
+-----------------------------------
+-- the look on a mate that is out (2027-01-01, the user: Cipher looks for V2 squad mates)
+-----------------------------------
+-- A squad mate is a character now, not a Trust. Its look goes where the game itself puts a costume (a rice cake, a frog
+-- song): the character keeps its name, race, gear, lockstyle and stats, and only what is drawn changes.
+--   way 1: the costume number (setCostume). Any map server can do it.
+--   way 2: the model in the place of the race and face (setCostume2), as the game draws a player in Monstrosity. It needs
+--          a map server whose SquadCipherEngine says 2: an older one mixes the race into the number (char_update.cpp).
+-- Way 1 is used. A GM can compare the two in a fight with !squad cipher way 1 | 2 (kept for the world).
+-- bots_party.lua P.setLook asks for the look every 5 seconds (xi.v2.party.cipherWear, squad.lua), and a look chosen in
+-- game goes on at once (C.wearNow). A mate that rides shows its own body: a story character's model has no seat.
+C.WAY     = 1
+C.VAR_WAY = '[Cipher]Way' -- (server variable) 0 = C.WAY, 1 or 2 = what a GM chose
+C.KEEP    = 30            -- seconds until the choices are read from the database again (the launcher may change one while you play)
+C.chosen  = {}            -- [owner id] = { at = when they were read, has = { [look key] = is it unlocked } }
+
+-- which ways this map server knows (squad.cpp): 2 = both
+C.engine = function()
+    local ok, version = pcall(rawget(_G, 'SquadCipherEngine'))
+    return ok and tonumber(version) or 0
+end
+
+C.way = function()
+    if C.wayKept == nil then
+        local ok, way = pcall(GetServerVariable, C.VAR_WAY)
+        C.wayKept = ok and tonumber(way) or 0
+    end
+
+    local way = C.wayKept > 0 and C.wayKept or C.WAY
+    return (way == 2 and C.engine() >= 2) and 2 or 1
+end
+
+C.setWay = function(way)
+    C.wayKept = way
+    pcall(SetServerVariable, C.VAR_WAY, way)
+end
+
+-- the model this mate is to be drawn as, 0 = its own look: what its owner chose, when the squad has that look
+C.bodyModel = function(owner, mateId, race)
+    local id, now = owner:getID(), os.time()
+    local kept    = C.chosen[id]
+    if kept == nil or now < kept.at or now >= kept.at + C.KEEP then
+        kept = { at = now, has = {} }
+        C.chosen[id] = kept
+        pcall(function()
+            owner:getCharVarsWithPrefix(C.VAR_MATE)
+        end)
+    end
+
+    local look = C.byModel[owner:getCharVar(C.VAR_MATE .. mateId)]
+    if look == nil or (not C.ANY_RACE and look.race ~= race) then
+        return 0
+    end
+
+    if kept.has[look.key] == nil then
+        kept.has[look.key] = C.has(owner, look)
+    end
+
+    return kept.has[look.key] and look.model or 0
+end
+
+-- a costume the game put on (a frog song, a bat, a rice cake, an illusion): it stays until it ends
+local function gameCostume(bot)
+    for _, name in ipairs({ 'COSTUME', 'COSTUME_II', 'ILLUSION' }) do
+        local id = xi.effect[name]
+        if id ~= nil and bot:hasStatusEffect(id) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- one of the two places a look can be in. Nothing is sent when it is there already, and only a look of ours is taken off
+local function place(bot, get, set, model)
+    local now = bot[get](bot)
+    if now ~= model and (model ~= 0 or C.byModel[now] ~= nil) then
+        bot[set](bot, model)
+    end
+end
+
+-- draws this character as its look says. owner, mateId: whose squad mate it is; without them (a bot you invited, a
+-- character you released) ours comes off. riding: true or false when it gets on or off right now, else it is looked up.
+-- Returns the model it is drawn as, 0 = its own look
+C.wear = function(bot, owner, mateId, riding)
+    local model = 0
+    if owner ~= nil and mateId ~= nil then
+        model = C.bodyModel(owner, mateId, bot:getRace())
+    end
+
+    if model == 0 and bot:getCostume() == 0 and bot:getCostume2() == 0 then
+        return 0 -- (nearly every character, nearly always)
+    end
+
+    if riding == nil then
+        riding = bot:hasStatusEffect(xi.effect.MOUNTED)
+    end
+
+    if riding then
+        model = 0
+    end
+
+    local busy = gameCostume(bot)
+    local two  = C.way() == 2
+    if not busy then
+        place(bot, 'getCostume', 'setCostume', two and 0 or model)
+    end
+
+    place(bot, 'getCostume2', 'setCostume2', (two and not busy) and model or 0)
+    return model
+end
+
+-- a look was chosen or unlocked in game: a mate that is out changes now, not at the next look at it.
+-- -> 'out', 'riding' (it shows when it gets off) or nil (not out: it shows when you call it)
+C.wearNow = function(player, mateId)
+    C.chosen[player:getID()] = nil
+    local helpers = type(xi.squad) == 'table' and xi.squad.gearSave or nil
+    if type(helpers) ~= 'table' or type(helpers.mateBody) ~= 'function' then
+        return nil
+    end
+
+    local okBody, body = pcall(helpers.mateBody, player, mateId)
+    if not okBody or body == nil then
+        return nil
+    end
+
+    local ok, err = pcall(C.wear, body, player, mateId)
+    if not ok then
+        print('[ciphers] look: ' .. tostring(err))
+        return nil
+    end
+
+    return body:hasStatusEffect(xi.effect.MOUNTED) and 'riding' or 'out'
+end
+
+-- it gets on or off a chocobo or a mount: its own body for the ride, the look again right after it
+C.onRide = function(bot, riding)
+    local member = type(rawget(xi, 'v2')) == 'table' and xi.v2.member or nil
+    if type(member) ~= 'table' or type(member.cardOf) ~= 'function' then
         return
     end
 
+    local mateId, ownerId = member.cardOf(bot)
+    local owner = mateId ~= nil and GetPlayerByID(ownerId) or nil
+    if owner ~= nil then
+        C.wear(bot, owner, mateId, riding)
+    end
+end
+
+m:addOverride('xi.effects.mounted.onEffectGain', function(target, effect)
+    super(target, effect)
+
+    local ok, err = pcall(C.onRide, target, true)
+    if not ok then
+        print('[ciphers] riding: ' .. tostring(err))
+    end
+end)
+
+m:addOverride('xi.effects.mounted.onEffectLose', function(target, effect)
+    super(target, effect)
+
+    local ok, err = pcall(C.onRide, target, false)
+    if not ok then
+        print('[ciphers] riding: ' .. tostring(err))
+    end
+end)
+
+-- the lines for the Squads menu, with !squad sheet <slot> (send: squad.lua's own say):
+--   squadsheet:cipher|<model, 0 = its own look>|<name or ->|<1 = this map server draws it>
+--   squadsheet:cipherlive|1                 a mate that is out changes at once, nothing waits for a call (servermenu 1.95)
+--   squadsheet:cipheropt|<model>|<name>     a look this mate can wear now
+--   squadsheet:cipherlock|<name>|<how>      a look of its race that is not unlocked yet
+--   squadsheet:cipherbag|<item id>|<name>   a Cipher in your bags whose look the squad does not have (the menu's Give)
+C.sheet = function(player, mate, send)
+    send = send or say
+    C.sync(player)
     local race    = C.mateRace(player, mate)
     local have    = C.unlocked(player)
     local current = C.current(player, mate, race, have)
@@ -793,8 +945,8 @@ C.sheet = function(player, mate, send)
         return (tostring(text or '?'):gsub('|', '/'))
     end
 
-    send(player, string.format('squadsheet:cipher|%d|%s|%d', current and current.model or 0, current and clean(current.name) or '-',
-        C.engineReady() and 1 or 0))
+    send(player, string.format('squadsheet:cipher|%d|%s|1', current and current.model or 0, current and clean(current.name) or '-'))
+    send(player, 'squadsheet:cipherlive|1')
     for _, look in ipairs(C.sorted) do
         if C.ANY_RACE or look.race == race then
             if have[look.key] then
@@ -802,6 +954,10 @@ C.sheet = function(player, mate, send)
             else
                 send(player, string.format('squadsheet:cipherlock|%s|%s', clean(look.name), clean(look.how)))
             end
+        end
+
+        if look.item > 0 and not have[look.key] and holds(player, look.item, xi.inv.INVENTORY) then
+            send(player, string.format('squadsheet:cipherbag|%d|%s', look.item, clean(look.name)))
         end
     end
 end
@@ -904,10 +1060,7 @@ local function overview(player, all)
         say(player, '!squad cipher <mate> shows what fits a mate and how to find the rest; !squad cipher all lists everything.')
     end
 
-    say(player, 'Trade a Cipher to a Classic squadmate or use !squad give <item id> to unlock its look.')
-    if not C.engineReady() then
-        say(player, '(This world\'s map server is from before Cipher looks: a chosen look shows once the server is rebuilt.)')
-    end
+    say(player, 'To unlock a look, carry its Cipher and use !squad give <its name>, as !squad give cipher lion.')
 end
 
 local function mateView(player, mate)
@@ -963,6 +1116,22 @@ C.command = function(player, squad, arg1, arg2, arg3, arg4, arg5)
             say(player, string.format('(GM) %s\'s look is unlocked for your squad.', look.name))
         end
 
+        C.chosen[player:getID()] = nil
+        return
+    end
+
+    -- GM: !squad cipher way [1 | 2]: how a look is drawn on a mate that is out (C.way), to compare the two in a fight
+    if first == 'way' and (player:getGMLevel() or 0) > 0 then
+        local want = tonumber(arg2)
+        if want == 1 or want == 2 then
+            C.setWay(want)
+            for _, mate in ipairs(squad or {}) do
+                C.wearNow(player, mate.id)
+            end
+        end
+
+        say(player, string.format('(GM) Cipher looks are drawn in way %d%s. Change it with !squad cipher way 1 | 2.', C.way(),
+            (want == 2 and C.way() == 1) and ' (way 2 needs the rebuilt map server)' or ''))
         return
     end
 
@@ -982,7 +1151,8 @@ C.command = function(player, squad, arg1, arg2, arg3, arg4, arg5)
     local lower = string.lower(words)
     if lower == 'off' or lower == 'none' or lower == 'clear' or lower == '0' then
         C.setMate(player, mate.id, 0)
-        say(player, string.format('%s shows its own look again. Dismiss and call them again to apply.', mate.name))
+        C.wearNow(player, mate.id)
+        say(player, string.format('%s shows its own look again.', mate.name))
         return
     end
 
@@ -1006,9 +1176,12 @@ C.command = function(player, squad, arg1, arg2, arg3, arg4, arg5)
     end
 
     C.setMate(player, mate.id, look.model)
-    say(player, string.format('%s now looks like %s. Dismiss and call them again to apply.', mate.name, look.name))
-    if not C.engineReady() then
-        say(player, '(This world\'s map server is from before Cipher looks: it shows once the server is rebuilt.)')
+    local seen = C.wearNow(player, mate.id)
+    if seen == nil then
+        say(player, string.format('%s will look like %s when you call them.', mate.name, look.name))
+    else
+        say(player, string.format('%s now looks like %s.%s', mate.name, look.name,
+            seen == 'riding' and ' It shows when the ride is over.' or ''))
     end
 end
 

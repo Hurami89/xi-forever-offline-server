@@ -551,7 +551,7 @@ local function usage(player)
     say(player, '!squad unlocked   - show what your squad has been given')
     say(player, '!squad equip <slot> <item name or id> [equip slot]   |   !squad unequip <slot> <equip slot or all>')
     say(player, '!squad lockstyle <slot> <item> [equip slot] | set | off [equip slot]   - how a mate looks, whatever it wears')
-    say(player, '!squad give <Cipher> saves it to your collection and uses the item. V2 squadmates cannot wear Cipher looks.')
+    say(player, '!squad cipher [mate] [name | off]   - a mate looks like a story character; !squad give <Cipher> unlocks a look (it is used up)')
     say(player, '!squad gear <slot>   (gear is saved per job; equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back)')
     say(player, '!squad gearset <slot | all> wear <name>   - put on the saved gear set of that name (each mate its own job\'s)   |   !squad gearset <slot | all> wear off')
     say(player, '!squad rename <slot> <name>   |   !squad delete <slot>')
@@ -6643,6 +6643,24 @@ xi.squad.lookOf = function(player, member, mateId)
     return squadLookFitsSub(looks, { [1] = member:getEquipID(1) })
 end
 
+-- (2027-01-01, the owner) for a mate out as a character: the Cipher look you chose for it (squad_ciphers.lua) goes on over all of
+-- that. Without an owner (a bot you invited, a character you released) a Cipher look comes off.
+xi.squad.cipherWear = function(member, owner, mateId)
+    local ciphers = rawget(_G, 'SQUAD_CIPHERS')
+    if ciphers == nil then
+        return 0
+    end
+
+    -- (a problem is told in the log once, not at every look: the bots ask quietly)
+    local ok, model = pcall(ciphers.wear, member, owner, mateId)
+    if not ok and SQUAD_CAMPX.cipherTrouble ~= tostring(model) then
+        SQUAD_CAMPX.cipherTrouble = tostring(model)
+        print('[ciphers] look: ' .. SQUAD_CAMPX.cipherTrouble)
+    end
+
+    return ok and model or 0
+end
+
 -- when a look you choose shows: a mate out as a character changes by itself (bots_party.lua P.setLook)
 function SQUAD_CAMPX.lookApply(player, mate)
     if SQUAD_CAMPX.lookStock then
@@ -8648,9 +8666,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
-    -- Older menus can still ask for an appearance. Keep existing choices and collection unlocks.
+    -- (2026-12-03) !squad cipher ...: a mate drawn as a story character, once its Cipher was given to the squad or the story
+    -- unlocked it (squad_ciphers.lua; the Squads menu's Gear view, Look). (2027-01-01, the owner) for V2 mates too
     if action == 'cipher' or action == 'ciphers' then
-        say(player, 'V2 squadmates cannot wear Cipher looks. Your collection is saved. Use !squad unlocked to list unlocks.')
+        if rawget(_G, 'SQUAD_CIPHERS') == nil then
+            say(player, 'Cipher looks are not available (squad_ciphers.lua did not load).')
+            return
+        end
+
+        SQUAD_CIPHERS.command(player, squad, arg1, arg2, arg3, arg4, arg5)
         return
     end
 
@@ -9637,7 +9661,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (2026-12-03) Cipher looks (squad_ciphers.lua; servermenu 1.54): squadsheet:cipher|<model>|<name>|<engine>, then
         -- cipheropt|<model>|<name> for each look this mate can wear and cipherlock|<name>|<how> for the ones still to find
-        if rawget(_G, 'SQUAD_CIPHERS') ~= nil and type(xi.recruits) == 'table' and type(xi.recruits.newBodies) == 'function' then
+        if rawget(_G, 'SQUAD_CIPHERS') ~= nil then
             pcall(SQUAD_CIPHERS.sheet, player, mate, say)
         end
 

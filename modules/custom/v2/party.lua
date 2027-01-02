@@ -12,7 +12,7 @@
 --                               the squad chat's to answer, as party chat is: modules/custom/lua/squad_tell.lua)
 --   a Rule Set into rules       spawnRules, profileFor, profileFromRules
 --   a Blue Mage's blue magic    blueSet, blueLearn
---   how a mate looks            lookOf
+--   how a mate looks            lookOf, cipherWear
 --   towns                       townWait
 --   idle life                   idleEmote (the squad option Idle, !squad idle)
 --   gear given to a squad mate  gearOffer, gearTaken (2026-12-12: Classic's rules, the "you keep the item" switch too)
@@ -55,6 +55,7 @@ xi.v2.SHARED =
     blueSet          = true, -- (2026-12-12) the set its owner chose (!squad blu)
     blueLearn        = true, -- (2026-12-12) what it learns from a monster goes to its owner's squad
     lookOf           = true, -- (2026-12-12) the look its owner chose (!squad lockstyle)
+    cipherWear       = true, -- (2027-01-01) ... and the Cipher look over it: a story character (!squad cipher)
     townWait         = true, -- (2026-12-12) it goes home instead of into a town (!squad town on)
     idleEmote        = true, -- (2026-12-17) a calm emote while its player stands still: whose turn it is, by the squad's option Idle
     gearOffer        = true, -- (2026-12-12) gear offered to a squad mate: stays with the giver, or is used up

@@ -3113,8 +3113,9 @@ class SquadModule : public CPPModule
         // rules quiet in towns (CGambitsContainer::InTown) and the position "Behind the tank" (squad_position.h BehindTank)
         ::lua.set_function("SquadSuggest1210Engine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
-        // squad_ciphers.lua keeps a chosen look for later on an older one
-        ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });
+        // squad_ciphers.lua keeps a chosen look for later on an older one.
+        // 2 (2027-01-01): ... and sends a second costume's whole model number (char_update.cpp): squad_ciphers.lua way 2
+        ::lua.set_function("SquadCipherEngine", []() -> int32 { return 2; });
         ::lua.set_function("SquadTryAbilityRaw", squadTryAbility);
         ::lua.set_function("GetSquad", getSquad);
         ::lua.set_function("SaveSquadMate", saveSquadMate);

@@ -1,5 +1,6 @@
--- lua/squad_ciphers.lua: Cipher looks for squad mates (2026-12-03, the user). A mate drawn as a story character of its
--- own race; the Ciphers from battlefields, NMs, quests, missions and Ventures; the story unlocks.
+-- lua/squad_ciphers.lua: Cipher looks for squad mates (2026-12-03, the user). A mate drawn as a story character; the
+-- Ciphers from battlefields, NMs, quests, missions and Ventures; the story unlocks. (2027-01-01) The look on a mate that
+-- is out as a character (V2): the costume it gets, when it comes off, and what stays as it is.
 -- The file is loaded the way the map server loads a module file (the real modules/module_utils.lua) with the real
 -- quest, mission, zone and battlefield numbers, the real squad_ventures.lua, the server's own Trusts and item rows
 -- (data/trusts.yaml, sql/item_basic.sql), the zone data, and stand-in players. No server, no database; nothing is
@@ -331,7 +332,7 @@ quest(p, 'BASTOK', 'bastok', 'BLADE_OF_DARKNESS')
 mission(p, 'COP', 'cop', 'DAWN')
 C.checkMilestones(p)
 check(p.items[10112] == 1 and p.items[10173] == 1 and not C.has(p, C.byKey.zeid), 'a finished quest and mission hand over their Ciphers (Zeid, Selh\'teus): in the bags, not unlocked yet')
-check(said(p, '^Cipher: Zeid! %(for the quest Blade of Darkness%) Trade it to a Classic squadmate or use !squad give 10112 to unlock the look%.$') ~= nil, 'the line says why and what to do with it')
+check(said(p, '^Cipher: Zeid! %(for the quest Blade of Darkness%) Use !squad give 10112 to unlock the look for your squad %(Squads menu: Gear, Look, Give%)%.$') ~= nil, 'the line says why and what to do with it')
 check(#p.special == 2 and p.special[1][1] == 6390, 'the game\'s own "obtained" line is shown')
 clear(p)
 C.checkMilestones(p)
@@ -353,7 +354,7 @@ check(p.vars[C.VAR_GIVEN .. 'zeid'] == 1 and p.items[10112] == 1, 'a Cipher alre
 p = newPlayer({ free = 0 })
 quest(p, 'BASTOK', 'bastok', 'CIDS_SECRET')
 C.checkMilestones(p)
-check((p.items[10138] or 0) == 0 and C.has(p, C.byKey.cid) and said(p, 'Your bags are full. Saved to your collection') ~= nil,
+check((p.items[10138] or 0) == 0 and C.has(p, C.byKey.cid) and said(p, 'Your bags are full, so the look went straight to your squad') ~= nil,
     'with no room the look goes straight to the squad')
 
 p = newPlayer()
@@ -436,7 +437,7 @@ check(C.onVentureHome(p, { camp = 'Qufim Island', hours = 12 }, tell) == nil, 'n
 p = newPlayer({ free = 0 })
 told = {}
 C.onVentureHome(p, { camp = 'the Eastern Altepa Desert', hours = 12 }, tell)
-local short = #told >= 2
+local short = #told >= 1
 for _, line in ipairs(told) do short = short and #line <= 150 end
 check(short and C.has(p, C.byKey.arkhm), 'with full bags it goes to the squad, in lines short enough for the game')
 never()
@@ -517,6 +518,7 @@ local function send(who, text) sent[#sent + 1] = text end
 C.setMate(p, 8, 3011)
 C.sheet(p, humeF, send)
 check(sent[1] == 'squadsheet:cipher|3011|Lion|1', 'the first line: what the mate wears, and that this server draws it')
+check(sent[2] == 'squadsheet:cipherlive|1', 'then: a mate that is out changes at once (the menu shows no "when called again")')
 local opts, locks, shortLines = {}, {}, true
 for _, line in ipairs(sent) do
     shortLines = shortLines and #line <= 150
@@ -530,8 +532,18 @@ check(table.concat(locks, ';'):find('Nashmeira=finish the Aht Urhgan missions', 
 sent = {}
 SquadCipherEngine = nil
 C.sheet(p, galka, send)
-check(sent[1] == 'squadsheet:cipher|3021|Iron Eater|0', 'without the engine the menu is told so')
+check(sent[1] == 'squadsheet:cipher|3021|Iron Eater|1', 'a mate that is a character needs no engine: the menu offers it on any map server')
 SquadCipherEngine = function() return 1 end
+sent = {}
+p.items[10112], p.items[10159], p.items[10113] = 1, 1, 1      -- Zeid (not unlocked), Lion II (a later one), Lion (unlocked)
+C.sheet(p, galka, send)
+local give = {}
+for _, line in ipairs(sent) do
+    local item, name = line:match('^squadsheet:cipherbag|(%d+)|(.+)$')
+    if item then give[#give + 1] = item .. ' ' .. name end
+end
+check(table.concat(give, ',') == '10112 Zeid', 'the Ciphers in your bags the squad does not have yet, for the menu\'s Give (got ' .. table.concat(give, ',') .. ')')
+p.items[10112], p.items[10159], p.items[10113] = nil, nil, nil
 
 -----------------------------------
 section('!squad cipher')
@@ -549,7 +561,7 @@ check(said(p, '^Gregor %(Galka%): looks like Iron Eater%.$') ~= nil and said(p, 
     and said(p, '^To find: Ark Angel GK: a squad may bring it home from a venture%.$') ~= nil, 'a mate: what it wears, what fits, what is left for its race')
 clear(p)
 C.command(p, squad, '2', 'ayame')
-check(p.vars[C.VAR_MATE .. 8] == 3004 and said(p, '^Elsa now looks like Ayame%. Dismiss and call them again to apply%.$') ~= nil, 'by slot and key')
+check(p.vars[C.VAR_MATE .. 8] == 3004 and said(p, '^Elsa will look like Ayame when you call them%.$') ~= nil, 'by slot and key (not out: it shows when it is called)')
 C.command(p, squad, 'elsa', '3011')
 check(p.vars[C.VAR_MATE .. 8] == 3011, 'by name and model number (the menu sends the number)')
 C.command(p, squad, 'Elsa', 'aya')
@@ -571,7 +583,7 @@ C.command(p, squad, 'Nobody', 'lion')
 check(said(p, 'You have no squad mate called Nobody') ~= nil, 'an unknown mate')
 clear(p)
 C.command(p, squad, 'Gregor', 'off')
-check(p.vars[C.VAR_MATE .. 7] == nil and said(p, '^Gregor shows its own look again%. Dismiss and call them again to apply%.$') ~= nil, 'off')
+check(p.vars[C.VAR_MATE .. 7] == nil and said(p, '^Gregor shows its own look again%.$') ~= nil, 'off')
 clear(p)
 C.command(p, squad, 'unlock', 'zeid')
 check(not C.has(p, C.byKey.zeid) and said(p, 'no squad mate called unlock') ~= nil, 'unlock is nothing for a player')
@@ -587,7 +599,12 @@ check(C.find('Ark Angel HM').key == 'arkhm' and C.find('aahm').key == 'arkhm' an
 section('the pieces around it')
 -----------------------------------
 local squadLua = read(SERVER .. '/modules/custom/lua/squad.lua') or ''
-check(squadLua:find("if action == 'cipher' or action == 'ciphers' then", 1, true) ~= nil, 'squad.lua: !squad cipher')
+check(squadLua:find("if action == 'cipher' or action == 'ciphers' then", 1, true) ~= nil
+    and squadLua:find('SQUAD_CIPHERS.command(player, squad, arg1, arg2, arg3, arg4, arg5)', 1, true) ~= nil, 'squad.lua: !squad cipher')
+check(squadLua:find('\nxi.squad.cipherWear = function(member, owner, mateId)', 1, true) ~= nil
+    and (read(SERVER .. '/modules/custom/v2/party.lua') or ''):find('\n    cipherWear       = true,', 1, true) ~= nil
+    and (read(SERVER .. '/modules/custom/lua/bots_party.lua') or ''):find('xi.v2.party.cipherWear(bot, owner, mateId)', 1, true) ~= nil,
+    'a mate that is out asks for its look: bots_party.lua, through v2/party.lua, to squad.lua')
 check(squadLua:find('SQUAD_CIPHERS.onTrade(player, owner, trust, offer', 1, true) ~= nil, 'squad.lua: a Cipher traded to a mate')
 check(squadLua:find('SQUAD_CIPHERS.give(player, itemId)', 1, true) ~= nil, 'squad.lua: !squad give')
 check(squadLua:find('cipher    = cipherLook,', 1, true) ~= nil and squadLua:find("trust:setLocalVar('SQUAD_CIPHER', cipherLook)", 1, true) ~= nil,
@@ -597,6 +614,11 @@ check(squadLua:find('pcall(SQUAD_CIPHERS.sheet, player, mate, say)', 1, true) ~=
 check(squadLua:find("player:setCharVar('SQUAD_CIPHER_' .. mate.id, 0)", 1, true) ~= nil, 'squad.lua: a deleted mate\'s look is cleared')
 local squadCpp = read(SERVER .. '/modules/custom/cpp/squad.cpp') or ''
 check(squadCpp:find('spec.get_or("cipher", 0)', 1, true) ~= nil and squadCpp:find('"SquadCipherEngine"', 1, true) ~= nil, 'squad.cpp reads the look and sets the marker')
+local charUpdate = read(SERVER .. '/src/map/packets/char_update.cpp') or ''
+check(charUpdate:find('packet->CostumeId = PChar->m_Costume;', 1, true) ~= nil, 'char_update.cpp: every update of a character carries its costume (way 1)')
+check(squadCpp:find('"SquadCipherEngine", []() -> int32 { return 2; }', 1, true) ~= nil
+    and charUpdate:find('packet->GrapIDTbl[0] = PChar->m_Costume2;', 1, true) ~= nil and charUpdate:find('<< 8 | PChar->m_Costume2', 1, true) == nil,
+    'a map server that says 2 sends the second costume\'s whole model number (way 2)')
 local trustCpp = read(SERVER .. '/src/map/utils/trustutils.cpp') or ''
 check(trustCpp:find('PTrust->look.modelid = spec->cipherModel;', 1, true) ~= nil
     and (read(SERVER .. '/src/map/utils/trustutils.h') or ''):find('uint16 cipherModel{ 0 };', 1, true) ~= nil, 'trustutils draws it')
@@ -625,46 +647,168 @@ for _ in pairs(C.unlocked(p)) do unlockedNow = unlockedNow + 1 end
 check(#anyOpts == unlockedNow and unlockedNow > 2, 'the menu offers every unlocked look to any mate (' .. #anyOpts .. ' of ' .. unlockedNow .. ')')
 clear(p)
 C.command(p, squad, 'Elsa', 'iron', 'eater')
-check(p.vars[C.VAR_MATE .. 8] == 3021 and said(p, '^Elsa now looks like Iron Eater') ~= nil, 'a look of another race is accepted')
+check(p.vars[C.VAR_MATE .. 8] == 3021 and said(p, '^Elsa will look like Iron Eater') ~= nil, 'a look of another race is accepted')
 clear(p)
 local lockedKey
 for _, look in ipairs(C.sorted) do if not C.unlocked(p)[look.key] then lockedKey = look.key break end end
 C.command(p, squad, 'Gregor', lockedKey)
 check(lockedKey ~= nil and said(p, 'not unlocked yet') ~= nil, 'a locked look is still refused')
 
-section('New and Classic trade hints')
-local newSquad = true
-xi.recruits = {
-    newBodies = function()
-        return newSquad
-    end,
-}
+-----------------------------------
+section('what a Cipher says and does (2027-01-01: V2 squad mates wear the looks)')
+-----------------------------------
 p = newPlayer()
 for _, key in ipairs(C.VENTURE) do
     local look = C.byKey[key]
     clear(p)
     check(C.award(p, look, 'found near Valkurm Dunes') == 'item', 'award a Cipher')
     local text = table.concat(p.lines, ' ')
-    check(text:find(string.format('!squad give %d', look.item), 1, true) and text:find('collection') and text:find('V2')
-        and not text:find('Trade it'), 'collection only, no promise of a wearable V2 look')
+    check(text:find(string.format('!squad give %d', look.item), 1, true) and text:find('unlock the look for your squad', 1, true)
+        and not text:find('Trade it') and not text:find('cannot wear'), 'how to unlock it (the game greys it out in a trade to a character)')
     check(p.items[look.item] == 1 and not C.has(p, look), 'reading the hint consumes nothing')
     clear(p)
     C.give(p, look.item)
-    check(C.has(p, look) and p.items[look.item] == 0 and said(p, 'collection'), 'one used and the unlock is saved')
+    check(C.has(p, look) and p.items[look.item] == 0 and said(p, 'Your squad mates can look like ' .. look.name .. ' now'), 'one used and the look is the squad\'s')
     p.items[look.item] = 1
     C.give(p, look.item)
     check(p.items[look.item] == 1, 'a duplicate stays in the bag')
 end
-clear(p)
-C.sheet(p, galka)
-check(#p.lines == 0, 'no unusable Cipher choices in a New profile')
 p.free = 0
-check(C.award(p, C.byKey.lion) == 'squad' and C.has(p, C.byKey.lion) and said(p, 'collection'), 'full bags save the look')
-newSquad = false
+check(C.award(p, C.byKey.lion) == 'squad' and C.has(p, C.byKey.lion) and said(p, 'straight to your squad'), 'full bags save the look')
 clear(p)
 C.sheet(p, galka)
-check(said(p, 'squadsheet:cipheropt|3113|Ark Angel HM'), 'the same profile offers the saved look in Classic')
-check(longLine == nil, 'all trade hints fit the chat limit')
+check(said(p, 'squadsheet:cipheropt|3113|Ark Angel HM') and said(p, 'squadsheet:cipheropt|3011|Lion'), 'a mate\'s profile offers the looks')
+
+-----------------------------------
+section('the look on a mate that is out (2027-01-01, the user: Cipher looks for V2 squad mates)')
+-----------------------------------
+xi.effect = { COSTUME = 127, COSTUME_II = 585, ILLUSION = 258, MOUNTED = 252 }
+local serverVars, clock = {}, 5000
+GetServerVariable = function(name) return serverVars[name] or 0 end
+SetServerVariable = function(name, value) serverVars[name] = value end
+os.time = function() return clock end
+-- a character as the map server has it: two costume fields; a change sends one update
+local function newBody(id, race)
+    local b = { id = id, race = race or 1, one = 0, two = 0, sent = 0, effects = {} }
+    function b:getID() return self.id end
+    function b:getRace() return self.race end
+    function b:getCostume() return self.one end
+    function b:getCostume2() return self.two end
+    function b:setCostume(v) if self.one ~= v then self.one, self.sent = v, self.sent + 1 end end
+    function b:setCostume2(v) if self.two ~= v then self.two, self.sent = v, self.sent + 1 end end
+    function b:hasStatusEffect(effect) return self.effects[effect] == true end
+    return b
+end
+p = newPlayer()
+UnlockSquadItem(p.id, 10113)                                   -- Lion
+local out = newBody(501, 8)
+check(C.wear(out, p, 7) == 0 and out.sent == 0, 'no look chosen: nothing is sent')
+C.setMate(p, 7, 3011)
+check(C.wear(out, p, 7) == 3011 and out.one == 3011 and out.two == 0 and out.sent == 1, 'the chosen look goes on as a costume, on a mate of any race')
+C.wear(out, p, 7)
+check(out.sent == 1, 'asked again: nothing new is sent')
+local unlockReads, realUnlocks = 0, GetSquadUnlocks
+GetSquadUnlocks = function(charId) unlockReads = unlockReads + 1 return realUnlocks(charId) end
+local varReads = p.prefixReads
+for _ = 1, 5 do clock = clock + 5 C.wear(out, p, 7) end
+check(unlockReads == 0 and p.prefixReads == varReads, 'within 30 seconds the database is not asked again')
+clock = clock + 5
+C.wear(out, p, 7)
+C.wear(newBody(502), p, 8)
+check(unlockReads == 1 and p.prefixReads == varReads + 1, 'then once for the whole squad (the launcher may have changed a look)')
+GetSquadUnlocks = realUnlocks
+p.vars[C.VAR_MATE .. 7] = 3021                                -- (Iron Eater: not unlocked)
+check(C.wear(out, p, 7) == 0 and out.one == 0, 'a look that is not unlocked is not drawn: its own look')
+p.vars[C.VAR_MATE .. 7] = 3011
+C.wear(out, p, 7)
+
+out.effects[252] = true
+check(C.wear(out, p, 7) == 0 and out.one == 0, 'riding: its own body')
+out.effects[252] = nil
+check(C.wear(out, p, 7) == 3011 and out.one == 3011, 'off again: the look is back')
+xi.v2 = { member = { cardOf = function(bot) if bot:getID() == 501 then return 7, p.id end return nil end } }
+GetPlayerByID = function(id) return id == p.id and p or nil end
+local rides = { onEffectGain = function() end, onEffectLose = function() end }
+local mounted = {}
+for _, o in ipairs(module.overrides) do mounted[o.name] = o.func end
+applyOverride(rides, 'onEffectGain', mounted['xi.effects.mounted.onEffectGain'], 'xi.effects.mounted.onEffectGain', 'test')
+applyOverride(rides, 'onEffectLose', mounted['xi.effects.mounted.onEffectLose'], 'xi.effects.mounted.onEffectLose', 'test')
+rides.onEffectGain(out, {})
+check(out.one == 0, 'getting on: at once, not at the next look')
+rides.onEffectLose(out, {})
+check(out.one == 3011, 'getting off: back at once')
+local rider = newBody(900)
+rider.one = 3011                                              -- (a GM\'s own !costume 3011)
+rides.onEffectGain(rider, {})
+check(rider.one == 3011 and rider.sent == 0, 'a player who rides is none of its business')
+
+out.one, out.effects[127] = 1812, true                        -- (a frog song: the effect sets the costume itself)
+check(C.wear(out, p, 7) == 3011 and out.one == 1812, 'a frog song stays as long as it lasts')
+out.one, out.effects[127] = 0, nil                            -- (its end sets 0)
+C.wear(out, p, 7)
+check(out.one == 3011, 'and the look comes back after it')
+
+C.wear(out, nil, nil)
+check(out.one == 0, 'a character you released: our look comes off')
+out.one = 500
+C.wear(out, nil, nil)
+check(out.one == 500, 'a costume that is not a Cipher look is left alone')
+out.one = 0
+
+-- chosen in game: the mate that is out changes at once
+xi.squad.gearSave = { mateBody = function(player, mateId) return player == p and mateId == 7 and out or nil end }
+clear(p)
+C.command(p, squad, 'Gregor', 'lion')
+check(out.one == 3011 and said(p, '^Gregor now looks like Lion%.$') ~= nil, '!squad cipher on a mate that is out: at once')
+clear(p)
+C.command(p, squad, 'Gregor', 'off')
+check(out.one == 0 and said(p, '^Gregor shows its own look again%.$') ~= nil, 'and off at once')
+out.effects[252] = true
+clear(p)
+C.command(p, squad, 'Gregor', 'lion')
+check(out.one == 0 and said(p, '^Gregor now looks like Lion%. It shows when the ride is over%.$') ~= nil, 'riding: it says when it shows')
+out.effects[252] = nil
+clear(p)
+C.command(p, squad, 'Elsa', 'lion')
+check(said(p, '^Elsa will look like Lion when you call them%.$') ~= nil, 'a mate that is not out: when it is called')
+p.items[10112] = 1
+C.wear(out, p, 7)
+C.setMate(p, 7, 3010)
+check(C.wear(out, p, 7) == 0, 'Zeid is not unlocked yet')
+C.give(p, 10112)
+check(C.wear(out, p, 7) == 3010 and out.one == 3010, 'given to the squad: it counts at once, not half a minute later')
+
+-- the second way, for a GM to compare
+clear(p)
+C.command(p, squad, 'way', '2')
+check(C.way() == 1 and said(p, 'You have no squad mate called way') ~= nil, 'way is nothing for a player')
+p.gm = 1
+clear(p)
+SquadCipherEngine = function() return 1 end
+C.command(p, squad, 'way', '2')
+check(C.way() == 1 and out.one == 3010 and out.two == 0 and said(p, 'way 2 needs the rebuilt map server') ~= nil, 'an older map server stays with way 1, and says so')
+SquadCipherEngine = function() return 2 end
+clear(p)
+C.command(p, squad, 'way', '2')
+check(C.way() == 2 and out.one == 0 and out.two == 3010 and said(p, 'in way 2%.') ~= nil and serverVars['[Cipher]Way'] == 2, 'way 2: the model takes the place of race and face, at once, and the world keeps it')
+out.effects[252] = true
+C.wear(out, p, 7)
+check(out.one == 0 and out.two == 0, 'riding in way 2: its own body')
+out.effects[252] = nil
+C.wear(out, p, 7)
+out.one, out.effects[127] = 1812, true
+C.wear(out, p, 7)
+check(out.one == 1812 and out.two == 0, 'a frog song in way 2: the frog, and nothing under it')
+out.one, out.effects[127] = 0, nil
+C.command(p, squad, 'way', '1')
+check(out.one == 3010 and out.two == 0, 'back to way 1')
+C.command(p, squad, 'way', '2')
+C.wear(out, nil, nil)
+check(out.one == 0 and out.two == 0, 'released in way 2: our look comes off')
+C.command(p, squad, 'way', '1')
+p.gm = 0
+os.time = realTime
+check(longLine == nil, 'every line fits the chat limit')
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end

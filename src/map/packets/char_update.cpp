@@ -401,7 +401,9 @@ void CCharUpdatePacket::updateWith(CCharEntity* PChar, ENTITYUPDATE type, uint8 
 
         if (PChar->m_Costume2 != 0)
         {
-            packet->GrapIDTbl[0] = look->race << 8 | PChar->m_Costume2;
+            // (XI: Forever Offline, 2027-01-01) the model number as it is, as 0x051 sends it to the character itself. With
+            // the race mixed in, a model above 255 was drawn as another one on most races (squad_ciphers.lua, way 2).
+            packet->GrapIDTbl[0] = PChar->m_Costume2;
             packet->GrapIDTbl[8] = 0xFFFF;
         }
 

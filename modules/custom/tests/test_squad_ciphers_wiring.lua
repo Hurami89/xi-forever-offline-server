@@ -1,9 +1,10 @@
--- V2 calls preserve old Cipher choices and never spawn Trusts. Ciphers can still be
--- collected, but the menu must not offer them as clothing. The real squad.lua and
+-- Cipher looks through squad.lua itself: !squad cipher, !squad give, the sheet's lines for the Squads menu, a deleted
+-- mate, and (2027-01-01) the look on a mate that is out as a character (V2): xi.squad.cipherWear. A V2 call never spawns
+-- a Trust and keeps the choice. The real squad.lua and
 -- squad_ciphers.lua, with the item functions from the repository's SQL seed files (squad_item_names_fixture.lua) and
 -- stand-ins for the player, the mate and the map server's functions. No server, no database; nothing is written.
 --   luajit test_squad_ciphers_wiring.lua <server>/modules/custom/lua <server>/scripts/globals/gambits.lua
---                                        <server>/scripts/enum/job_ability.lua <server>/sql
+--                                        <server>/scripts/enum/job_ability.codegen.lua <server>/sql
 local LUA, GAMBITS, JA_ENUM, SQL = arg[1], arg[2], arg[3], arg[4]
 assert(LUA and GAMBITS and JA_ENUM and SQL, 'usage: test_squad_ciphers_wiring.lua <lua folder> gambits.lua job_ability.lua <sql>')
 local here = (arg[0]:match('^(.*)[/\\][^/\\]*$') or '.')
@@ -115,25 +116,33 @@ local function run(p, ...)
 end
 
 -- ================================================================= !squad cipher
-section('Old choices survive requests from old menus')
-local p = reset({}, { 10112 })
-p.vars.SQUAD_CIPHER_7 = 3010
+section('!squad cipher, through squad.lua\'s own command')
+local p = reset({}, { 10112 })                       -- the squad has Zeid's look
 local said = run(p, 'cipher')
-check(has(said, 'V2 squadmates cannot wear Cipher looks'), 'explain the old command')
-said = run(p, 'CIPHERS', '1', 'off')
-check(has(said, 'collection') and p.vars.SQUAD_CIPHER_7 == 3010, 'keep the saved look')
-said = run(p, 'cipher', 'Gregor', 'lion')
-check(has(said, 'collection') and p.vars.SQUAD_CIPHER_7 == 3010, 'a stale menu cannot change the saved look')
+check(has(said, 'Cipher looks: 1 of 47.') and has(said, 'Galka: Zeid'), '!squad cipher lists the squad\'s looks: ' .. said)
+said = run(p, 'cipher', '1')
+check(has(said, 'Gregor (Galka): its own look.') and has(said, 'Can wear: Zeid.'), '!squad cipher 1: what the mate can wear: ' .. said)
+said = run(p, 'cipher', 'Gregor', 'zeid')
+check(p.vars.SQUAD_CIPHER_7 == 3010 and has(said, 'Gregor will look like Zeid when you call them.'), '!squad cipher Gregor zeid: ' .. said)
+said = run(p, 'CIPHERS', '1', 'lion')
+check(p.vars.SQUAD_CIPHER_7 == 3010 and has(said, 'Gregor cannot look like Lion: not unlocked yet'), 'a locked look is refused: ' .. said)
 
-section('V2 menus')
-for _, engine in ipairs({ 0, 1 }) do
+section('the Squads menu: the sheet\'s Cipher lines and the cap word')
+for _, engine in ipairs({ 0, 1, 2 }) do
     SquadCipherEngine = function()
         return engine
     end
     said = run(p, 'sheet', '1')
-    check(has(said, 'squadsheet:end') and not has(said, 'squadsheet:cipher'), 'no wearable options with either engine')
+    local cipherAt, endAt = said:find('squadsheet:cipher|3010|Zeid|1', 1, true), said:find('squadsheet:end', 1, true)
+    check(cipherAt ~= nil and endAt ~= nil and cipherAt < endAt, 'the Cipher line before the end of the sheet, on any map server (' .. engine .. ')')
+    check(has(said, 'squadsheet:cipheropt|3010|Zeid') and has(said, 'squadsheet:cipherlock|Iron Eater|reach rank 7 in a nation'), 'what the mate can wear and can still find')
 end
+p.bag[10113] = 1
+said = run(p, 'sheet', '1')
+check(has(said, 'squadsheet:cipherbag|10113|Lion') and not has(said, 'squadsheet:cipherbag|10112'), 'a Cipher in your bags the squad does not have yet')
+p.bag[10113] = nil
 said = run(p, 'panel')
+check(has(said:match('squadpanel:cap2|[^\n]*') or '', ',cipher'), 'the panel offers Ciphers')
 local cap3 = said:match('squadpanel:cap3|[^\n]*') or ''
 check(has(cap3, ',bodymode,bodies1') and #cap3 <= 148, 'the older menu knows to hide its switch')
 check(has(said, 'squadpanel:body|new|1'), 'the older menu uses character attack ranges')
@@ -176,11 +185,49 @@ xi.squad.callMate(p, W.squad[1])
 check(#W.spawns == 0 and has(p.printed[#p.printed], 'Squadmates V2 is unavailable'), 'a missing V2 handler cannot summon a Trust')
 check(p.vars.SQUAD_CIPHER_7 == 3010 and W.unlocks[10112], 'the original choice and collection are preserved')
 
+-- ================================================================= the look on the mate that is out
+section('the look on a mate that is out: xi.squad.cipherWear')
+local function newBody(race)
+    local b = { one = 0, two = 0 }
+    function b:getID() return 21000001 end
+    function b:getRace() return race end
+    function b:getZoneID() return 116 end
+    function b:getObjType() return xi.objType.PC end
+    function b:getCostume() return self.one end
+    function b:getCostume2() return self.two end
+    function b:setCostume(v) self.one = v end
+    function b:setCostume2(v) self.two = v end
+    function b:hasStatusEffect() return false end
+    return b
+end
+local body = newBody(8)
+check(xi.squad.cipherWear(body, p, 7) == 3010 and body.one == 3010, 'squad.lua hands it to squad_ciphers.lua: Gregor is drawn as Zeid')
+xi.squad.cipherWear(body, nil, nil)
+check(body.one == 0, 'without an owner (an invited bot, a released character) it comes off')
+xi.v2 = { member = { cardOf = function(entity) if entity == body then return 7, 4 end return nil end } }
+function p:getParty() return { self, body } end
+function p:getPartyWithTrusts() return { self, body } end
+said = run(p, 'cipher', 'Gregor', 'zeid')
+check(body.one == 3010 and has(said, 'Gregor now looks like Zeid.') and not has(said, 'call'), 'chosen while it is out: it changes at once: ' .. said)
+said = run(p, 'cipher', 'Gregor', 'off')
+check(body.one == 0 and has(said, 'Gregor shows its own look again.'), 'off: at once too: ' .. said)
+local kept, lines = SQUAD_CIPHERS, #LOG
+SQUAD_CIPHERS = { wear = function() error('broken on purpose') end }
+check(xi.squad.cipherWear(body, p, 7) == 0 and xi.squad.cipherWear(body, p, 7) == 0 and #LOG == lines + 1 and has(LOG[#LOG], 'broken on purpose'),
+    'a problem in the Cipher file is told in the log once, and the mate keeps playing')
+table.remove(LOG)
+SQUAD_CIPHERS = nil
+check(xi.squad.cipherWear(body, p, 7) == 0, 'without the Cipher file nothing happens')
+said = run(p, 'cipher')
+check(has(said, 'Cipher looks are not available'), 'and !squad cipher says so: ' .. said)
+SQUAD_CIPHERS = kept
+rawset(xi, 'v2', nil)
+
 -- ================================================================= giving a Cipher
 section('a Cipher given to the squad: !squad give, and traded to a mate')
 p = reset({ 10113 })
 said = run(p, 'give', '10113')
-check(W.unlockCalls[1] == 10113 and p.deleted[1] == 10113 and has(said, 'saved to your collection') and has(said, 'V2 squadmates cannot wear Cipher looks'), '!squad give 10113: ' .. said)
+check(W.unlockCalls[1] == 10113 and p.deleted[1] == 10113 and has(said, 'You give the Cipher: Lion to your squad') and has(said, 'Your squad mates can look like Lion now'), '!squad give 10113: ' .. said)
 -- (2026-12-14, Discord krazy) by its name as the game shows it, colon and all
 p = reset({ 10113 })
 said = run(p, 'give', 'Cipher:', 'Lion')
@@ -198,7 +245,7 @@ function mate:getMaster() return p end
 local ok, err = pcall(xi.squad.onTrade, p, mate, { { itemId = 10114, slot = 3, quantity = 1 } })
 said = table.concat(p.printed, '\n')
 check(ok and W.unlockCalls[1] == 10114 and p.deleted[1] == 10114, 'Cipher: Tenzen traded to a mate: used up, and the squad has the look: ' .. tostring(err))
-check(has(said, 'Your squad mates can look like Tenzen now'), 'a Classic look is available to any race: ' .. said)
+check(has(said, 'Your squad mates can look like Tenzen now'), 'the look is available to any race: ' .. said)
 p = reset({ 10159 })
 ok, err = pcall(xi.squad.onTrade, p, mate, { { itemId = 10159, slot = 3, quantity = 1 } })
 check(ok and #W.unlockCalls == 0 and p.bag[10159] == 1 and has(table.concat(p.printed, '\n'), 'from after this world\'s era'), 'a later Cipher (Lion II) is refused and kept: ' .. tostring(err))

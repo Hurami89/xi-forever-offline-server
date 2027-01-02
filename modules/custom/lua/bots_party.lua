@@ -1698,16 +1698,19 @@ end
 -- (2026-12-12, Discord thecursedcometh: "V2 squad not using lockstyle") a squad mate's character shows the look its owner chose
 -- (!squad lockstyle), looked at every 5 seconds: a new choice, other gear or a new area needs no new call. An invited bot, or a
 -- character that is no mate's any more, shows what it wears. Needs the rebuilt server (SquadBodyLook).
+-- (2027-01-01, the owner) then the Cipher look its owner chose (!squad cipher): the whole character drawn as a story character, over
+-- all of that. In a new area it is looked at right away: the character is loaded afresh there, without a costume.
 function P.setLook(bot, st)
-    if not rawget(_G, 'SquadBodyLook') or os.time() < (st.lookAt or 0) then
+    local zone = bot:getZoneID()
+    if not rawget(_G, 'SquadBodyLook') or (os.time() < (st.lookAt or 0) and st.lookZone == zone) then
         return
     end
 
-    st.lookAt = os.time() + 5
-    local looks = nil
+    st.lookAt, st.lookZone = os.time() + 5, zone
+    local looks, owner = nil, nil
     local mateId, ownerId = xi.v2.member.cardOf(bot)
     if mateId then
-        local owner = GetPlayerByID(ownerId)
+        owner = GetPlayerByID(ownerId)
         if owner == nil then
             return -- (its owner is not in the world: it stays as it is)
         end
@@ -1716,6 +1719,9 @@ function P.setLook(bot, st)
     end
 
     SquadBodyLook(bot, looks)
+    if xi.v2.party.cipherWear then
+        xi.v2.party.cipherWear(bot, owner, mateId)
+    end
 end
 
 -- (spells from scrolls) a Blue Mage bot learns blue magic (18+) from what it defeats, 15% per spell, like a squad

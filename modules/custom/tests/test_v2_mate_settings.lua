@@ -455,6 +455,25 @@ do
     PB.setLook(guest, {})
     check(#shown == 6 and shown[6][2] == nil, 'an invited bot shows what it wears')
 
+    -- (2027-01-01, the owner) a Cipher look goes over all of that, through the same door (xi.v2.party.cipherWear)
+    local asked, kept = {}, rawget(_G, 'SQUAD_CIPHERS')
+    SQUAD_CIPHERS = { wear = function(bot, owner, mateId) asked[#asked + 1] = { bot, owner, mateId, #shown } return 0 end }
+    st.lookAt = 0
+    PB.setLook(war, st)
+    check(#asked == 1 and asked[1][1] == war and asked[1][2] == p and asked[1][3] == 7 and asked[1][4] == 7, 'a Cipher look is asked for after the lockstyle, for this mate of this player')
+    PB.setLook(war, st)
+    check(#asked == 1, 'every five seconds, as the lockstyle')
+    war.zone = 101
+    PB.setLook(war, st)
+    check(#asked == 2, 'in a new area right away')
+    war.zone = 116
+    PB.setLook(guest, {})
+    check(#asked == 3 and asked[3][1] == guest and asked[3][2] == nil and asked[3][3] == nil, 'an invited bot: no owner, so a look that is left comes off')
+    PLAYER, st.lookAt = nil, 0
+    PB.setLook(war, st)
+    check(#asked == 3, 'its owner not in the world: it stays as it is')
+    PLAYER, SQUAD_CIPHERS = p, kept
+
     -- (2026-12-17, Discord Syfin) bots.lua asks for the look for every bot, not only inside the Blue Mage block: a WAR/NIN
     -- mate was never locked
     local h = assert(io.open(LUA_DIR .. '/bots.lua', 'rb'))
