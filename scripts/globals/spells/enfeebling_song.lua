@@ -142,6 +142,21 @@ end
 -----------------------------------
 -- Casts an enfeebling song.
 -----------------------------------
+-- (XI: Forever Offline) what its magic accuracy is worked out with -> effect, bonus | nil: not in this table
+xi.spells.enfeebling.getSongAccuracyData = function(caster, spellId)
+    local row = pTable[spellId]
+    if row == nil then
+        return nil
+    end
+
+    local bonus = 0
+    if row[column.SONG_EFFECT] == xi.effect.NONE then -- Finale
+        bonus = 175 + (caster:getMod(row[column.SONG_MODIFIER]) + caster:getMod(xi.mod.ALL_SONGS_EFFECT)) * 5
+    end
+
+    return row[column.SONG_EFFECT], bonus
+end
+
 xi.spells.enfeebling.useEnfeeblingSong = function(caster, target, spell)
     local spellId      = spell:getID()
     local spellElement = spell:getElement()

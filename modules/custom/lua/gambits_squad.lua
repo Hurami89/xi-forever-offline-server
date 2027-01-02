@@ -643,7 +643,7 @@ end
 -- "1,PARTY,HPP_LT,50,,,f,CURE,[,LEVEL[,ID]]" -> a M1.1 rule table, or nil + why
 function G.decodeRule(text, index)
     local f = splitPlain(text, ',')
-    -- (2026-12-14, gear swaps, cap gearset1) a 17th field: the name of the rule's gear set, "_" for a space ("MP_recovery")
+    -- (2026-12-14, gear swaps, cap gearset1) a 17th field once named the rule's gear set; read and left out since 2027-01-02
     -- (alliances, cap ally1) the wide form: 28 fields, fields 1 to 18 as upstream's 18-field form ("" = no gear set, no
     -- start set), then conditions 5 to 8, scope, tactics
     -- (2026-12-15) the wide form (alliances) only while they are switched on: off, the release's answer
@@ -781,39 +781,13 @@ function G.decodeRule(text, index)
 
     -- (version 12) the long form: subjects, conditions 3 and 4, flags. Back to the rule's shape: cond / cond2 when that
     -- still says it all (squad_rulesets.lua R.setConds), else conds.
-    -- (2026-12-15) an 18th field: the gear set for the start of the cast (rule.gss). The 17th is then empty when the rule has
-    -- no set of its own.
-    if
-        #f == 17 or
-        #f == 18 or
-        (#f == 28 and (f[17] ~= '' or f[18] ~= ''))
-    then
-        local okG, Rg = pcall(require, 'modules/custom/lua/squad_rulesets')
-        local usable = okG and type(Rg) == 'table' and type(Rg.gearSetName) == 'function'
-        local name = string.gsub(f[17], '_', ' ')
-        if (f[17] == '' and #f == 17) or (f[17] ~= '' and not (usable and Rg.gearSetName(name))) then
-            return nil, 'rule ' .. index .. ': the gear set must be a set\'s name'
-        end
-
-        if f[17] ~= '' then
-            rule.gs = name
-        end
-
-        if #f == 18 or (#f == 28 and f[18] ~= '') then
-            local start = string.gsub(f[18], '_', ' ')
-            if f[18] == '' or not (usable and Rg.gearSetName(start)) then
-                return nil, 'rule ' .. index .. ': the gear set for the start must be a set\'s name'
-            end
-
-            rule.gss = start
-        end
-    end
-
+    -- (2027-01-02, the owner) fields 17 and 18 once named the rule's gear sets (rule.gs, rule.gss). Gear is chosen in Squads > Gear >
+    -- When to wear now (squad_gearwhen.lua): a line that still names one is taken without it.
     if #f >= 16 then
         local list, gap = {}, false
         local pairsOf = { { 3, 4 }, { 5, 6 }, { 12, 13 }, { 14, 15 } }
         if #f == 28 then
-            -- (alliances) conditions 5 to 8 (fields 19 to 26; fields 17 and 18 are the gear sets')
+            -- (alliances) conditions 5 to 8 (fields 19 to 26; fields 17 and 18 once named gear sets)
             for at = 19, 25, 2 do
                 pairsOf[#pairsOf + 1] = { at, at + 1 }
             end
@@ -923,7 +897,7 @@ end
 local RULE_KEYS = { id = true, on = true, target = true, cond = true, cond2 = true, action = true, retry = true, level = true,
                     include = true, exclude = true, conds = true, wake = true, ooc = true, early = true, -- (version 9: role filters; 12: conds, wake; ooc 2026-12-05)
                     scope = true, tactics = true, notTactics = true, turn = true, free2hr = true, -- (alliances, cap ally1)
-                    gs = true, gss = true } -- (gear swaps: the rule's gear set, the 17th field; 2026-12-15 its start set, the 18th)
+                    gs = true, gss = true } -- (a gear set of a rule saved before 2027-01-02: known, and not sent)
 -- (2026-12-15) the keys above that only alliances use: with alliances switched off a rule with one is not carried, as the
 -- release carries no key it does not know
 local allyRuleKeys = { scope = true, tactics = true, notTactics = true, turn = true, free2hr = true }
@@ -1161,47 +1135,23 @@ function G.encodeRule(rule, index)
 
     local fields = { rule.on == false and '0' or '1', G.joinTarget(rule.target, rule.include, rule.exclude), c1, a1,
                      c2, a2, kind, name or '', retry }
-    -- (2026-12-14, gear swaps) the rule's gear set: always the long form, with the name as a 17th field ("_" for a space)
-    local gearSet = nil
-    if rule.gs ~= nil then
-        if type(rule.gs) ~= 'string' or rule.gs == '' or string.find(rule.gs, '[^%w %-%.]') then
-            return nil
-        end
-
-        gearSet = string.gsub(rule.gs, ' ', '_')
-        long = true
-    end
-
-    local startSet = nil -- (2026-12-15) the set for the start of the cast: an 18th field
-    if rule.gss ~= nil then
-        if type(rule.gss) ~= 'string' or rule.gss == '' or string.find(rule.gss, '[^%w %-%.]') then
-            return nil
-        end
-
-        startSet = string.gsub(rule.gss, ' ', '_')
-        long = true
-    end
-
     if long and not wide then
         -- (version 12) the long form, always all 16 fields
         fields[10], fields[11] = level, id
         fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
         fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
         fields[16] = (rule.wake == true and 'w' or '') .. (rule.ooc == true and 'o' or '') .. (rule.early == true and 'e' or '')
-        fields[17] = gearSet or (startSet and '' or nil)
-        fields[18] = startSet
         return table.concat(fields, ',')
     end
 
     if wide then
-        -- (fields 17 and 18: the gear set and the start set, "" for none, as upstream's 18-field form has them)
+        -- (fields 17 and 18: the places of the gear sets a rule once named, always empty)
         fields[10], fields[11] = level, id
         fields[12], fields[13] = conds[3] and conds[3][1] or '', conds[3] and conds[3][2] or ''
         fields[14], fields[15] = conds[4] and conds[4][1] or '', conds[4] and conds[4][2] or ''
         fields[16] = string.format('%s%s%s%s%s', rule.wake == true and 'w' or '', rule.ooc == true and 'o' or '', rule.early == true and 'e' or '',
             rule.turn == true and 't' or '', rule.free2hr == true and 'x' or '')
-        fields[17] = gearSet or ''
-        fields[18] = startSet or ''
+        fields[17], fields[18] = '', ''
         for i = 5, 8 do
             fields[#fields + 1] = conds[i] and conds[i][1] or ''
             fields[#fields + 1] = conds[i] and conds[i][2] or ''
@@ -2066,19 +2016,6 @@ function G.capsMore2()
         words[#words + 1] = 'rulestat1'
     end
 
-    -- (2026-12-14, gear swaps for squads) gearset1: a rule line may have a 17th field, the name of its gear set; the requests
-    -- gsets (the player's gear sets of a job), gmode and gmodeset (a Rule Set's sets for Fighting, Idle and Resting). Only
-    -- with the map server that keeps the sets and tells the engine a rule's set (squad_gearsets.lua, custom/v2/gearswap.lua)
-    if G.gearSets() ~= nil then
-        words[#words + 1] = 'gearset1'
-        -- (2026-12-15) gearset2: an 18th field on a rule line, the gear set for the start of a cast or a shot (rule.gss)
-        local v2 = rawget(xi, 'v2')
-        local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
-        if R ~= nil and type(R.GEAR_START_ACTIONS) == 'table' and type(swap) == 'table' and type(swap.started) == 'function' then
-            words[#words + 1] = 'gearset2'
-        end
-    end
-
     -- (2026-12-13) hatename1: the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE; offered in catm
     -- "jmfsohgw" (w = a plain name, squad_rulesets.lua R.plainName)
     if R ~= nil and type(R.hateNameReady) == 'function' and R.hateNameReady() then
@@ -2185,12 +2122,6 @@ function G.capsMore2()
         words[#words + 1] = 'optjobs1'
     end
 
-    -- (2026-12-30, Discord squad-suggestions) pactgear1: a Blood Pact rule may name a gear set (field 17; no start set), worn
-    -- when the pact is really used (bots_pets.lua Pets.usePact, custom/v2/gearswap.lua kind 'pact')
-    if G.gearSets() ~= nil and R ~= nil and type(R.pactGearReady) == 'function' and R.pactGearReady() then
-        words[#words + 1] = 'pactgear1'
-    end
-
     -- (2026-12-30, Discord squad-suggestions) smnset1: a Summoner's Rule Set may carry Default avatar, Normal attacks and
     -- Between pulls (set.smn, each optional); the requests smnmode and smnmodeset
     if G.smnSetReady() then
@@ -2233,17 +2164,6 @@ function G.capsMore2()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
--- ---------------------------------------------------------------- (2026-12-14, capability "gearset1") gear sets
--- squad_gearsets.lua when this map server keeps the sets and can tell the engine a rule's set, else nil
-function G.gearSets()
-    local ok, Gs = pcall(require, 'modules/custom/lua/squad_gearsets')
-    if not ok or type(Gs) ~= 'table' or type(Gs.engine) ~= 'function' or not Gs.engine() or rawget(_G, 'SetGambitGearSet') == nil then
-        return nil
-    end
-
-    return Gs
-end
-
 local function wireName(name)
     return (string.gsub(tostring(name or ''), ' ', '_'))
 end
@@ -2256,161 +2176,10 @@ local function plainName(word)
     return (string.gsub(word, '_', ' '))
 end
 
--- (2026-12-15, the owner's screenshot: the 0 TP warning stood on a Rule Set whose Idle set held the very staff the mate wears
--- anyway) do the weapons a mate holds in a fight and out of one really differ? Asked of every squad mate of the player that
--- has this Rule Set chosen for its job: its outfit for that job (the Squads menu's Gear view) with each mode's set laid over
--- it, as modules/custom/v2/gearswap.lua does (overlay), Main, Sub and Ranged compared. A mate with Lock weapons never differs.
---   -> 1, <mate name>   that mate begins every fight with 0 TP
---      0, '-'           no mate that runs it changes weapon
---      2, '-'           no mate runs it: it cannot be said
-function G.gearWeaponsDiffer(player, set, gear)
-    local R, Gs = rulesets(), G.gearSets()
-    local jobId = R and R.JOB_IDS and R.JOB_IDS[set.job] or nil
-    local v2 = rawget(xi, 'v2')
-    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
-    if Gs == nil or jobId == nil or type(swap) ~= 'table' or type(swap.overlay) ~= 'function' or type(R.resolve) ~= 'function' then
-        return 2, '-'
-    end
-
-    local function weapons(name)
-        local found = name and Gs.find(player, jobId, name) or nil
-        local out = {}
-        for slot = 0, 2 do
-            out[slot] = found and found.items[slot] or nil
-        end
-
-        return out
-    end
-
-    local inFight, outOf = weapons(gear.fight), weapons(gear.idle)
-    local runs = 0
-    local store = R.load()
-    for _, mate in ipairs(squadOf(player)) do
-        local okR, chosen = false, nil
-        if mate.id and not mate.me and not mate.bot then
-            okR, chosen = pcall(R.resolve, player, mate.id, jobId, store, true)
-        end
-
-        if okR and type(chosen) == 'table' and chosen.num == set.num then
-            runs = runs + 1
-            if player:getCharVar((swap.LOCK_VAR or 'SQUAD_GSLOCK_') .. mate.id) ~= 1 then
-                local outfit = type(mate.equip) == 'table' and mate.equip[jobId] or {}
-                local function held(pieces)
-                    local base = {}
-                    for slot = 0, 2 do
-                        base[slot] = tonumber(outfit[slot]) ~= 0 and tonumber(outfit[slot]) or nil
-                    end
-
-                    local okO, worn = pcall(swap.overlay, base, pieces)
-                    return (okO and type(worn) == 'table') and worn or base
-                end
-
-                local a, b = held(inFight), held(outOf)
-                for slot = 0, 2 do
-                    if a[slot] ~= b[slot] then
-                        return 1, wireName(mate.name or '?')
-                    end
-                end
-            end
-        end
-    end
-
-    return runs > 0 and 0 or 2, '-'
-end
-
-local function modeReply(player, id, set, gear)
-    local differ, who = 2, '-'
-    local ok, d, name = pcall(G.gearWeaponsDiffer, player, set, gear)
-    if ok and d ~= nil then
-        differ, who = d, name
-    end
-
-    G.reply(player, id, 'gmode', gear.fight and wireName(gear.fight) or '-', gear.idle and wireName(gear.idle) or '-',
-        gear.rest and wireName(gear.rest) or '-', differ, who)
-    G.reply(player, id, 'end', 1) -- (the editor's read request ends with the count of lines)
-end
-
--- !gsq <id> gsets <JOB>: the player's gear sets of that job -> gset|<no>|<name>|<1 = it holds a weapon>|<pieces> ..., end|<n>
-requests.gsets = function(player, w)
-    local Gs, R = G.gearSets(), rulesets()
-    local job = R and R.JOB_IDS and R.JOB_IDS[w[3] or ''] or nil
-    if Gs == nil or job == nil then
-        G.reply(player, w[2], 'err', 'badreq', Gs == nil and 'this server does not keep gear sets' or 'gsets needs a job')
-        return
-    end
-
-    local list = Gs.list(player, job)
-    if list == nil then
-        G.reply(player, w[2], 'err', 'server', 'your gear sets could not be read')
-        return
-    end
-
-    for _, set in ipairs(list) do
-        local n = 0
-        for _ in pairs(set.items) do
-            n = n + 1
-        end
-
-        G.reply(player, w[2], 'gset', set.no, wireName(set.name), Gs.hasWeapon(set) and 1 or 0, n)
-    end
-
-    G.reply(player, w[2], 'end', #list)
-end
-
--- !gsq <id> gmode <num>: the gear sets a Rule Set names for its mate's modes -> gmode|<fight>|<idle>|<rest>|<differ>|<mate>
--- ("-" = none; differ and mate: G.gearWeaponsDiffer; an editor before 0.4.44 reads the first three)
-requests.gmode = function(player, w)
-    local R = rulesets()
-    local set = R and R.load().byNum[tonumber(w[3] or '') or -1] or nil
-    if G.gearSets() == nil or set == nil or not visible(set, player:getID()) then
-        G.reply(player, w[2], 'err', set == nil and 'missing' or 'badreq', 'no usable Rule Set with that number')
-        return
-    end
-
-    modeReply(player, w[2], set, type(set.gear) == 'table' and set.gear or {})
-end
-
--- !gsq <id> gmodeset <num> <fight|-> <idle|-> <rest|->: saved on the Rule Set (its rules are not touched)
-requests.gmodeset = function(player, w)
-    local R, St = rulesets(), store()
-    local num = tonumber(w[3] or '')
-    if G.gearSets() == nil or R == nil or St == nil or num == nil or type(St.setGear) ~= 'function' then
-        G.reply(player, w[2], 'err', 'badreq', 'gmodeset needs a Rule Set number')
-        return
-    end
-
-    local gear = { fight = plainName(w[4]), idle = plainName(w[5]), rest = plainName(w[6]) }
-    local problems = R.gearProblems(gear)
-    if #problems > 0 then
-        G.reply(player, w[2], 'err', 'invalid', problems[1])
-        return
-    end
-
-    local ok, code, why = St.setGear(num, gear, player:getID())
-    if not ok then
-        G.reply(player, w[2], 'err', code or 'server', why or 'the Rule Set could not be saved')
-        return
-    end
-
-    -- (2026-12-15, the owner: an Idle set chosen while the mate was out never went on) the mates that are out and run this
-    -- Rule Set are told now, not at their next call (modules/custom/v2/gearswap.lua S.changed)
-    local v2 = rawget(xi, 'v2')
-    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
-    if type(swap) == 'table' and type(swap.changed) == 'function' and type(R.resolve) == 'function' then
-        pcall(swap.changed, player, gear, function(mateId, jobId)
-            local set = R.resolve(player, mateId, jobId)
-            return type(set) == 'table' and set.num == num
-        end)
-    end
-
-    local saved = R.load().byNum[num]
-    modeReply(player, w[2], type(saved) == 'table' and saved or { num = num, job = '' }, gear)
-end
-
 -- ---------------------------------------------------------------- (2026-12-30, capability "smnset1") Summoner settings in a Rule Set
 -- (Discord squad-suggestions; the owner: optional in the set) Default avatar, Normal attacks and Between pulls may be kept on a
 -- Summoner's Rule Set (set.smn, squad_summoner.lua S.setProblems): one that is there wins over the mate's own for every
--- Summoner that runs the set. Kept on the set by itself, as its gear sets for the modes are (gmode / gmodeset above).
+-- Summoner that runs the set. Kept on the set by itself: a Save of the rules leaves it alone.
 function G.smnSetReady()
     local R, St = rulesets(), store()
     local okS, Smn = pcall(require, 'modules/custom/lua/squad_summoner')

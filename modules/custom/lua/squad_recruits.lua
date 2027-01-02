@@ -1914,6 +1914,7 @@ local function copyVars(owner, from, to)
         n = n + 1
     end
 
+    pcall(function() require('modules/custom/lua/squad_gearwhen').moveMate(owner, from, to) end) -- (2027-01-02) its own rows in When to wear
     return n
 end
 

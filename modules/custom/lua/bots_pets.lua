@@ -637,7 +637,7 @@ local function freeWard(bot, S, name)
 end
 
 -- (2026-12-30, Discord squad-suggestions: a gear set on a Blood Pact rule) gearSet: the number of the rule's gear set
--- (custom/v2/gearswap.lua S.rule; 0 or nil = none). The set goes on right before the Blood Pact is used, not when the rule
+-- (2027-01-02: always 0, the list "When to wear" decides, custom/v2/gearswap.lua S.wants). The set goes on right before the Blood Pact is used, not when the rule
 -- matched: the avatar may have had to be called first, and the pact then goes on a later pass (the number waits with it,
 -- BOT_PACT_WAIT_GS). It comes off when the game refused the pact, else once the avatar is done with it (gearswap.lua S.tick).
 Pets.PACT_GEAR = true
@@ -649,7 +649,15 @@ Pets.PACT_GEAR = true
 local function pactGear(bot, id, gearSet)
     local v2 = rawget(xi, 'v2')
     local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
-    if (gearSet or 0) == 0 or type(swap) ~= 'table' or swap.PACT_KIND == nil then
+    if type(swap) ~= 'table' or swap.PACT_KIND == nil then
+        return nil
+    end
+
+    -- (2027-01-01) or the list "When to wear" has a row for this pact (custom/v2/gearswap.lua S.wants)
+    local okW, wants = pcall(function()
+        return type(swap.wants) == 'function' and swap.wants(bot, swap.PACT_KIND, id)
+    end)
+    if (gearSet or 0) == 0 and not (okW and wants == true) then
         return nil
     end
 

@@ -1,5 +1,4 @@
--- (2026-12-26) the Lua parts of the Gambits review: "Sneak + Trick Attack, then WS" with conditions while alliances are off, a gear
--- set's new name only in its owner's Rule Sets, the revision without the modes' gear, Erase only on what it can remove, whose
+-- (2026-12-26) the Lua parts of the Gambits review: "Sneak + Trick Attack, then WS" with conditions while alliances are off, the revision without the modes' gear, Erase only on what it can remove, whose
 -- merits "Check" counts. The real squad.lua and squad_rulesets.lua on the stand-ins of test_squad_rule_notes.lua (its first section).
 --   luajit test_gambits_review_fixes.lua <server folder>
 local here = (arg[0] or ''):match('^(.*)[/\\][^/\\]*$') or '.'
@@ -39,27 +38,11 @@ for i = 1, 5 do five[i] = { 'HPP_LT', 40 + i } end
 local t = entity(xi.objType.TRUST, { id = 303, level = 75, job = xi.job.WAR, name = 'Mate' })
 check(R.gateMarks(t, { id = 'r', on = true, target = 'SELF', conds = five, action = { 'ja', 'BERSERK' } }, {}) == false, 'a saved rule with five conditions is still left out while alliances are off')
 
--- ---------------------------------------------------------------- 2. the store: new names and revisions
+-- ---------------------------------------------------------------- 2. the store: revisions
 local St = dofile(LUA .. '/squad_rulesets_store.lua')
-local files = {}
-St.recover = function() end
-St.readRaw = function() return files.raw end
-St.write = function(raw) files.raw = raw files.writes = (files.writes or 0) + 1 return true end
 local function set(num, own, job)
     return { num = num, id = 's' .. num, name = 'Set ' .. num, job = job or 'WHM', owner = own, gear = { fight = 'TP' }, rules = { { id = 'r1', gs = 'tp', gss = 'TP' } } }
 end
-files.raw = { sets = { set(1, 4), set(2, 999), set(3, nil), set(4, 4, 'RDM') } }
-check(St.renameGearSet('WHM', 'TP', 'Melee', 4) == 3, 'three places of the owner\'s set are changed')
-local s = files.raw.sets
-check(s[1].gear.fight == 'Melee' and s[1].rules[1].gs == 'Melee' and s[1].rules[1].gss == 'Melee', 'its own set follows')
-check(s[2].gear.fight == 'TP' and s[2].rules[1].gs == 'tp', 'another character\'s set does not')
-check(s[3].gear.fight == 'TP' and s[4].gear.fight == 'TP', 'nor one without an owner, nor another job\'s')
-check(St.renameGearSet('WHM', 'Melee', 'X') == 0, 'no character: nothing is changed')
-local asked
-package.loaded['modules/custom/lua/squad_rulesets_store'] = { renameGearSet = function(...) asked = { ... } return 1 end }
-local okName, errName = pcall(R.renameGearSet, owner, xi.job.WHM, 'A', 'B')
-check(okName and asked ~= nil and asked[4] == 4, 'squad_rulesets.lua hands on who renamed it - ' .. tostring(errName))
-
 local a, b = set(1, 4), set(1, 4)
 b.gear = { idle = 'Cloak' }
 check(St.rev(a) == St.rev(b), 'the modes\' gear is not in the revision')

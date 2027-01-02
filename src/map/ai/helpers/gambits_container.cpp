@@ -1189,6 +1189,15 @@ struct GearSetScope
     auto operator=(const GearSetScope&) -> GearSetScope& = delete;
 };
 
+// XI: Forever Offline (2027-01-01, "When to wear"): may a gear set put another instrument in a Bard's hands for its area sleep?
+// The body's Lua says so (modules/custom/v2/gearswap.lua, SQUAD_GEAR_SONGS): 2 yes, 1 no; 0 = its player has no such list, then
+// a rule that names a gear set may.
+auto mayChangeInstrument(CBaseEntity* PEntity, const Gambit_t& gambit) -> bool
+{
+    const auto songs = PEntity->GetLocalVar("SQUAD_GEAR_SONGS");
+    return songs == 0 ? gambit.gear_set != 0 : songs == 2;
+}
+
 // does the rule have this condition, on any subject?
 auto hasCondition(const Gambit_t& gambit, const G_CONDITION condition) -> bool
 {
@@ -2178,7 +2187,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         if (gambit.target_selector == G_TARGET::ENEMY_ADD && !byKeepAsleep && potentialTargets.size() > 1 && !gambit.actions.empty() &&
             gambit.actions.front().reaction == G_REACTION::MA)
         {
-            OrderForAreaSleep(potentialTargets, RuleSpellSample(gambit.actions.front()), ally, gambit.gear_set != 0);
+            OrderForAreaSleep(potentialTargets, RuleSpellSample(gambit.actions.front()), ally, mayChangeInstrument(POwner, gambit));
         }
 
         // For each potential target, check if the predicates resolves
@@ -7813,7 +7822,7 @@ auto CGambitsContainer::SpellBlocked(const Gambit_t& gambit, CSpell* PSpell, CBa
     }
 
     // (2026-12-14) an area sleep on an add that would also reach the fight (AreaSleepBlocked)
-    if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally, gambit.gear_set != 0))
+    if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally, mayChangeInstrument(POwner, gambit)))
     {
         return note::Reason::Asleep;
     }
@@ -8347,7 +8356,7 @@ auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* ta
 }
 
 // How far an area sleep spreads from its target. A Bard's string instrument widens an area song up to twice (magic_aoe.lua
-// calculateSongRadius, which is asked). A rule that names a gear set may bring another instrument: the worst case is taken.
+// calculateSongRadius, which is asked). A gear set may bring another instrument (mayChangeInstrument): the worst case is taken.
 auto CGambitsContainer::AreaSleepRadius(CSpell* PSpell, const bool swaps) const -> float
 {
     if (PSpell->getSpellGroup() != xi::SpellGroup::Song || POwner->GetMJob() != xi::Job::BRD)

@@ -2527,110 +2527,11 @@ ruleProblemsOf = function(rule)
         out[#out + 1] = 'level must be a whole number, 0-75'
     end
 
-    -- (2026-12-14, gear swaps) gs: the name of the gear set a squad mate's body wears for this rule's action
-    if rule.gs ~= nil then
-        local kind = type(rule.action) == 'table' and rule.action[1] or nil
-        if not R.gearSetName(rule.gs) then
-            out[#out + 1] = 'gs must be the name of a gear set (letters, digits, spaces, at most 16)'
-        elseif not R.GEAR_SET_ACTIONS[kind or ''] then
-            out[#out + 1] = 'a gear set goes with a spell, a song, a weapon skill, a job ability, a ranged attack or a Blood Pact'
-        end
-    end
-
-    -- (2026-12-15, the owner: "Fast Cast > switch > Cure Potency") gss: the gear set worn for the START of the cast or the
-    -- shot only. The map server works out the cast time (Fast Cast) and the aim time (Snapshot) as the action begins, and
-    -- reads everything else (Cure Potency, skill, Magic Attack; Fast Cast once more, for the recast) when it lands: by then
-    -- the start set is off again and gs, when the rule has one, is what it wears.
-    if rule.gss ~= nil then
-        local kind = type(rule.action) == 'table' and rule.action[1] or nil
-        if not R.gearSetName(rule.gss) then
-            out[#out + 1] = 'gss must be the name of a gear set (letters, digits, spaces, at most 16)'
-        elseif not R.GEAR_START_ACTIONS[kind or ''] then
-            out[#out + 1] = 'a gear set for the start goes with a spell, a song or a ranged attack'
-        end
-    end
-
     return out
 end
 
--- (2026-12-15) the actions with a start of their own: something is worked out as they begin
-R.GEAR_START_ACTIONS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
-    curefit = true, cleanse = true, erase = true, keepbuffs = true, weaken = true, ranged = true, shot = true }
-
--- (2026-12-14, gear swaps) the actions a rule's gear set is worn for (not pet commands or items: later)
-R.GEAR_SET_ACTIONS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true,
-    curefit = true, cleanse = true, erase = true, keepbuffs = true, weaken = true, ws = true, sata = true, ja = true, ranged = true, shot = true }
--- (2026-12-30, Discord squad-suggestions) and a Blood Pact: the set goes on when the pact is really used (the avatar may have
--- to be called first: bots_pets.lua Pets.usePact) and comes off once the avatar is done with it (custom/v2/gearswap.lua,
--- kind 'pact'). No start set (gss) for a pact: it has no cast time, so R.GEAR_START_ACTIONS does not name it.
-R.GEAR_SET_ACTIONS.pact = true
--- (the capability word "pactgear1" of gambits_squad.lua: only with the Summoner code and the swap code that know the kind)
-function R.pactGearReady()
-    local v2 = rawget(xi, 'v2')
-    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
-    local okP, pets = pcall(require, 'modules/custom/lua/bots_pets')
-    return type(swap) == 'table' and swap.PACT_KIND == 'pact' and okP and type(pets) == 'table' and pets.PACT_GEAR == true
-end
-
--- (2026-12-30) "Best Threnody for its weakness" is a song: both gear sets go with it
-R.GEAR_START_ACTIONS.threnweak = true
-R.GEAR_SET_ACTIONS.threnweak = true
-R.GEAR_START_ACTIONS.plansongs = true -- (2026-12-31: songs from the plan are songs, its rolls job abilities)
-R.GEAR_SET_ACTIONS.plansongs = true
-R.GEAR_SET_ACTIONS.planrolls = true
-
--- is this a gear set's name as squad_gearsets.lua keeps it?
-function R.gearSetName(name)
-    if type(name) ~= 'string' then
-        return false
-    end
-
-    local ok, G = pcall(require, 'modules/custom/lua/squad_gearsets')
-    if ok and type(G) == 'table' and type(G.cleanName) == 'function' then
-        return G.cleanName(name) == name
-    end
-
-    return name ~= '' and #name <= 16 and not name:find('[^%w %-%.]')
-end
-
--- (2026-12-14, gear swaps) a gear set of this job (its id) got another name: the Rule Sets that name it follow
--- (squad_rulesets_store.lua St.renameGearSet). -> how many places changed | nil, why
-function R.renameGearSet(player, jobId, old, new)
-    local job = nil
-    for name, id in pairs(R.JOB_IDS) do
-        if id == jobId then
-            job = name
-        end
-    end
-
-    local ok, St = pcall(require, 'modules/custom/lua/squad_rulesets_store')
-    if job == nil or not ok or type(St) ~= 'table' or type(St.renameGearSet) ~= 'function' then
-        return nil, 'the Rule Sets could not be reached'
-    end
-
-    return St.renameGearSet(job, old, new, player:getID())
-end
-
--- (2026-12-14, gear swaps) set.gear: the gear sets for the body's modes, { fight = NAME, idle = NAME, rest = NAME }, each optional
-R.GEAR_MODES = { fight = true, idle = true, rest = true }
-function R.gearProblems(gear)
-    local out = {}
-    if gear == nil then
-        return out
-    elseif type(gear) ~= 'table' then
-        return { 'gear must be { fight = NAME, idle = NAME, rest = NAME }' }
-    end
-
-    for mode, name in pairs(gear) do
-        if not R.GEAR_MODES[mode] then
-            out[#out + 1] = 'gear: unknown mode ' .. tostring(mode) .. ' (fight, idle or rest)'
-        elseif not R.gearSetName(name) then
-            out[#out + 1] = 'gear.' .. mode .. ' must be the name of a gear set'
-        end
-    end
-
-    return out
-end
+-- (2027-01-02, the owner) Gear is chosen in Squads > Gear > When to wear. A Rule Set from before may still name gear sets (on a
+-- rule: gs, gss; for its modes: set.gear). They are read, never checked and never used.
 
 -- (2026-12-30, Discord squad-suggestions; the owner: optional in the set) set.smn: the Summoner settings a Summoner's Rule
 -- Set carries, { avatar = 0-11, engage = true | false, between = 0-2 }, each optional (squad_summoner.lua S.setProblems).
@@ -2683,10 +2584,6 @@ function R.setProblems(set)
 
     if set.readonly ~= nil and type(set.readonly) ~= 'boolean' then
         out[#out + 1] = 'readonly must be true or false'
-    end
-
-    for _, problem in ipairs(R.gearProblems(set.gear)) do -- (2026-12-14, gear swaps)
-        out[#out + 1] = problem
     end
 
     for _, problem in ipairs(R.smnProblems(set.smn, set.job)) do -- (2026-12-30, Summoner settings in the set)

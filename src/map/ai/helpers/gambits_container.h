@@ -744,7 +744,7 @@ private:
     auto SpellBlocked(const Gambit_t& gambit, CSpell* PSpell, CBattleEntity* target, const AllyState& ally) -> std::optional<note::Reason>;
     auto AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, bool swaps) const -> bool; // an area sleep on an add
     // (2026-12-31) its area would reach a fight / how many awake adds nobody fights it covers / how far it spreads (swaps: the
-    // rule names a gear set, which may bring another instrument) / the adds in the order an area sleep takes them
+    // gear set of this action may bring another instrument) / the adds in the order an area sleep takes them
     auto AreaSleepHitsFight(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally, float radius) const -> bool;
     auto AreaSleepCovers(CSpell* PSpell, CBattleEntity* target, float radius) -> uint32;
     auto AreaSleepRadius(CSpell* PSpell, bool swaps) const -> float;

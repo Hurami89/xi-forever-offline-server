@@ -20,3 +20,12 @@ CREATE TABLE IF NOT EXISTS `squad_gear_set_item` (
   `itemid` int(10) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY (`charid`, `job`, `set_no`, `slot`, `prio`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- (2027-01-01) "When to wear": which set is worn when, a row of short text each (modules/custom/lua/squad_gearwhen.lua)
+CREATE TABLE IF NOT EXISTS `squad_gear_when` (
+  `charid` int(10) unsigned NOT NULL,
+  `job`    tinyint(3) unsigned NOT NULL,
+  `row_no` tinyint(3) unsigned NOT NULL,
+  `row`    varchar(120) NOT NULL DEFAULT '',
+  PRIMARY KEY (`charid`, `job`, `row_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

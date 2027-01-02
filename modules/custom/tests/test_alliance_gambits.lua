@@ -105,7 +105,7 @@ check(has(gc, 'case G_CONDITION::HATE_LT_TANK:') and has(gc, 'squad::alliance::H
 check(has(gc, 'case G_CONDITION::NOT_FOUGHT:') and has(gc, 'squad::alliance::NotFought(SomebodyFights(triggerTarget), KillTarget(ReadAlly()) == triggerTarget)'),
       'NOT_FOUGHT is SomebodyFights (a monster somebody attacks is never slept) and not the kill target')
 check(has(gc, 'squad::alliance::IsAreaMove(PSkill->getAoe())'), 'READYING_MS_AOE reads the area of the loaded mob skill data')
-check(has(gc, 'if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally, gambit.gear_set != 0))'),
+check(has(gc, 'if (gambit.target_selector == G_TARGET::ENEMY_ADD && AreaSleepBlocked(PSpell, target, ally, mayChangeInstrument(POwner, gambit)))'),
       'SpellBlocked: an area sleep on an add that would reach the fight is held (the safety the old sleep duty had)')
 check(has(gc, 'potentialTargets = KeepAsleepAdd(reachYalms, ally);'), '"keep asleep <t>": the target of a sleep row on adds')
 -- (2026-12-14) the hidden target overrides are named in the rule's status ("used 3 s ago on Fafnir (kill order)")

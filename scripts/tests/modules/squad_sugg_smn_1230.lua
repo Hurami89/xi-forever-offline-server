@@ -50,10 +50,11 @@ local function idleRule(ability)
     return { on = true, target = 'SELF', conds = { { 'HPP_LT', 1 } }, action = { 'ja', ability } }
 end
 
-describe('Squad V2 combat: a Blood Pact rule\'s gear set', function()
+describe('Squad V2 combat: a Blood Pact\'s gear set', function()
     local player, sets
     local gearSets = require('modules/custom/lua/squad_gearsets')
-    local realFind = gearSets.find
+    local when = require('modules/custom/lua/squad_gearwhen')
+    local realFind, realByNo, realList, realRows = gearSets.find, gearSets.byNo, gearSets.list, when.list
     local realSwapTo, realBefore, testMob
     local RING = xi.item.COPPER_RING -- (level 1, every job: no outfit of a level 75 Summoner holds it)
 
@@ -62,10 +63,10 @@ describe('Squad V2 combat: a Blood Pact rule\'s gear set', function()
         sets = F.useRuleSets({
             {
                 num = 1, id = 'test.pact.gear', name = 'Pact gear', job = 'SMN',
-                rules = { { on = true, target = 'TARGET', cond = { 'ALWAYS' }, action = { 'pact', 'CLAW' }, gs = 'Pact test' } },
+                rules = { { on = true, target = 'TARGET', cond = { 'ALWAYS' }, action = { 'pact', 'CLAW' } } },
             },
         })
-        -- the player's gear set "Pact test" for Summoner: the ring (not written to the database)
+        -- the player's gear set "Pact test" for Summoner, the ring, and a row for every Blood Pact (not written to the database)
         gearSets.find = function(owner, job, name)
             if job == xi.job.SMN and string.lower(tostring(name)) == 'pact test' then
                 return { no = 1, name = 'Pact test', items = { [xi.slot.RING1] = RING } }
@@ -73,11 +74,20 @@ describe('Squad V2 combat: a Blood Pact rule\'s gear set', function()
 
             return realFind(owner, job, name)
         end
+        gearSets.byNo = function(owner, job, no)
+            return job == xi.job.SMN and gearSets.find(owner, job, 'pact test') or realByNo(owner, job, no)
+        end
+        gearSets.list = function(owner, job)
+            return job == xi.job.SMN and { gearSets.find(owner, job, 'pact test') } or realList(owner, job)
+        end
+        when.list = function(owner, job)
+            return job == xi.job.SMN and { when.readRow('pa;0;1;') } or realRows(owner, job)
+        end
         player = F.player()
     end)
 
     after_each(function()
-        gearSets.find = realFind
+        gearSets.find, gearSets.byNo, gearSets.list, when.list = realFind, realByNo, realList, realRows
         if realSwapTo then
             require('modules/custom/lua/bots_pets').swapTo, xi.v2.gearswap.before = realSwapTo, realBefore
             realSwapTo, realBefore = nil, nil

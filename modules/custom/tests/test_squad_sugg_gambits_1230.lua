@@ -62,7 +62,6 @@ check(problemsOf(thren) == '', 'Enemy: Always -> Best Threnody is taken - ' .. p
 check(problemsOf({ target = 'ENEMY_ADD', cond = { 'ALWAYS' }, action = { 'threnweak' } }) == '', 'on an add too')
 check(problemsOf({ target = 'SELF', cond = { 'ALWAYS' }, action = { 'threnweak' } }):find('is for the enemy or an add', 1, true) ~= nil, 'not on the mate itself')
 check(problemsOf({ target = 'PARTY', cond = { 'ALWAYS' }, action = { 'threnweak' } }) ~= '', 'not on the party')
-check(R.GEAR_SET_ACTIONS.threnweak and R.GEAR_START_ACTIONS.threnweak, 'a song: a gear set and a start set go with it')
 check(ai.s.THRENODY_MOB_WEAKNESS == 22, 'the number of G_SELECT (gambits_container.h) - ' .. tostring(ai.s.THRENODY_MOB_WEAKNESS))
 check(R.unusableReason({ target = 'TARGET', cond = { 'ALWAYS' }, action = { 'threnweak' } }, { job = xi.job.WHM, level = 75, subJob = 0, subLevel = 0, owner = owner }) == nil,
     'another job: the rule stays in (the engine finds no Threnody to sing and goes on)')

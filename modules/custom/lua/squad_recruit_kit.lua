@@ -69,6 +69,10 @@ K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece,
 K.COUNT_PREFIX = '[RN]'            -- (2026-12-11) bot var [RN]<item id> = how many of a piece (kind 1) were issued
 K.OWN_PREFIX  = '[RO]'             -- (2026-12-15) bot var [RO]<item id> = 1 its own piece (once kind 3): never handed out
 K.needNow     = K.needNow or {}    -- (2026-12-15) [bot id] = { [item id] = copies } its outfit and gear sets need (K.outfit)
+-- (2027-01-02, "When to wear": a mate can need a few hundred pieces) pieces for its gear sets only are handed out this many at
+-- a look: 192 at once stopped the map server for 0.2 to 1 second. The rest come at its next thinks (gearswap.lua S.tick).
+K.ISSUE_MAX   = 24
+K.more        = K.more or {}       -- [bot id] = true while there are pieces still to come
 K.ALLOWANCE_MAX = 30000            -- (2026-12-11) the most gil one hand-out for supplies takes from the owner
 K.SHORT_TELL_S  = 600              -- (2026-12-11) an owner who cannot pay is told at most this often per recruit
 K.AMMO_STACK  = 99
@@ -247,6 +251,7 @@ end
 -- its character logged out: the next look is a first look again
 K.forget = function(botId)
     seen[botId] = nil
+    K.more[botId] = nil
     K.swapForget(botId)
 end
 
@@ -639,8 +644,34 @@ K.swapActing = function(bot)
     return ok and on == true
 end
 
--- the most copies of each piece it wears at once with any of its sets on: { [item id] = n }. Every mode's set over the
--- outfit, and every rule's set over each of those.
+-- can the set over lie on top of the set under? Each: its moments (gearswap.lua S.setsFor); nil: not known, so yes. At the
+-- same moment either may be the upper one; an action's always lies over a mode's.
+local function liesOver(under, over)
+    if under == nil or over == nil then
+        return true
+    end
+
+    local mode, action = false, false
+    for moment in pairs(under) do
+        if over[moment] then
+            return true
+        end
+
+        mode = mode or string.sub(moment, 1, 5) == 'mode '
+    end
+
+    for moment in pairs(over) do
+        action = action or string.sub(moment, 1, 5) ~= 'mode '
+    end
+
+    return mode and action
+end
+
+-- the most copies of each piece it wears at once with any of its sets on: { [item id] = n }.
+-- (2027-01-02, "When to wear") Was: every mode's set with every action's set over the outfit, one of each. A list lays more
+-- sets than that over each other, and with many sets that was hundreds of outfits at every look. Now each set is read
+-- once, and only a piece that is named in two slots (rings, earrings, two weapons) is looked at closer: two copies when both
+-- slots can show it at once, in one set, or in two that can be on together where the upper one does not cover the lower's.
 K.swapNeed = function(bot, owner, mate)
     local need = {}
     local swap = K.swap()
@@ -654,85 +685,74 @@ K.swapNeed = function(bot, owner, mate)
         return need
     end
 
-    local function items(name)
-        local okF, set = pcall(G.find, owner, mate.mjob, name)
-        return (okF and type(set) == 'table' and type(set.items) == 'table') and set.items or {}
-    end
-
-    local modes, rules = { {} }, { {} }
-    for _, name in ipairs(used.modes or {}) do
-        modes[#modes + 1] = items(name)
-    end
-
-    for _, name in ipairs(used.rules or {}) do
-        rules[#rules + 1] = items(name)
-    end
-
-    if #modes == 1 and #rules == 1 then
-        return need
-    end
-
-    local base = K.wanted(mate)
-    for _, mode in ipairs(modes) do
-        for _, rule in ipairs(rules) do
-            local worn = {}
-            for slot, id in pairs(base) do
-                worn[slot] = id
-            end
-
-            for slot, id in pairs(mode) do
-                worn[slot] = id
-            end
-
-            for slot, id in pairs(rule) do
-                worn[slot] = id
-            end
-
-            local count = {}
-            for _, id in pairs(worn) do
-                count[id] = (count[id] or 0) + 1
-            end
-
-            for id, n in pairs(count) do
-                if n > (need[id] or 0) then
-                    need[id] = n
+    local when = type(used.when) == 'table' and used.when or {}
+    local layers, seen = { { items = K.wanted(mate) } }, {} -- (the first one: its outfit, under all the others)
+    for _, names in ipairs({ used.modes or {}, used.rules or {} }) do
+        for _, name in ipairs(names) do
+            if not seen[name] then
+                seen[name] = true
+                local okF, set = pcall(G.find, owner, mate.mjob, name)
+                if okF and type(set) == 'table' and type(set.items) == 'table' then
+                    layers[#layers + 1] = { items = set.items, when = when[name] }
                 end
             end
         end
     end
 
-    -- (2026-12-31, Discord squad-suggestions) a set with "Use the matching elemental staff" on: the best staff of each
-    -- element the mate has, one copy (modules/custom/v2/gearswap.lua S.staffNeed). The body wears it for a spell only
-    if type(swap.staffNeed) == 'function' then
-        local okS, staves = pcall(swap.staffNeed, bot, owner, mate.id)
-        for id in pairs((okS and type(staves) == 'table') and staves or {}) do
-            need[id] = math.max(need[id] or 0, 1)
+    if #layers == 1 then
+        return need
+    end
+
+    local places = {} -- [item id] = { { layer number, slot } ... }, for a piece named in more than one slot
+    local first = {}  -- [item id] = the slot it was found in first
+    for _, layer in ipairs(layers) do
+        for slot, id in pairs(layer.items) do
+            need[id] = 1
+            if first[id] == nil then
+                first[id] = slot
+            elseif first[id] ~= slot then
+                places[id] = {}
+            end
+        end
+    end
+
+    for n, layer in ipairs(layers) do
+        for slot, id in pairs(layer.items) do
+            if places[id] then
+                table.insert(places[id], { n, slot })
+            end
+        end
+    end
+
+    -- the piece in slot a of one layer, and in another slot of a layer over it: can that be, and does it leave slot a alone?
+    local function shows(under, a, over, id)
+        local there = layers[over].items[a]
+        return over ~= 1 and (there == nil or there == id) and liesOver(layers[under].when, layers[over].when)
+    end
+
+    for id, list in pairs(places) do
+        for i = 1, #list do
+            for j = i + 1, #list do
+                local x, y = list[i], list[j]
+                if
+                    need[id] < 2 and x[2] ~= y[2] and
+                    (x[1] == y[1] or shows(x[1], x[2], y[1], id) or shows(y[1], y[2], x[1], id))
+                then
+                    need[id] = 2
+                end
+            end
         end
     end
 
     return need
 end
 
--- (2026-12-31) the pieces that are in its bag for its gear sets only: every piece of a set its rules or modes use, and,
--- while a set with "Use the matching elemental staff" has a staff to wear, every elemental staff. What its outfit names
--- is its own and is not in the list. -> { [item id] = true }
+-- (2026-12-31) the pieces that are in its bag for its gear sets only: every piece of a set its rules or modes use. What its
+-- outfit names is its own and is not in the list. -> { [item id] = true }
 K.setOnly = function(bot, owner, mate)
     local only = {}
     for id in pairs(K.swapNeed(bot, owner, mate)) do
         only[id] = true
-    end
-
-    local swap = K.swap()
-    if swap ~= nil and type(swap.staffNeed) == 'function' then
-        local okS, staves = pcall(swap.staffNeed, bot, owner, mate.id)
-        local okG, G = pcall(require, 'modules/custom/lua/squad_gearsets')
-        if okS and type(staves) == 'table' and next(staves) ~= nil and okG and type(G) == 'table' then
-            for _, pair in pairs(type(G.STAVES) == 'table' and G.STAVES or {}) do
-                for _, id in ipairs(pair) do
-                    only[id] = true
-                end
-            end
-        end
     end
 
     for _, id in pairs(K.wanted(mate)) do
@@ -884,7 +904,7 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
-    -- (2026-12-14, gear swaps stage 3) and the pieces of every gear set its Rule Set uses (modules/custom/v2/gearswap.lua):
+    -- (2026-12-14, gear swaps stage 3) and the pieces of every gear set its list "When to wear" uses (modules/custom/v2/gearswap.lua):
     -- as many copies as it wears at once with any of them on
     for id, n in pairs(K.swapNeed(bot, owner, mate)) do
         if n > (need[id] or 0) then
@@ -935,6 +955,7 @@ K.outfit = function(bot, mate, full, owner, outfit)
     K.tidyIssued(bot, K.issued(bot))
 
     local missing, lacking, triedRoom = 0, {}, false
+    local handed = 0 -- (pieces that came in at this look)
     local function lacks(id)
         missing = missing + 1
         lacking[#lacking + 1] = id
@@ -999,6 +1020,8 @@ K.outfit = function(bot, mate, full, owner, outfit)
                     lacks(id)
                 end
 
+                handed = handed + given
+
                 -- An issue mark without a count means 'take all' on legacy saves.
                 -- A failed addition must never claim a piece acquired later.
                 if given > 0 then
@@ -1027,10 +1050,24 @@ K.outfit = function(bot, mate, full, owner, outfit)
 
     -- A new ammo stack stays in the inventory. Let the other pieces
     -- pass through the last slot before filling it permanently.
+    -- Its outfit's (and WS gear set's) pieces first and all of them, then K.ISSUE_MAX of those for its gear sets only.
     local ammo = want[K.AMMO]
-    for id, n in pairs(need) do
+    for id in pairs(setNeed) do
         if id ~= ammo then
-            issue(id, n)
+            issue(id, need[id])
+        end
+    end
+
+    handed = 0
+    K.more[bot:getID()] = nil
+    for id, n in pairs(need) do
+        if id ~= ammo and setNeed[id] == nil then
+            if handed < K.ISSUE_MAX then
+                issue(id, n)
+            elseif (tonumber(bot:getItemCount(id)) or 0) < n then
+                K.more[bot:getID()] = true
+                break
+            end
         end
     end
 

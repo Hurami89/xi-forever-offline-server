@@ -45,21 +45,12 @@ xi.v2 = { member = {
 } }
 
 -- ================================================================= 1. a gear set on a Blood Pact rule
-print('== the rule check: a gear set goes with a Blood Pact, a start set does not')
 local R = require('modules/custom/lua/squad_rulesets')
 local function said(problems, text) return table.concat(problems, ' | '):find(text, 1, true) ~= nil end
 local pact = { target = 'ENEMY', cond = { 'ALWAYS' }, action = { 'pact', 'CLAW' } }
 local base = #R.ruleProblems(pact)
-pact.gs = 'BP damage'
-check('a Blood Pact rule may name a gear set', R.GEAR_SET_ACTIONS.pact == true and #R.ruleProblems(pact) == base and not said(R.ruleProblems(pact), 'a gear set goes with'),
-    table.concat(R.ruleProblems(pact), ' | '))
-pact.gss = 'Fast Cast'
-check('but no set for a start: a pact has no cast time', R.GEAR_START_ACTIONS.pact == nil and said(R.ruleProblems(pact), 'a gear set for the start goes with'))
-check('a pet command and an item still take none',
-    said(R.ruleProblems({ target = 'SELF', cond = { 'ALWAYS' }, action = { 'pet', 'FIGHT' }, gs = 'TP' }), 'a gear set goes with') and R.GEAR_SET_ACTIONS.pet == nil
-    and R.GEAR_SET_ACTIONS.item == nil)
-check('the spells, weapon skills and abilities are as before', R.GEAR_SET_ACTIONS.spell and R.GEAR_SET_ACTIONS.ws and R.GEAR_SET_ACTIONS.ja and R.GEAR_SET_ACTIONS.ranged
-    and R.GEAR_START_ACTIONS.spell and not R.GEAR_START_ACTIONS.ja)
+pact.gs, pact.gss = 'BP damage', 'No such set!'
+check('gear a rule of before 2027-01-02 still names is no problem of the rule', #R.ruleProblems(pact) == base, table.concat(R.ruleProblems(pact), ' | '))
 
 print('== the swap code: kind \'pact\' holds the set until the avatar is done')
 local SETS = {}
@@ -67,6 +58,15 @@ package.loaded['modules/custom/lua/squad_gearsets'] = {
     find = function(_, job, name) local s = SETS[job .. ':' .. string.lower(name)]; return s and { name = name, items = s } or nil end,
     cleanName = function(name) return name end,
 }
+local NAMES = { 'bp damage', 'cure' }
+local GS = package.loaded['modules/custom/lua/squad_gearsets']
+function GS.list(_, job)
+    local all = {}
+    for no, name in ipairs(NAMES) do if SETS[job .. ':' .. name] then all[#all + 1] = { no = no, name = name, items = SETS[job .. ':' .. name] } end end
+    return all
+end
+function GS.byNo(_, job, no) return NAMES[no] and SETS[job .. ':' .. NAMES[no]] and { no = no, items = SETS[job .. ':' .. NAMES[no]] } or nil end
+local ROWS = dofile('modules/custom/tests/lib_gear_rows.lua')(GS.list)
 local G = dofile('modules/custom/v2/gearswap.lua')
 local function body(id)
     local e = { id = id, worn = {}, bag = {}, cvars = {}, vars = {}, job = 15, engaged = true, effects = {}, party = {} }
@@ -122,8 +122,6 @@ for slot, id in pairs(OUTFIT) do smn:add(id); smn:equipItem(id, 0, slot) end
 smn:add(15500) -- (a Blood Pact hat)
 smn:add(13700) -- (a ring)
 SETS['15:bp damage'] = { [4] = 15500, [13] = 13700 }
-local TOLD_ENGINE = {}
-function SetGambitGearSet(_, id, n) TOLD_ENGINE[id] = n; return true end
 local BUSY = false
 function SquadActionBusy() return BUSY end
 local avatar = { action = 16 }
@@ -131,10 +129,11 @@ function avatar:getCurrentAction() return self.action end
 smn.pet = avatar
 
 G.rules(smn, nil)
-check('the pact rule\'s set gets a number, as a spell\'s does', G.rule(smn, '7_1_1', 'BP damage') == true and TOLD_ENGINE['7_1_1'] == 1)
-check('its pieces are named for the kit to hand out', G.setsFor(smn).rules[1] == 'BP damage')
+local CLAW = ROWS.add('BP damage')
+check('its pieces are named for the kit to hand out', G.setsFor(smn).rules[1] == 'bp damage')
+check('the list has a set for this pact, none for another', G.wants(smn, G.PACT_KIND, CLAW) and not G.wants(smn, G.PACT_KIND, 9))
 check('nothing is worn for it before the pact is used', smn.worn[4] == 12432 and not G.acting(smn))
-check('as the pact is used: the set goes on', G.before(smn, G.PACT_KIND, 568, 1) == true and G.acting(smn) and smn.worn[4] == 15500 and smn.worn[13] == 13700
+check('as the pact is used: the set goes on', G.before(smn, G.PACT_KIND, CLAW) == true and G.acting(smn) and smn.worn[4] == 15500 and smn.worn[13] == 13700
     and smn.worn[5] == 12600)
 BUSY = true
 G.tick(smn)
@@ -150,7 +149,7 @@ avatar.action = 1 -- (done, it fights on)
 G.tick(smn)
 check('the avatar is done: the outfit again, and the ring is off', not G.acting(smn) and smn.worn[4] == 12432 and smn.worn[13] == nil)
 
-G.before(smn, G.PACT_KIND, 568, 1)
+G.before(smn, G.PACT_KIND, CLAW)
 avatar.action = 16
 clock = clock + 1
 G.tick(smn)
@@ -159,7 +158,7 @@ clock = clock + 1
 G.tick(smn)
 check('an avatar that never took the pact: off after the settle time', not G.acting(smn) and smn.worn[4] == 12432)
 
-G.before(smn, G.PACT_KIND, 568, 1)
+G.before(smn, G.PACT_KIND, CLAW)
 avatar.action = 13
 clock = clock + G.PACT_HOLD - 1
 G.tick(smn)
@@ -168,55 +167,47 @@ clock = clock + 1
 G.tick(smn)
 check('and off at the hold', not G.acting(smn))
 
-G.before(smn, G.PACT_KIND, 568, 1)
+G.before(smn, G.PACT_KIND, CLAW)
 smn.pet = nil
 clock = clock + G.PACT_SETTLE
 G.tick(smn)
 check('the avatar is gone: off', not G.acting(smn) and smn.worn[4] == 12432)
-check('the game refused the pact: off at once', G.before(smn, G.PACT_KIND, 568, 1) and G.after(smn) == true and smn.worn[4] == 12432)
-check('a number no rule has: nothing', G.before(smn, G.PACT_KIND, 568, 9) == false)
+check('the game refused the pact: off at once', G.before(smn, G.PACT_KIND, CLAW) and G.after(smn) == true and smn.worn[4] == 12432)
+check('a pact the list has nothing for: nothing', G.before(smn, G.PACT_KIND, 9) == false)
 check('a spell\'s set still comes off the old way', (function()
-    G.before(smn, 'ma', 3, 1)
+    G.before(smn, 'ma', 1)
     clock = clock + 1
     G.tick(smn)
     return not G.acting(smn)
 end)())
 
 print('== (review, 2026-12-31) a pact\'s set never replaces the set of an action that is on')
-G.rules(smn, nil)
-G.rule(smn, '7_1_1', 'BP damage')
 smn.pet = avatar
 avatar.action = 16
 SETS['15:cure'] = { [5] = 12700 }
 smn:add(12700)
-check('a Cure rule\'s set gets the next number', G.rule(smn, '8_1_1', 'Cure') == true and TOLD_ENGINE['8_1_1'] == 2)
+ROWS.add('Cure') -- 2
 BUSY = true
-check('the Cure is being cast: its set is on', G.before(smn, 'ma', 4, 2) == true and G.actKind(smn) == 'ma' and smn.worn[5] == 12700 and smn.worn[4] == 12432)
-check('a Blood Pact asked for now gets no set: the Cure set stays', G.before(smn, G.PACT_KIND, 568, 1) == false and G.actKind(smn) == 'ma' and smn.worn[5] == 12700
+check('the Cure is being cast: its set is on', G.before(smn, 'ma', 2) == true and G.actKind(smn) == 'ma' and smn.worn[5] == 12700 and smn.worn[4] == 12432)
+check('a Blood Pact asked for now gets no set: the Cure set stays', G.before(smn, G.PACT_KIND, CLAW) == false and G.actKind(smn) == 'ma' and smn.worn[5] == 12700
     and smn.worn[4] == 12432)
 check('a refused pact takes only a pact\'s set off: the Cure set stays', G.after(smn, G.PACT_KIND) == false and G.actKind(smn) == 'ma' and smn.worn[5] == 12700)
 BUSY = false
 clock = clock + 2
 G.tick(smn)
 check('the cast is over: its set comes off as before', not G.acting(smn) and G.actKind(smn) == nil and smn.worn[5] == 12600)
-check('then the pact gets its set', G.before(smn, G.PACT_KIND, 568, 1) == true and G.actKind(smn) == G.PACT_KIND and smn.worn[4] == 15500)
-check('a second ask of the same pact is taken (its own act)', G.before(smn, G.PACT_KIND, 568, 1) == true)
+check('then the pact gets its set', G.before(smn, G.PACT_KIND, CLAW) == true and G.actKind(smn) == G.PACT_KIND and smn.worn[4] == 15500)
+check('a second ask of the same pact is taken (its own act)', G.before(smn, G.PACT_KIND, CLAW) == true)
 check('a refused pact takes its own set off', G.after(smn, G.PACT_KIND) == true and not G.acting(smn) and smn.worn[4] == 12432)
-G.before(smn, 'ws', 40, 1)
-check('nor a weapon skill\'s set', G.before(smn, G.PACT_KIND, 568, 1) == false and G.actKind(smn) == 'ws')
+G.before(smn, 'ws', 1)
+check('nor a weapon skill\'s set', G.before(smn, G.PACT_KIND, CLAW) == false and G.actKind(smn) == 'ws')
 check('the engine\'s own "refused" still takes off whatever is on', G.after(smn) == true and not G.acting(smn))
-G.before(smn, G.PACT_KIND, 568, 1)
+G.before(smn, G.PACT_KIND, CLAW)
 avatar.action = 13
 clock = clock + G.PACT_HOLD
 G.tick(smn)
 check('the 12 seconds at most still hold for the pact\'s own set', not G.acting(smn))
 avatar.action = 16
-
-print('== (review) the numbers start again when the rules are put in: a pact that waits with a number ends its wait')
-smn.vars.BOT_PACT_WAIT, smn.vars.BOT_PACT_WAIT_GS = 568, 1
-G.rules(smn, nil)
-check('the wait and its number are gone', smn.vars.BOT_PACT_WAIT == 0 and smn.vars.BOT_PACT_WAIT_GS == 0)
-check('and the old number means nothing until its rule gives a new one', G.before(smn, G.PACT_KIND, 568, 1) == false)
 
 print('== Pets.usePact: the set goes on when the Blood Pact is used, not when its avatar is called')
 local Pets = dofile('modules/custom/lua/bots_pets.lua')
@@ -384,7 +375,7 @@ b:spawnPet(xi.petId.GARUDA)
 b.pet.dist = 30 -- (the avatar is too far from the enemy: the pact waits, the avatar is sent in)
 check('the avatar not in reach: no pact, no set', Pets.usePact(b, foe, 'CLAW', 1, 4) == false and #LOG == 0 and #b.pacts == 0 and b.vars.BOT_PACT_WAIT_GS == 4)
 xi.v2.gearswap = realSwap
-check('the capability: the swap code and the Summoner code both know the kind', Pets.PACT_GEAR == true and G.PACT_KIND == 'pact' and R.pactGearReady() == true)
+check('the capability: the swap code and the Summoner code both know the kind', Pets.PACT_GEAR == true and G.PACT_KIND == 'pact')
 
 print('== (review, 2026-12-31) the Pet opener: whose monster is it (squad_pet_pull.lua M.holds)')
 do

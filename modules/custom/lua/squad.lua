@@ -554,6 +554,7 @@ local function usage(player)
     say(player, '!squad give <Cipher> saves it to your collection and uses the item. V2 squadmates cannot wear Cipher looks.')
     say(player, '!squad gear <slot>   (gear is saved per job; equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back)')
     say(player, '!squad gearset <slot | all> wear <name>   - put on the saved gear set of that name (each mate its own job\'s)   |   !squad gearset <slot | all> wear off')
+    say(player, '!squad gearwhen <slot> show   - when the mates of that job wear which gear set   |   add <when> <precast set or -> <midcast set or ->')
     say(player, '!squad rename <slot> <name>   |   !squad delete <slot>')
     say(player, '!squad call [slot or all]   |   !squad dismiss [slot]   |   !squad food   (what they have eaten)')
     say(player, '!squad ls   |   !squad ls <slot | all> on | off   - put squad mates on your linkshell: they talk there, out with you or not')
@@ -9381,10 +9382,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'squadpanel:cap4|allysupport1')
         end
 
-        -- (2026-12-31, Discord squad-suggestions) gsstaff1 = a gear set's "Use the matching elemental staff"
-        -- (squad_gearset_ui.lua U.STAFF_CAP; servermenu 1.95). Only with the gear sets themselves (gearsets1 above)
-        if xi.squad.gearSave ~= nil and rawget(_G, 'SquadGearSetEngine') ~= nil then
-            say(player, 'squadpanel:cap4|gsstaff1')
+        -- (2027-01-01) gearwhen1 = !squad gearwhen and the gw| / gwe| lines: the list "When to wear" (squad_gearwhen_ui.lua).
+        -- Only with the map server that keeps it
+        if xi.squad.gearSave ~= nil and rawget(_G, 'GetSquadGearWhen') ~= nil then
+            say(player, 'squadpanel:cap4|gearwhen1')
         end
         pcall(function()
             require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
@@ -11164,7 +11165,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-12-29) !squad gearset all wear <name | off>: every mate that is out wears its job's gear set of that name
     if action == 'gearset' and string.lower(arg1 or '') == 'all' then
         require('modules/custom/lua/squad_gearset_ui').wear(player, squad, true,
-            string.lower(arg2 or '') == 'wear' and { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 } or {}, xi.squad.gearSave)
+            (string.lower(arg2 or '') == 'wear' or string.lower(arg2 or '') == 'wearp') and { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 } or {}, xi.squad.gearSave)
         return
     end
 
@@ -11629,6 +11630,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (squad_gearset_ui.lua; servermenu 1.81, capability gearsets1)
         require('modules/custom/lua/squad_gearset_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, xi.squad.gearSave, squad)
         return
+    elseif action == 'gearwhen' then
+        -- (2027-01-01) "When to wear": which gear sets the mates of this job wear, and when (squad_gearwhen_ui.lua)
+        require('modules/custom/lua/squad_gearwhen_ui').command(player, mate, { arg2, arg3, arg4, arg5, arg6, arg7 }, xi.squad.gearSave, squad)
+        return
     elseif action == 'gear' then
         local worn = mate.equip[mate.mjob] or {}
         say(player, string.format('%s - %s gear:', mate.name, jobNames[mate.mjob]))
@@ -11678,6 +11683,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_CIPHER_' .. mate.id, 0) -- (2026-12-03) its Cipher look (squad_ciphers.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').clearJobSettings(player, mate.id) end) -- (2026-11-29) per job
         pcall(function() require('modules/custom/lua/squad_presets').forget(player, mate.id) end) -- (2026-12-13) its place in your presets
+        pcall(function() require('modules/custom/lua/squad_gearwhen').moveMate(player, mate.id, nil) end) -- (2027-01-02) its own rows in When to wear
         squadBlueSetPut(player, mate.id, nil)
         -- (2026-12-16, plans) its rows in the plans go with it
         if xi.squad.plansOn(player) and rawget(xi, 'alliance') and xi.alliance.memberSettings and xi.alliance.memberSettings.mateRenamed then
@@ -13491,11 +13497,6 @@ local function applyRules(mob, rules, isSub)
 
                 if target ~= nil then
                     local id = addGambit(mob, target, condition, ruleAction(rule.action, rule.early == true), rule.retry)
-                    -- (2026-12-14, gear swaps stage 3) gs = the gear set a squad mate's body wears for this rule's action
-                    -- (2026-12-15) gss = the set for the start of a cast or a shot only (Fast Cast, Snapshot), over gs
-                    if (rule.gs ~= nil or rule.gss ~= nil) and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
-                        pcall(xi.v2.gearswap.rule, mob, id, rule.gs, rule.gss)
-                    end
                     if xi.squad.ruleNotes ~= nil and okRs then
                         xi.squad.ruleNotes.add(mob, rule, id, condOf, Rs.rowOf)
                     end
@@ -13656,10 +13657,10 @@ local function squadSpawn(mob)
             m:setLocalVar('SQUAD_ITEM_USED', 0)
         end
     end)
-    -- (2026-12-14, gear swaps stage 3) a squad mate's body: the gear sets its Rule Set names for Fighting, Idle and Resting
-    -- (set.gear; none for a Stock set), and its rules' own sets are counted afresh (modules/custom/v2/gearswap.lua)
+    -- (2026-12-14, gear swaps) a squad mate's body begins its gear anew (modules/custom/v2/gearswap.lua). (2027-01-02) what it
+    -- wears comes from Squads > Gear > When to wear; gear an older Rule Set still names is not worn, its player is told once
     if rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
-        pcall(xi.v2.gearswap.rules, mob, customSet ~= nil and customSet.gear or nil)
+        pcall(xi.v2.gearswap.rules, mob, customSet)
     end
 
     -- (2026-12-30, Discord squad-suggestions) the Summoner settings its Rule Set carries (set.smn: Default avatar, Normal

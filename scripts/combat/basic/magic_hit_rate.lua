@@ -310,7 +310,7 @@ local function magicAccuracyFromWeatherElement(actor, params)
     local applyPenalties = false
 
     if
-        math.randomInt(1, 100) <= 33 or                     -- Random. Applies to both bonuses and penalties.
+        (not params.steady and math.randomInt(1, 100) <= 33) or -- Random. Applies to both bonuses and penalties.
         actor:getMod(xi.mod.FORCE_DW_BONUS_PENALTY) >= 1 -- Hachirin-no-Obi forces both bonuses and penalties.
     then
         applyBonuses   = true
@@ -555,6 +555,31 @@ local function validateParameters(actor, target, fedData)
     params.magicHitRate       = 0.05
 
     return params
+end
+
+-- (XI: Forever Offline) The magic hit rate itself, 0 to 0.95 (1: nothing can resist it), without any roll: the same for the same
+-- caster, target and gear. What a squad mate's gear list asks (modules/custom/lua/squad_gearwhen.lua).
+xi.combat.magicHitRate.getMagicHitRate = function(actor, target, fedData)
+    local params  = validateParameters(actor, target, fedData)
+    params.steady = true
+
+    if target:hasStatusEffect(xi.effect.MAGIC_SHIELD, 0) then
+        return 0
+    elseif params.magicalElement == xi.element.NONE then
+        return 1
+    end
+
+    params.resistanceRank = calculateTargetResistanceRank(actor, target, params)
+    if params.resistanceRank >= 11 then
+        return 0
+    elseif params.resistanceRank >= 10 then
+        return 0.05
+    end
+
+    params.actorMagicAccuracy = calculateActorMagicAccuracy(actor, target, params)
+    params.targetMagicEvasion = calculateTargetMagicEvasion(actor, target, params)
+
+    return calculateMagicHitRate(actor, target, params)
 end
 
 xi.combat.magicHitRate.calculateResistRate = function(actor, target, fedData)
