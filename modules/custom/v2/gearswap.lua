@@ -583,6 +583,26 @@ function S.gainOf(bot, owner, mateId, s, base, layered)
     return gain
 end
 
+-- (2027-01-02, Discord blitz and Hasuko) A Resting set that gives HP made a mate at full HP look hurt to its rules: it cast Regen,
+-- sat down for that MP in the same set, and so on for ever. So the max HP and MP of its usual gear are remembered as the set goes
+-- on, and the rules go by them until it comes off (gambits_container.cpp RuleHpp). 0: they go by what it has.
+local function restMax(bot, s, resting)
+    if resting == ((s.restHp or 0) > 0) then
+        return
+    end
+
+    local ok, hp, mp = pcall(function()
+        return bot:getMaxHP(), bot:getMaxMP()
+    end)
+    if resting and not ok then
+        return
+    end
+
+    s.restHp, s.restMp = resting and hp or 0, resting and mp or 0
+    pcall(bot.setLocalVar, bot, 'SQUAD_REST_HP', s.restHp)
+    pcall(bot.setLocalVar, bot, 'SQUAD_REST_MP', s.restMp)
+end
+
 -- (2027-01-01) The mode and its sets by the list "When to wear": s.mode, s.over = { set no ... }. A new mode counts at once;
 -- a condition that turns while the mode stays changes the sets only HOLD_MODE seconds after the last such change.
 -- -> true when they are other than before
@@ -606,6 +626,7 @@ function S.look(bot, owner, s)
         return false
     end
 
+    restMax(bot, s, mode == 'rest' and #over > 0)
     s.mode, s.over, s.overSig, s.bare = mode, over, sig, bare
     s.overAt = (turned or byCondition) and now or nil
     return true
@@ -1343,6 +1364,8 @@ function S.tick(bot)
 
         return
     end
+
+    restMax(bot, s, false)
 
     -- (a set put on by hand is looked at once in a new stay, so its pieces are known when it comes off)
     if next(s.held) == nil and (s.mode ~= nil or wornBy(bot) == nil) then

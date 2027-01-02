@@ -77,6 +77,41 @@ namespace gambits
 
 namespace
 {
+
+// XI: Forever Offline (2027-01-02, Discord blitz and Hasuko): a squad mate in its gear for resting is measured by the max HP and MP
+// of its usual gear (modules/custom/v2/gearswap.lua restMax; 0: it wears no such gear). A set that gives 75 HP made a mate at
+// full HP "93 %": a rule cast Regen, it sat down for that MP in the same set, and so on for ever.
+auto RuleMax(const CBattleEntity* PEntity, const char* var, const int32 now) -> int32
+{
+    if (PEntity->objtype != TYPE_PC)
+    {
+        return now;
+    }
+
+    const auto usual = static_cast<int32>(PEntity->GetLocalVar(var));
+    return usual > 0 ? usual : now;
+}
+
+auto RulePercent(const int32 value, const int32 now, const int32 max, const uint8 percent) -> uint8
+{
+    return max == now || value <= 0 ? percent : static_cast<uint8>(std::clamp(value * 100 / max, 1, 100));
+}
+
+auto RuleHpp(const CBattleEntity* PEntity) -> uint8
+{
+    return RulePercent(PEntity->health.hp, PEntity->GetMaxHP(), RuleMax(PEntity, "SQUAD_REST_HP", PEntity->GetMaxHP()), PEntity->GetHPP());
+}
+
+auto RuleMpp(const CBattleEntity* PEntity) -> uint8
+{
+    return RulePercent(PEntity->health.mp, PEntity->GetMaxMP(), RuleMax(PEntity, "SQUAD_REST_MP", PEntity->GetMaxMP()), PEntity->GetMPP());
+}
+
+auto RuleHpMissing(const CBattleEntity* PEntity) -> int32
+{
+    return RuleMax(PEntity, "SQUAD_REST_HP", PEntity->GetMaxHP()) - PEntity->health.hp;
+}
+
 // XI: Forever Offline (Bard song tiers): STATUS / NOT_STATUS. condition_arg = status effect id (low 16 bits) | tier << 16.
 // Tier 0 = the effect at any tier (the argument every gambit had before, unchanged). A tier names one song of a song type:
 // all Marches are the effect MARCH, Advancing March tier 1, Victory March tier 2 (enhancing_song.lua songPTable; the tier
@@ -1894,7 +1929,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                                      return ServedFirst(gambit, ally, a);
                                  }
 
-                                 return a->GetHPP() < b->GetHPP();
+                                 return RuleHpp(a) < RuleHpp(b);
                              });
         }
         else if (targetType == G_TARGET::MASTER)
@@ -3581,19 +3616,19 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::HPP_LT:
             {
-                predicateResults.push_back(triggerTarget->GetHPP() < predicate.condition_arg);
+                predicateResults.push_back(RuleHpp(triggerTarget) < predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::HPP_GTE:
             {
-                predicateResults.push_back(triggerTarget->GetHPP() >= predicate.condition_arg);
+                predicateResults.push_back(RuleHpp(triggerTarget) >= predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::PLAN_HP_LT:
             {
                 // XI: Forever Offline (2026-12-31): the plan's number for this healer and the active tank, else the rule's own
                 const uint32 told = POwner->GetLocalVar(squad::alliance::VarHealHpp);
-                predicateResults.push_back(triggerTarget->GetHPP() < (told != 0 ? told : predicate.condition_arg));
+                predicateResults.push_back(RuleHpp(triggerTarget) < (told != 0 ? told : predicate.condition_arg));
                 continue;
             }
             case G_CONDITION::PLAN_REGEN:
@@ -3603,12 +3638,12 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::MPP_LT:
             {
-                predicateResults.push_back(triggerTarget->GetMPP() < predicate.condition_arg);
+                predicateResults.push_back(RuleMpp(triggerTarget) < predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::MPP_GTE:
             {
-                predicateResults.push_back(triggerTarget->GetMPP() >= predicate.condition_arg);
+                predicateResults.push_back(RuleMpp(triggerTarget) >= predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::TP_LT:
@@ -3705,12 +3740,12 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::HAS_MP_MPP_LT:
             {
-                predicateResults.push_back(triggerTarget->GetMaxMP() > 0 && triggerTarget->GetMPP() < predicate.condition_arg);
+                predicateResults.push_back(triggerTarget->GetMaxMP() > 0 && RuleMpp(triggerTarget) < predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::HAS_MP_MPP_GTE:
             {
-                predicateResults.push_back(triggerTarget->GetMaxMP() > 0 && triggerTarget->GetMPP() >= predicate.condition_arg);
+                predicateResults.push_back(triggerTarget->GetMaxMP() > 0 && RuleMpp(triggerTarget) >= predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::MOD_LT:
@@ -4629,7 +4664,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                         if (filter > PartyCountHpBelow && filter < PartyCountHpBelow + 100)
                         {
                             // (2026-11-29) "3 or more members below 40% HP -> Curaga": the members below that HP %
-                            matches = PMember->GetHPP() < static_cast<uint8>(filter - PartyCountHpBelow);
+                            matches = RuleHpp(PMember) < static_cast<uint8>(filter - PartyCountHpBelow);
                         }
                         else if (filter == PartyCountAsleep)
                         {
@@ -4718,7 +4753,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             {
                 // XI: Forever Offline (2026-12-06, Discord blitz: endless cures under Curse) against the real max HP (gear, food,
                 // Curse: GetMaxHP), as the HP % conditions are; health.maxhp is the base, so a cursed member at full HP still "missed" HP
-                predicateResults.push_back((triggerTarget->GetMaxHP() - triggerTarget->health.hp) >= (int32)predicate.condition_arg);
+                predicateResults.push_back(RuleHpMissing(triggerTarget) >= (int32)predicate.condition_arg);
                 continue;
             }
             case G_CONDITION::SUB_ANIMATION:
