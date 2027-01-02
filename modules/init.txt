@@ -186,6 +186,8 @@ custom/lua/era_aquaveil.lua
 # Era magic (2027-01-02): one switch each in settings/main.lua, on by default, read when the map server starts
 # Elemental nukes of players, bot players and squad mates: the pre-2013 base damage (main.ERA_ELEMENTAL_MAGIC_DAMAGE)
 custom/lua/era_elemental_magic_damage.lua
+# Monster magic evasion on the monster rank C curve, level penalty inside the accuracy difference (main.ERA_MOB_MAGIC_EVASION)
+custom/lua/era_mob_magic_evasion.lua
 
 # Harvest Festival: re-apply costumes and announce the event
 custom/lua/halloween_festival.lua
