@@ -183,6 +183,13 @@ custom/lua/gambit_status.lua
 custom/lua/era_exp.lua
 # Era Aquaveil (2026-12-18): a flat 25% cut in spell interruption for the whole duration, not one blocked interruption (needs the rebuilt map server)
 custom/lua/era_aquaveil.lua
+# Era magic (2027-01-02): one switch each in settings/main.lua, on by default, read when the map server starts
+# Elemental nukes of players, bot players and squad mates: the pre-2013 base damage (main.ERA_ELEMENTAL_MAGIC_DAMAGE)
+custom/lua/era_elemental_magic_damage.lua
+# Monster magic evasion on the monster rank C curve, level penalty inside the accuracy difference (main.ERA_MOB_MAGIC_EVASION)
+custom/lua/era_mob_magic_evasion.lua
+# Day and weather multiplier capped at 1.35 (main.ERA_DAY_WEATHER_CAP)
+custom/lua/era_day_weather_cap.lua
 
 # Harvest Festival: re-apply costumes and announce the event
 custom/lua/halloween_festival.lua
