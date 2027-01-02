@@ -339,15 +339,14 @@ function S.finishRest(bot)
     local s = st[bot:getID()]
     if
         not s or s.job ~= bot:getMainJob() or s.mode ~= 'rest' or s.act or
-        s.modes.rest == s.modes.idle or not bot:hasStatusEffect(xi.effect.HEALING) or
-        wornBy(bot) ~= nil
+        not bot:hasStatusEffect(xi.effect.HEALING) or wornBy(bot) ~= nil
     then
         return false
     end
 
-    s.mode = 'idle'
+    -- (2027-01-02) by the list "When to wear": S.modeOf says idle from here until it stands
     s.finishingRest = true
-    return (S.apply(bot) or 0) > 0
+    return S.look(bot, card(bot), s) and (S.apply(bot) or 0) > 0
 end
 
 -- the pieces of one named set that count for this body now: { [slot] = item id }. noWeapons: Main, Sub and the

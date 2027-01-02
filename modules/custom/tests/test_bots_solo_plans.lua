@@ -81,7 +81,7 @@ for job = 1, 22 do
 end
 
 -- ---------------------------------------------------------------- a player's members: untouched
-local OFF_BY_JOB = { [3] = true, [4] = true, [10] = true, [15] = true, [11] = true, [17] = true }
+local OFF_BY_JOB = { [3] = true, [4] = true, [10] = true, [15] = true, [11] = true, [17] = true, [20] = true, [21] = true }
 for _, id in ipairs({ MATE, 16000009 }) do -- (a squadmate's body, an invited bot)
     for job = 1, 22 do
         local you, member = entity(1, 1, 6), entity(id, job, 6)
