@@ -5171,7 +5171,8 @@ think = function(bot, token)
                 if quests.startSpecial(bot, st, 'the subjob quest', function(b) jobs.unlockSub(b) end) == 'zoning' then
                     return
                 end
-            elseif jobPlan == 'levelsub' and hunt and math.random() < 0.5 and not (hunt.warmingUp and hunt.warmingUp()) then
+            elseif jobPlan == 'levelsub' and hunt and math.random() < 0.5 and not (hunt.warmingUp and hunt.warmingUp())
+                and not (craft and craft.sellsNow and craft.sellsNow(bot)) then
                 jobs.startLevelling(bot)
                 if gear then
                     pcall(gear.check, bot, true) -- (gear for the job it now plays)
@@ -5192,8 +5193,11 @@ think = function(bot, token)
             if plan == 'busy' then
                 plan = 'town'
             end
+            -- (2026-12-30) a bag full or nearly: a market visit is not talked over by the next rule (once in a while,
+            -- bots_craft.lua C.sellsNow)
+            local sells = plan == 'market' and craft.sellsNow ~= nil and craft.sellsNow(bot)
             -- (a subjob being levelled: mostly hunting)
-            if jobs and bot:getCharVar('[Bot]Main') ~= 0 and math.random() < 0.7 then
+            if not sells and jobs and bot:getCharVar('[Bot]Main') ~= 0 and math.random() < 0.7 then
                 plan = 'hunt'
             end
             -- (2026-12-05) the first 5 minutes after the server came up: shops, crafting, gathering, fishing; no

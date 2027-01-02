@@ -76,6 +76,11 @@ local function freeForParty(id)
         return nil
     end
 
+    -- (2026-12-29) nor one handing in quest items: a minute or two, then it is free
+    if st.task and st.task.kind == 'turnin' then
+        return nil, 'handing in quest items'
+    end
+
     -- (2026-12-05) never without a weapon (a Monk has its fists)
     if not weaponOn(bot) then
         return nil

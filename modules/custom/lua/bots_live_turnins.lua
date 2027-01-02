@@ -62,6 +62,7 @@ T.WALK_LIMIT = 60   -- seconds to reach the NPC
 -- 3D: close enough to trade; the server takes an NPC trade within 6.0 (0x036_item_transfer.cpp)
 T.NEAR = 5.5
 T.MAX_TRADES = 3    -- trades at one NPC in one visit
+T.ZONING = 60       -- seconds more to reach the NPC when it zones to it first
 
 local SAN, BAS, WIN = 0, 1, 2
 local LOG_SAN, LOG_BAS, LOG_WIN = 0, 1, 2 -- (xi.questLog: San d'Oria, Bastok, Windurst)
@@ -286,15 +287,16 @@ local function start(bot, st)
     -- (2026-12-03 play test: a bot 113 yalms across Bastok Markets gave up after 60 s) a second more per yalm to go
     local far = 0
     pcall(function()
-        far = math.sqrt(d2(p, bot:getPos()))
+        far = bot:getZoneID() == plan.q.zone and math.sqrt(d2(p, bot:getPos())) or 0 -- (it zones in beside it)
     end)
     st.task = { kind = 'turnin', index = plan.index, q = plan.q, npcId = npc:getID(), at = now() + 1, untilT = now() + T.WALK_LIMIT + math.floor(far),
         phase = 'walk', trades = 0 }
     local a = math.random() * 2 * math.pi
     local x, z = p.x + 2 * math.cos(a), p.z + 2 * math.sin(a)
     if bot:getZoneID() ~= plan.q.zone then
-        -- (as bots_quests' trips: it zones in next to the NPC; the new brain picks the turn-in up there)
-        st.task = nil
+        -- (as bots_quests' trips: it zones in next to the NPC. 2026-12-29: one bot set off 6 times in a day, stood beside the
+        -- NPC with nothing to do until its next idle choice, and a party took it before that) the task goes on there
+        st.task.untilT = st.task.untilT + T.ZONING
         L.log('turnins', string.format('%s goes to %s for %s', bot:getName(), plan.q.npc, plan.q.name))
         if xi.navguard and type(xi.navguard.setPos) == 'function' then
             xi.navguard.setPos(bot, x, p.y, z, 0, plan.q.zone, { x = p.x, y = p.y, z = p.z })
@@ -390,6 +392,16 @@ if okI and type(INV) == 'table' and type(INV.addNeeds) == 'function' then
     INV.addNeeds('turnins', T.needs)
 end
 
+-- (2026-12-29: 142 of 270 choices of bots with a full bag were a turn-in, 12 the market, and 206 bags stayed full) the rule
+-- "its bag is full: it sells before anything else" (bots_craft.lua C.choose) comes before a turn-in too. Every other time
+-- only: a bag that stays full (nothing of it may be listed now) does not keep it from its quests
+local soldFirst = {} -- [botId] = its last start with a full bag was the market (set and cleared in C.start, below: a choice
+                     -- can be looked at more than once, or end in something else)
+function T.sellsFirst(bot)
+    -- (2026-12-30: nearly full counts too, C.sellsFirst)
+    return not soldFirst[bot:getID()] and C.sellsFirst(bot)
+end
+
 local watched = {} -- [botId] = last watch line
 local choose = C.choose
 C.choose = function(bot, ...)
@@ -398,6 +410,11 @@ C.choose = function(bot, ...)
         local ok, plan = pcall(T.ready, bot)
         if ok and plan then
             if mode == 'on' then
+                local okF, sells = pcall(T.sellsFirst, bot)
+                if okF and sells then
+                    return 'market'
+                end
+
                 return 'turnin'
             end
 
@@ -412,7 +429,15 @@ C.choose = function(bot, ...)
 end
 
 L.extend(C, 'start', 'turnins', function(startC, bot, st, kind, ...)
-    if kind == 'turnin' then
+    if kind == 'market' then
+        pcall(function()
+            if bot:getFreeSlotsCount() <= math.max(2, C.BAG_LOW or 0) and T.ready(bot) then
+                soldFirst[bot:getID()] = true
+                L.log('turnins', string.format('%s has a full bag: it sells first, then its quest items', bot:getName()))
+            end
+        end)
+    elseif kind == 'turnin' then
+        soldFirst[bot:getID()] = nil
         st.turninIndex = nil
         local ok, r = pcall(start, bot, st)
         if not ok then

@@ -631,7 +631,7 @@ function L.upgradeFor(bot, id, anyFit)
                 local replaces = scores[PAIR[mine.slot] and 2 or 1] or 0
                 if mine.score > replaces + 0.01 then
                     local u = { job = p.id, rank = rank, now = mine.level <= p.level, level = mine.level, gain = mine.score - replaces,
-                        rel = replaces > 0 and (mine.score - replaces) / replaces or 1, top = L.isTopTier(id), slot = mine.slot }
+                        rel = replaces > 0 and (mine.score - replaces) / replaces or 1, bare = replaces <= 0, top = L.isTopTier(id), slot = mine.slot }
                     if
                         not best or
                         u.rank > best.rank or

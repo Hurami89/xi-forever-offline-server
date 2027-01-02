@@ -14,6 +14,7 @@ local GR = {}
 local DATA_PATH   = 'modules/custom/lua/bots_gear_data'
 local JOBS        = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local SLOT_ORDER  = { 0, 1, 5, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }
+local SLOT_BACK   = 15
 local PAIR        = { [12] = 11, [14] = 13 } -- the second earring / ring: a different piece than the first
 local SPEND_SHARE = 0.45      -- of its gil, at most, on one shopping trip
 local KEEP_GIL    = 500       -- never below this
@@ -234,7 +235,13 @@ function GR.plan(bot, budget, opts)
 
             local have = math.max(curScore, owned and owned[3] or 0)
             local pick, buying = nil, false
-            if buy and not (owned and owned[1] == buy[1]) and buy[3] >= have * STEP_UP and buy[3] >= have + 1 then
+            -- (2026-12-28: a Black Mage kept a Ghost Cape, a costume with no stats, with a real cape on sale for 600 gil)
+            -- early capes score under 1 for mages, so the +1 step never let them buy one: a worn back piece its list does
+            -- not know, with nothing better owned, gives way to any real one (bots_live_keep.lua still drops the change
+            -- when the worn piece is as good by the full index)
+            -- (2026-12-29) an empty back too: the same +1 kept mages without any cape
+            local step = (slot == SLOT_BACK and have == 0) and 0 or 1
+            if buy and buy[3] > 0 and not (owned and owned[1] == buy[1]) and buy[3] >= have * STEP_UP and buy[3] >= have + step then
                 pick, buying = buy, true
                 left = left - buy[4]
             elseif owned and owned[3] > curScore then

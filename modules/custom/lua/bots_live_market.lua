@@ -108,13 +108,206 @@ local function nearUsual(listing)
     return listing.price <= usual * PRICE_CAP_EASY * ECO.payRate() and (not npc or listing.price <= npc)
 end
 
+-- (2026-12-29, five sessions of buying: a bot that wanted a Warrior's Belt, 1800 to 2900 gil, and saw none for sale took
+-- the +1 for 9300, no better by the gear index; an Opal Ring at 800 became a Reflex Ring at 7100; a shop's Iron Mask cost 10,162
+-- where one sells for 900: some 3.5 million gil in 2800 such purchases) what a piece in place of the pick may cost: FAIR_TIMES
+-- the pick's usual price (the market data the bots sell by), by how good it is next to the pick, and FAIR_OWN times its own
+-- usual price (PRICE_CAP, as for a listing: that data is well under what some pieces really go for). The pick itself from a shop:
+-- by its own price. Small sums are free: FAIR_SMALL gil, up to FAIR_LOW_LV FAIR_LOW (starter gear comes from the shops), FAIR_EMPTY
+-- while the bot has nothing at all for that slot (junk, a score under ALT_JUNK: FAIR_SMALL). Armour and accessories; a weapon, a shield
+-- and ammunition as before, the back by its own rule below. No usual price known: as before. L.FAIR_TIMES = false: off.
+if L.FAIR_TIMES == nil then
+    L.FAIR_TIMES = 1.5
+end
+L.FAIR_SMALL, L.FAIR_EMPTY, L.FAIR_OWN = L.FAIR_SMALL or 1000, L.FAIR_EMPTY or 3000, L.FAIR_OWN or PRICE_CAP
+L.FAIR_LOW, L.FAIR_LOW_LV = L.FAIR_LOW or 2000, L.FAIR_LOW_LV or 15
+local FAIR_SLOTS = {}
+for _, name in ipairs({ 'HEAD', 'BODY', 'HANDS', 'LEGS', 'FEET', 'NECK', 'WAIST', 'EAR1', 'EAR2', 'RING1', 'RING2' }) do
+    FAIR_SLOTS[xi.slot[name] or name] = true
+end
+
+local function usualPrice(id)
+    local okC, C = pcall(require, 'modules/custom/lua/bots_craft')
+    if okC and type(C) == 'table' and type(C.priceOf) == 'function' then
+        local ok, price = pcall(C.priceOf, id)
+        price = ok and tonumber(price) or 0
+        -- (the launcher's "Auction house prices" under 1 lowers this, not a shop's price: the full one counts)
+        local rate = tonumber(xi.settings and xi.settings.main and xi.settings.main.AH_PRICE_RATE) or 1
+        return price > 0 and price / math.max(0.1, math.min(1, rate)) or nil
+    end
+end
+
+-- is `price` fair for item `id` in `slot`? score, wanted: how good it is and the pick would be (nil: it is the pick), pickId: the
+-- pick; bare: the bot has nothing for that slot; lvl: its level
+function L.fairPrice(slot, id, price, score, pickId, wanted, bare, lvl)
+    if not L.FAIR_TIMES or not FAIR_SLOTS[slot] then
+        return true
+    end
+
+    local small = L.FAIR_SMALL
+    if (score or 1) >= L.ALT_JUNK then
+        small = bare and L.FAIR_EMPTY or (lvl or 99) <= L.FAIR_LOW_LV and L.FAIR_LOW or small
+    end
+
+    if price <= small then
+        return true
+    end
+
+    local pay = math.max(1, ECO.payRate())
+    local own = usualPrice(id)
+    if own and price > own * L.FAIR_OWN * pay then
+        return false
+    end
+
+    local pick = pickId and wanted and wanted > 0 and score and usualPrice(pickId)
+    return not pick or price <= pick * L.FAIR_TIMES * pay * score / wanted
+end
+
+-- (2026-12-30: BotAucListings shows the newest 520 listings of about 19,500, and one restock put 13,000 up in a minute: four
+-- capes at 670 to 804 gil stood there while bots with thousands skipped them as "no listing", 93 times in an hour) a player does
+-- not see a listing's price either: it bids, a little more each time, and the server gives it the cheapest one at or under the
+-- bid (auctionutils.cpp PurchasingItems; the bid is what it pays). So does a bot for the piece it wants and does not see, or
+-- sees only dearer: from the usual price up by BID_STEP, BID_TRIES bids at most, never over `most`; BID_TRIP pieces a trip. A bid
+-- that found nothing is remembered BID_KEEP s: nobody who would not go higher bids for that item meanwhile. Not for a Rare piece it
+-- has (refused, and that says nothing about what is for sale). L.BID_STEP = false: off. What it paid, or nil.
+if L.BID_STEP == nil then
+    L.BID_STEP = 1.2
+end
+L.BID_TRIES, L.BID_KEEP, L.BID_TRIP = L.BID_TRIES or 7, L.BID_KEEP or 60, L.BID_TRIP or 2
+L.BID_MOST = L.BID_MOST or 24 -- (2026-12-31) bids in one trip, won or not: with next to nothing for sale it made up to 148 in one turn
+L.bidLate = {} -- [bot id] = { [slot] = true }: no bids were left for them on its last trip
+local noBid = {} -- [itemId] = { price, at, all }: the highest bid that found nothing; all: no higher one is made
+-- trip: { n = bids made on this trip }, or nil
+function L.bidUnseen(bot, id, most, trip)
+    local usual = L.BID_STEP and type(BotAucBuy) == 'function' and usualPrice(id)
+    if not usual then
+        return nil -- (no price history: no idea what to bid)
+    end
+
+    local okR, refused = pcall(function()
+        return bot:hasItem(id) and bit.band(GetItemFlagsByID(id), xi.itemFlag.RARE) ~= 0
+    end)
+    if okR and refused then
+        return nil
+    end
+
+    -- (usualPrice leaves the launcher's "Auction house prices" under 1 out, for the shops: here it counts)
+    local rate = tonumber(xi.settings and xi.settings.main and xi.settings.main.AH_PRICE_RATE) or 1
+    local t, price = os.time(), math.ceil(usual * math.max(0.1, math.min(1, rate)))
+    most = math.min(most, bot:getGil())
+    local seen = noBid[id]
+    if seen and t - seen.at < L.BID_KEEP and (seen.all or most < seen.price * L.BID_STEP) then
+        return nil
+    end
+
+    local last, tries = nil, 0
+    while tries < L.BID_TRIES and price <= most and not (trip and trip.n >= L.BID_MOST) do
+        tries = tries + 1
+        if trip then
+            trip.n = trip.n + 1
+        end
+
+        local before = bot:getGil()
+        pcall(BotAucBuy, bot:getID(), id, price, false)
+        if before - bot:getGil() >= price then
+            return price
+        end
+
+        last, price = price, math.ceil(price * L.BID_STEP)
+    end
+
+    if last then
+        noBid[id] = { price = last, at = t, all = tries >= L.BID_TRIES }
+    end
+
+    return nil
+end
+
+local PAIRED = { [xi.slot.EAR1] = xi.slot.EAR2, [xi.slot.EAR2] = xi.slot.EAR1, [xi.slot.RING1] = xi.slot.RING2, [xi.slot.RING2] = xi.slot.RING1 }
+
+-- what to bid for: the pick, and before it what is as good by the gear index (BID_WORTH of its score) and usually costs less, the
+-- cheapest first (the gear table's first choice for the waist at 15 is the Warrior's Belt +1 at 9000; the plain one, as good, 2900).
+-- BID_FOR pieces at most. A weapon or shield: the pick only (another kind of weapon can score as high). Returns { { id, score } ... }
+L.BID_WORTH, L.BID_FOR = L.BID_WORTH or 0.9, L.BID_FOR or 3
+local pieces = {} -- ['job:slot'] = { { id, level, score } ... }: what the index has for it
+local function piecesFor(job, slot)
+    local key = job .. ':' .. slot
+    if not pieces[key] then
+        local list = {}
+        for id in pairs(L.gearIndex) do
+            for _, e in ipairs(L.entriesFor(job, id)) do
+                if not e.dummy and (e.slot == slot or e.slot == PAIRED[slot]) then
+                    list[#list + 1] = { id = id, level = e.level or 1, score = e.score }
+                    break
+                end
+            end
+        end
+
+        pieces[key] = list
+    end
+
+    return pieces[key]
+end
+
+function L.bidList(bot, slot, pickId)
+    local usual = usualPrice(pickId)
+    local out = {}
+    if usual and (FAIR_SLOTS[slot] or slot == xi.slot.BACK) and L.gearIndex and type(L.entriesFor) == 'function' and type(L.upgradeFor) == 'function' then
+        local job, lvl = L.jobName(bot), bot:getMainLvl()
+        local list, want = piecesFor(job, slot), nil
+        for _, e in ipairs(list) do
+            want = e.id == pickId and e.score or want
+        end
+
+        for _, e in ipairs(want and want > 0 and list or {}) do
+            local price = e.id ~= pickId and e.level <= lvl and e.score >= want * L.BID_WORTH and usualPrice(e.id)
+            if price and price < usual then
+                out[#out + 1] = { id = e.id, score = e.score, price = price }
+            end
+        end
+
+        table.sort(out, function(a, b)
+            if a.price ~= b.price then
+                return a.price < b.price
+            end
+
+            return a.id < b.id
+        end)
+        local good = {}
+        for _, e in ipairs(out) do
+            if #good >= L.BID_FOR - 1 then
+                break
+            end
+
+            local okU, u = pcall(L.upgradeFor, bot, e.id, true)
+            local okC, can = pcall(function()
+                return bot:canEquipItem(e.id, true)
+            end)
+            if okU and u and (not okC or can) then
+                good[#good + 1] = e
+            end
+        end
+
+        out = good
+    end
+
+    out[#out + 1] = { id = pickId }
+    return out
+end
+
 -- (2026-12-05) the best piece for an equipment slot that it can buy now when the gear table's pick is not for sale:
 -- every item an NPC sells (at the shop price) and, with withAuction, every single listing here, that its main job can
 -- wear at its level in that slot (the full gear index), is a true upgrade (L.upgradeFor) and the game lets it equip.
 -- Each upgrade may take the same share of room as the table's pick (25% to 75% by how big a step it is).
 -- Returns { id, price, how = 'NPC' | 'AH', listing, score, two } or nil.
-local PAIRED = { [xi.slot.EAR1] = xi.slot.EAR2, [xi.slot.EAR2] = xi.slot.EAR1, [xi.slot.RING1] = xi.slot.RING2, [xi.slot.RING2] = xi.slot.RING1 }
-function L.marketAlternative(bot, slot, room, withAuction, taken, auctionOnly)
+-- (2026-12-29: no cheap cape listed, 6 bots in 19 minutes paid 9300 to 10600 gil for a Potion Tank, worth 0.11 where the cape
+-- was worth 0.6 to 1.8) instead of = { id, cap }: the pick and the most it was to cost. For the back only: at least half as good
+-- as the pick for no more than that (more only by as much as it is better); a weaker one only by as much cheaper. Other slots: L.fairPrice; weapons as before (a Monk
+-- with no weapon takes what there is)
+-- (a pick of 32,000 gil still let a costume worth 0.11 through at 4500) one with a score under ALT_JUNK (costumes, drink tanks:
+-- 0.11; the capes they buy: 0.6 and more) for ALT_JUNK_GIL at most, what a plain cape sells for
+L.ALT_WORTH, L.ALT_JUNK, L.ALT_JUNK_GIL = 0.5, 0.5, 1000
+function L.marketAlternative(bot, slot, room, withAuction, taken, auctionOnly, insteadOf)
     if
         not (L.gearIndex and type(L.entriesFor) == 'function' and type(L.upgradeFor) == 'function') or
         slot == nil or
@@ -125,6 +318,15 @@ function L.marketAlternative(bot, slot, room, withAuction, taken, auctionOnly)
 
     local job, lvl = L.jobName(bot), bot:getMainLvl()
     local best
+    local wanted -- what the pick is worth to it
+    if insteadOf then
+        for _, e in ipairs(L.entriesFor(job, insteadOf.id)) do
+            if not e.dummy and (e.slot == slot or e.slot == PAIRED[slot]) then
+                wanted = math.max(wanted or 0, e.score)
+            end
+        end
+    end
+
     local function consider(id, price, how, listing)
         if taken[id] or price > room then
             return
@@ -146,6 +348,14 @@ function L.marketAlternative(bot, slot, room, withAuction, taken, auctionOnly)
             return
         end
 
+        if wanted and slot == xi.slot.BACK then
+            local worth = entry.score / wanted
+            local most = worth >= L.ALT_WORTH and insteadOf.cap * math.max(1, worth) or insteadOf.cap * worth
+            if price > (entry.score < L.ALT_JUNK and math.min(most, L.ALT_JUNK_GIL) or most) then
+                return
+            end
+        end
+
         if listing and auctionOnly and not nearUsual(listing) then
             return
         end
@@ -156,6 +366,10 @@ function L.marketAlternative(bot, slot, room, withAuction, taken, auctionOnly)
             not u or
             price > math.floor(room * math.min(L.BUY_SHARE_MAX, L.BUY_SHARE_MIN + 0.5 * (u.rel or 0)))
         then
+            return
+        end
+
+        if not auctionOnly and not L.fairPrice(slot, id, price, entry.score, insteadOf and insteadOf.id, wanted, u.bare, lvl) then
             return
         end
 
@@ -563,6 +777,7 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
     --     (Upstream, in carryOut's buy branch, makeRoom can run before an auction purchase too.)
     L.extend(GR, 'plan', 'market', function(plan, bot, budget, ...)
         local out = plan(bot, budget, ...)
+        local opts = ...
         local easy = not L.live() -- (realistic or fast growth: see PRICE_CAP_EASY)
         if
             type(out) ~= 'table' or L.mode('market') == 'off' or
@@ -589,6 +804,7 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
             -- fountain (with the AH simulator on, bot gil partly comes from nowhere)
             -- (review 4) scaled by the launcher's "Auction house prices" rate, as the AH simulator scales its listings
             local cap = (p.price and p.price > 0) and p.price * (easy and PRICE_CAP_EASY or PRICE_CAP) * ECO.payRate() * priceRate() or math.huge
+            p.lvCap = cap
             p.lvListing = ahHere and cheapestListing(bot, p.id, math.min(cap, math.max(0, bot:getGil() - keepGil(bot)))) or nil
             p.lvNpc = npcPrice(p.id)
             local best = p.lvListing and p.lvListing.price
@@ -604,6 +820,10 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
         end)
 
         local left = math.max(0, tonumber(budget) or 0)
+        local bidsWon, trip = 0, { n = 0 } -- (L.BID_TRIP, L.BID_MOST)
+        -- (the slots the last trip had no bids left for come first now; a look at some slots only, or with nothing to spend, is no trip)
+        local whole = left > 0 and not (type(opts) == 'table' and opts.only)
+        local late, cut = whole and L.bidLate[bot:getID()] or nil, nil
         local taken = {} -- [itemId] = true: bought on this trip (two rings are two different pieces)
         for _, p in ipairs(buys) do
             local l, npc = p.lvListing, p.lvNpc
@@ -613,11 +833,13 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
             -- share of what it can spend: 25% for a small step up, up to 75% for a big one (twice as good, or an empty
             -- slot)
             -- (not outside Live unless it buys only what is for sale: there upstream's own rules for a trip stand)
+            local bare = false -- (it has nothing at all for that slot)
             if (not easy or ECO.only()) and type(L.upgradeFor) == 'function' and L.gearIndex and L.gearIndex[p.id] then
                 local okU, u = pcall(L.upgradeFor, bot, p.id, true) -- (no fit rule: an empty slot is filled)
                 if okU and not u then
                     room = 0
                 elseif okU and u then
+                    bare = u.bare
                     room = math.floor(room * math.min(L.BUY_SHARE_MAX, L.BUY_SHARE_MIN + 0.5 * (u.rel or 0)))
                 end
             end
@@ -626,8 +848,37 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
             local how, price
             if l and l.price <= room and (not npc or l.price <= npc) and not bagFull then
                 how, price = 'AH', l.price
-            elseif npc and npc <= room then
+            elseif npc and npc <= room and (easy or L.fairPrice(p.slot, p.id, npc, nil, nil, nil, bare, bot:getMainLvl())) then
                 how, price = 'NPC', npc
+            end
+
+            -- (2026-12-30) what it does not see, or sees only dearer (a listing, a shop): a bid
+            if trip.n >= L.BID_MOST or (late and not late[p.slot]) then
+                cut = cut or {}
+                cut[p.slot] = trip.n >= L.BID_MOST or nil
+            elseif on and not easy and ahHere and not bagFull and bidsWon < L.BID_TRIP then
+                for _, e in ipairs(room > 0 and L.BID_STEP and L.bidList(bot, p.slot, p.id) or {}) do
+                    local most = math.min(room, p.lvCap, npc or math.huge, how and price - 1 or math.huge)
+                    if e.id ~= p.id then -- (as good for less: less than the pick usually costs, and than its own shop price)
+                        most = math.min(most, (usualPrice(p.id) or math.huge) - 1, npcPrice(e.id) or math.huge)
+                    end
+
+                    local paid = not taken[e.id] and L.bidUnseen(bot, e.id, most, trip)
+                    if paid then
+                        if e.id ~= p.id then
+                            L.log('market', string.format('%s takes item %d instead of %d: as good for less', bot:getName(), e.id, p.id))
+                            p.id, p.score = e.id, e.score
+                        end
+
+                        how, price, bidsWon = 'BID', paid, bidsWon + 1
+                        break
+                    end
+                end
+
+                if trip.n >= L.BID_MOST and how ~= 'BID' then
+                    cut = cut or {}
+                    cut[p.slot] = true -- (cut short in the middle of its bids)
+                end
             end
 
             -- (2026-12-05 play test: a Monk with 2000 gil and no weapon came back with nothing) the table's pick is not
@@ -639,7 +890,8 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
             end
 
             if not how and on then
-                local alt = L.marketAlternative(bot, p.slot, math.min(left, math.max(0, bot:getGil() - keepGil(bot))), ahHere and not bagFull, taken, elsewhere)
+                local alt = L.marketAlternative(bot, p.slot, math.min(left, math.max(0, bot:getGil() - keepGil(bot))), ahHere and not bagFull, taken, elsewhere,
+                    { id = p.id, cap = p.lvCap })
                 if alt then
                     L.log('market', string.format('%s finds no item %d for sale: item %d instead (%s, %d gil)', bot:getName(), p.id, alt.id, alt.how, alt.price))
                     p.id, p.score, p.two = alt.id, alt.score, alt.two
@@ -658,7 +910,7 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
 
             if not how then
                 local why = (l and bagFull and l.price <= room) and 'bag full (the auction house needs a free slot), no NPC sells it' or
-                    string.format('no listing or NPC within %d gil', room)
+                    string.format('no listing or NPC within %d gil%s', room, npc and npc <= room and ' at a fair price' or '')
                 -- (2026-12-03 overnight soak: ~490 lines an hour, the same pieces every gear check) once an hour per piece
                 local skipKey = string.format('%d:%d', bot:getID(), p.id)
                 if (skipLogged[skipKey] or 0) + 3600 <= os.time() then
@@ -684,18 +936,22 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
                 kept[#kept + 1] = p
             else
                 -- (review) bought = the gil went down by the price (owning a copy already, e.g. the 2nd ring, is fine)
-                local gilBefore = bot:getGil()
-                pcall(function()
-                    BotAucBuy(bot:getID(), p.id, price, false)
-                end)
+                local ok = how == 'BID' -- (a bid that got it is paid already)
+                if not ok then
+                    local gilBefore = bot:getGil()
+                    pcall(function()
+                        BotAucBuy(bot:getID(), p.id, price, false)
+                    end)
 
-                local ok = gilBefore - bot:getGil() >= price
-                L.log('market', string.format('%s %s item %d from the AH for %d gil (table price %d)', bot:getName(),
-                    ok and 'bought' or 'failed to buy', p.id, price, p.price or 0))
+                    ok = gilBefore - bot:getGil() >= price
+                end
+
+                L.log('market', string.format('%s %s item %d from the AH for %d gil (table price %d)%s', bot:getName(),
+                    ok and 'bought' or 'failed to buy', p.id, price, p.price or 0, how == 'BID' and ' by a bid' or ''))
                 if not ok and elsewhere and not npc and p.price and p.price <= left and p.lvListing then
                     left = left - p.price
                     kept[#kept + 1] = p -- (the listing went: from elsewhere, as before)
-                elseif not ok and npc and npc <= room then
+                elseif not ok and npc and npc <= room and (easy or L.fairPrice(p.slot, p.id, npc, nil, nil, nil, bare, bot:getMainLvl())) then
                     -- (review) the listing went, or the AH refused: an NPC if one sells it (upstream's buy)
                     L.log('market', string.format('%s buys item %d from an NPC for %d gil instead', bot:getName(), p.id, npc))
                     left = left - npc
@@ -715,6 +971,10 @@ if okG and type(GR) == 'table' and type(GR.plan) == 'function' then
                     kept[#kept + 1] = p
                 end
             end
+        end
+
+        if whole then
+            L.bidLate[bot:getID()] = cut and next(cut) ~= nil and cut or nil
         end
 
         if watching then

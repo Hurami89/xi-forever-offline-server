@@ -287,6 +287,28 @@ function C.personality(bot)
     }
 end
 
+-- (2026-12-30: 272 bots had 2 or fewer free places after an hour's play; 141 of them had not been at the market:
+-- with 3 to 7 free places they chose a hunt, and a party filled the rest) it sells before anything else with C.BAG_LOW free
+-- places or fewer: with 2 or fewer every time (as before), above that once in C.SELL_AGAIN seconds (C.start notes the visit), so
+-- a bag that stays low does not keep it from its own things. C.BAG_LOW = false: only with 2 or fewer.
+-- known: C.hasSellables was asked already and said yes
+C.BAG_LOW, C.SELL_AGAIN = 8, 30 * 60
+C.soldAt = {} -- [bot id] = its last start of a market visit
+function C.sellsFirst(bot, known)
+    local free = bot:getFreeSlotsCount()
+    if free > 2 and (not C.BAG_LOW or free > C.BAG_LOW or os.time() - (C.soldAt[bot:getID()] or 0) < C.SELL_AGAIN) then
+        return false
+    end
+
+    return known or C.hasSellables(bot)
+end
+
+-- (for bots.lua) its bag is low, there is something to sell, and the last visit was C.SELL_AGAIN seconds ago or more
+function C.sellsNow(bot)
+    return C.BAG_LOW ~= false and bot:getFreeSlotsCount() <= C.BAG_LOW and os.time() - (C.soldAt[bot:getID()] or 0) >= C.SELL_AGAIN
+        and C.hasSellables(bot)
+end
+
 -- what it does next in town: 'hunt', 'craft', 'gather', 'market' or 'town'
 function C.choose(bot)
     local p = C.personality(bot)
@@ -320,8 +342,8 @@ function C.choose(bot)
     if not C.hasSellables(bot) then
         weights.market = math.floor(weights.market / 4)
         weights.market = math.floor(weights.market * ECO.buyRate() + 0.5) -- (nothing to sell: this visit is to buy)
-    elseif bot:getFreeSlotsCount() <= 2 then
-        return 'market' -- (its bag is full: it sells before anything else)
+    elseif C.sellsFirst(bot, true) then
+        return 'market' -- (its bag is full or nearly: it sells before anything else)
     end
 
     return weighted(weights)
@@ -551,6 +573,11 @@ local function needs(bot, id, have, keep)
     return (have or 0) < reserveOf(bot, id, size, keep)
 end
 
+-- (2026-12-30: crystals were half of all places in full bags, about 30 full stacks a bot, and could only leave as one of
+-- its 6 auction listings) with fewer than C.CRYSTAL_ROOM free places a shop takes full stacks of crystals above its reserve that
+-- get no listing. The auction house still gets the best ones first. C.CRYSTAL_ROOM = false: never a shop, as before.
+C.CRYSTAL_ROOM = 20
+
 -- its bag, sorted out: ah = rows worth an auction listing (best first when mode is 'sorted'), shop = rows for a shop
 -- tight = bag getting full, learn = scrolls whose spell it learns now;
 -- mode 'any': it stops at the first thing it could do (C.hasSellables)
@@ -600,6 +627,7 @@ local function sellPlan(bot, keep, mode)
                 local vendor = shopPrice(id) * r.qty
                 -- worth a listing; whether it gets one of the listings it may put up is decided below, best first
                 r.shopOk = vendor > 0 and not (isCrystal(id) or keep[id]) and (size == 1 or full or not roomy)
+                    or (vendor > 0 and full and isCrystal(id) and C.CRYSTAL_ROOM and free + #shop < C.CRYSTAL_ROOM)
                 -- not listed again: an item whose listing came back unsold lately; simulator off, a third copy (the
                 -- bazaar offers both: a player at its stall may want them)
                 local listable = mode == 'bazaar' or
@@ -613,7 +641,7 @@ local function sellPlan(bot, keep, mode)
                     if mode == 'any' and (room > 0 or r.shopOk) then
                         return ah, shop, tight, count, learn
                     end
-                elseif isCrystal(id) or keep[id] then
+                elseif (isCrystal(id) or keep[id]) and not (isCrystal(id) and r.shopOk) then
                     -- (a loose part of its reserve stock: kept, bag stacking puts it together)
                 elseif vendor > 0 and (size == 1 or full or not roomy or (single or 0) * size < MIN_AH) then
                     -- junk, an item a shop pays more for, or a part stack once room is getting short
@@ -641,13 +669,23 @@ local function sellPlan(bot, keep, mode)
 
     -- the listings it may put up go to the best; the rest go to a shop (one a shop won't buy stays)
     if #ah > room then
-        local listed = {}
+        local listed, spare = {}, {}
         for i, r in ipairs(ah) do
             if i <= room then
                 listed[#listed + 1] = r
             elseif r.shopOk then
-                shop[#shop + 1] = r
+                local list = isCrystal(r.id) and spare or shop
+                list[#list + 1] = r
             end
+        end
+
+        -- (a shop pays 15 gil for a fire crystal and for an earth crystal, buyers three times as much for the fire one: the
+        -- crystals worth least at auction go to the shop first, the dear ones wait for the next free listing)
+        table.sort(spare, function(x, y)
+            return x.price < y.price or (x.price == y.price and x.slot < y.slot)
+        end)
+        for _, r in ipairs(spare) do
+            shop[#shop + 1] = r
         end
 
         ah = listed
@@ -930,6 +968,7 @@ local function ahSpot(bot)
 end
 
 local function startMarket(bot, st, p)
+    C.soldAt[bot:getID()] = os.time() -- (noted when there is no auction house to go to as well: it does not ask at every turn)
     local zoneId, spot = ahSpot(bot)
     if not spot then
         return false
