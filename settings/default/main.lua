@@ -283,6 +283,9 @@ xi.settings.main =
     USE_OLD_CURE_FORMULA            = true, -- true/false. if true, uses older cure formula (3*MND + VIT + 3*(healing skill/5)) // cure 6 will use the newer formula
     USE_OLD_MAGIC_DAMAGE            = false, -- true/false. if true, uses older magic damage formulas
     USE_OLD_COUNTERSTANCE           = false, -- true/false. if true, Counterstance DEF = 1 + VIT/2 (+ Minne); gear/Protect ignored
+    -- (XI: Forever Offline, 2027-01-02) Era magic switches. Each is read when the map server starts (restart it after a change);
+    -- 0 or a missing key = the server's own calculation, which follows today's retail and is out of era.
+    ERA_ELEMENTAL_MAGIC_DAMAGE      = 1, -- 1 = elemental nukes (tiers I-IV, -ga I-III, Ancient Magic I-II) cast by players, bot players and squad mates use the pre-2013 base damage formula with era-measured values: about 10-38% less base damage. Monsters and other spells are unchanged (modules/custom/lua/era_elemental_magic_damage.lua).
 
     -- CELEBRATIONS
     EXPLORER_MOOGLE_LV              = 10, -- Enables Explorer Moogle teleports and sets required level. Zero to disable.
